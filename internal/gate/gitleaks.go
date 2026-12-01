@@ -95,16 +95,22 @@ func (r *gitleaksRule) wanted(lower string) bool {
 	return false
 }
 
-// redactGitleaks masks what the gitleaks rules find, as gitleaks reports it: the rule's secretGroup, else its first
-// non-empty group, else the whole match, and only when it reaches the rule's entropy.
+// redactGitleaks masks what the gitleaks rules find (see secretSpan), only when it reaches the rule's entropy.
 func redactGitleaks(s string) string {
 	lower := strings.ToLower(s)
 	for _, r := range gitleaksRules() {
 		if !r.wanted(lower) {
 			continue
 		}
-		if re := r.compiled(); re != nil {
-			s = r.mask(re, s)
+		re := r.compiled()
+		// A rule whose match takes the delimiter on both sides misses the second of two secrets one space apart:
+		// the first match used up that space. Run it again until it masks nothing more.
+		for pass := 0; re != nil && pass < 8; pass++ {
+			masked := r.mask(re, s)
+			if masked == s {
+				break
+			}
+			s = masked
 		}
 	}
 	return s
@@ -118,7 +124,7 @@ func (r *gitleaksRule) mask(re *regexp.Regexp, s string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range ms {
-		lo, hi := secretSpan(m, r.secretGroup)
+		lo, hi := secretSpan(s, m, r.secretGroup)
 		if lo < last || lo == hi || s[lo:hi] == "***" || (r.entropy > 0 && shannonEntropy(s[lo:hi]) <= r.entropy) {
 			continue
 		}
@@ -133,15 +139,25 @@ func (r *gitleaksRule) mask(re *regexp.Regexp, s string) string {
 	return b.String()
 }
 
-// secretSpan picks the secret out of one match's submatch indexes.
-func secretSpan(m []int, group int) (int, int) {
+// secretTail is what may follow a rule's secret to the end of its match: the quote, space or other delimiter that
+// ends a value.
+var secretTail = regexp.MustCompile(`^(?:[\x60'"\s;,)<\\]|\\[nr])*$`)
+
+// secretSpan picks the secret out of one match's submatch indexes: the rule's secretGroup; else its first non-empty
+// group when only a delimiter follows that group (the "name = (secret)" rules); else the whole match. A group that
+// ends inside the match is only part of the secret (a UUID segment of a Teams webhook, a JWT header prefix), so
+// masking it alone would leave the rest exposed.
+func secretSpan(s string, m []int, group int) (int, int) {
 	if group > 0 && 2*group+1 < len(m) && m[2*group] >= 0 {
 		return m[2*group], m[2*group+1]
 	}
 	if group == 0 {
 		for i := 2; i+1 < len(m); i += 2 {
 			if m[i] >= 0 && m[i+1] > m[i] {
-				return m[i], m[i+1]
+				if secretTail.MatchString(s[m[i+1]:m[1]]) {
+					return m[i], m[i+1]
+				}
+				break
 			}
 		}
 	}

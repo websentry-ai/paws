@@ -135,8 +135,9 @@ it stays, so the log still reads. Two sets of patterns run, paws's own first:
    Stripe `rk_live_`, AWS `ASIA...`, Vault `s.`/`hvs.`, Slack webhook URLs, and
    a generic `<secret-named key> = <high-entropy value>` rule. As in gitleaks,
    a rule runs only when one of its keywords is in the command, only its secret
-   is masked, and a value below the rule's entropy threshold is left alone. Its
-   allowlists are not used, so a known example key is masked too.
+   is masked (the whole match when the rule captures just part of the secret,
+   as in a Teams webhook URL), and a value below the rule's entropy threshold is
+   left alone. Its allowlists are not used, so a known example key is masked too.
 
 It is a heuristic: a secret in a shape neither set knows is written as it is.
 

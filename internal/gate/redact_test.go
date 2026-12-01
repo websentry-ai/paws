@@ -67,6 +67,9 @@ func TestRedact(t *testing.T) {
 		{"json body, second key", `curl -d '{"password":"hunter2","token":"abc"}' https://x`, `"abc"`, `"token":`},
 		{"escaped json body", `curl -d "{\"password\": \"hunter2\"}" https://x`, "hunter2", `password`},
 		{"yaml key", `printf 'password: hunter2\n' > c.yml`, "hunter2", "password: ***"},
+		{"yaml key, single-quoted", `printf "password: 'my secret'\n" > c.yml`, "secret", "password: ***"},
+		{"yaml key, double-quoted", `printf 'password: "my secret"\n' > c.yml`, "secret", "password: ***"},
+		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},
 		{"slack webhook", `curl -X POST https://hooks.slack` + `.com/services/T` + `fZ8UzDzV8/BfUkkibjL5/DZPjN0MEQ7wjJJibaZUPgHV7 -d '{}'`, "DZPjN0MEQ7wjJJibaZUPgHV7", "curl -X POST"},
 		{"?key= query", `curl "https://maps.example/api?key=abc123&q=x"`, "abc123", "?key=***&q=x"},
 		{"&token= query", `curl "https://x.example/a?q=1&token=abc123"`, "abc123", "&token="},
@@ -243,5 +246,24 @@ func TestRedactBounded(t *testing.T) {
 	got := redact("TOKEN=abc123 cat <<EOF\n" + strings.Repeat("é", 1<<20))
 	if len(got) > maxRedact || !utf8.ValidString(got) || !strings.HasPrefix(got, "TOKEN=***") {
 		t.Errorf("redact of a 2 MB command: %d bytes, valid %v, prefix %q", len(got), utf8.ValidString(got), got[:12])
+	}
+}
+
+// TestGitleaksWholeSecret: where a rule's groups are only parts of its secret, the whole match is masked; where a
+// rule's match takes the delimiters on both sides, two secrets one space apart are both masked.
+func TestGitleaksWholeSecret(t *testing.T) {
+	uuid := "3f2b9c1d-8e7a-4b6c-9d0e-1f2a3b4c5d6e"
+	teams := "https://acme.webhook.office" + ".com/webhookb2/" + uuid + "@" + "7c6b5a49-3827-4d1e-8f0a-9b8c7d6e5f4a" +
+		"/IncomingWebhook/" + "0a1b2c3d4e5f60718293a4b5c6d7e8f9" + "/" + "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+	jwt64 := "ZXlK" + "aGJHY2lPaU" + "pTVXpJMU5pSjkuZXlKemRXSWlPaUl4TWpNME5UWTNPRGt3SW4wLmRCanRUOXo"
+	azure1, azure2 := "abc8Q~"+"Xy7KpLm2Qr9Tz4Wv6Nb1Hc3Jd5Fg8Sa0Ek", "def3Q~"+"Mn4Bv7Cx1Zl9Kj2Hg5Fd8Sa6Qw3Er0Ty"
+	for _, c := range []struct{ in, want string }{
+		{"curl -X POST " + teams + " -d x", "curl -X POST *** -d x"},
+		{"echo " + jwt64 + " | base64 -d", "echo *** | base64 -d"},
+		{"echo " + azure1 + " " + azure2, "echo *** ***"},
+	} {
+		if got := redactGitleaks(c.in); got != c.want {
+			t.Errorf("redactGitleaks(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }

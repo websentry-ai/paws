@@ -247,13 +247,12 @@ type OffRepo struct {
 	Root  string // the trust root (see TrustRoot)
 	Rules []*rule.Rule
 	Errs  []FileError // its rule files that don't parse
-	// Found is how many rule files Collect found by name for a repo that is off; it reads none of them (RootRules
-	// reads them, into Rules and Errs).
-	Found int
+	// Dirs are the repo's .paws folders in scope that Collect left off, unread (see OffRules).
+	Dirs []string
 	// Nested are the git repos inside it (submodules, nested clones) that RootRules left out: each is its own trust
 	// root, as Collect decides for a call inside it.
 	Nested []string
 }
 
-// Files is how many rule files the repo has: the ones read (rules plus files that don't load), else those Found.
-func (o OffRepo) Files() int { return max(o.Found, len(o.Rules)+len(o.Errs)) }
+// Files is how many rule files RootRules read for the repo: the rules plus the files that don't load.
+func (o OffRepo) Files() int { return len(o.Rules) + len(o.Errs) }

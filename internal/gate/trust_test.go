@@ -2,6 +2,8 @@ package gate
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,7 +63,7 @@ func TestUntrustedRepoRulesAreOff(t *testing.T) {
 	if len(res.Off) != 1 || res.Off[0].Root != RealPath(repo) {
 		t.Fatalf("one repo off, keyed on the repo root's real path: %+v", res.Off)
 	}
-	if got := res.OffRules(); got != 3 {
+	if got := offCount(res); got != 3 {
 		t.Errorf("3 rule files off (2 rules, 1 broken), got %d", got)
 	}
 }
@@ -155,8 +157,8 @@ func TestSymlinkIntoAnUnlistedFolderNeverLoads(t *testing.T) {
 		}
 		for _, cwd := range []string{link, target} {
 			res := Collect(cwd)
-			if slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) || res.OffRules() != 0 {
-				t.Errorf("%s: the rule under %s never loads: %v, %d off", cwd, target, ruleNames(res), res.OffRules())
+			if slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) || offCount(res) != 0 {
+				t.Errorf("%s: the rule under %s never loads: %v, %d off", cwd, target, ruleNames(res), offCount(res))
 			}
 		}
 	}
@@ -179,8 +181,8 @@ func TestNodeModulesNeverLoadsInAnyBranch(t *testing.T) {
 	trust(t, repo, dep, loose)
 	for _, d := range []string{dep, loose} {
 		res := Collect(d)
-		if slices.Contains(ruleNames(res), "hidden") || res.OffRules() != 0 {
-			t.Errorf("%s: never loads, never off: %v, %d off", d, ruleNames(res), res.OffRules())
+		if slices.Contains(ruleNames(res), "hidden") || offCount(res) != 0 {
+			t.Errorf("%s: never loads, never off: %v, %d off", d, ruleNames(res), offCount(res))
 		}
 		if o, _ := RootRules(RealPath(d)); o.Files() != 0 {
 			t.Errorf("%s: RootRules lists none of it: %d", d, o.Files())
@@ -218,8 +220,8 @@ func TestBrokenTrustFileIsAnError(t *testing.T) {
 		t.Fatal("a cut-off trust file is an error")
 	}
 	res := Collect(repo)
-	if res.TrustErr == nil || res.OffRules() != 2 || slices.Contains(ruleNames(res), "a") {
-		t.Errorf("the repo's rules are off and the error is reported: %v, %d off", res.TrustErr, res.OffRules())
+	if res.TrustErr == nil || offCount(res) != 2 || slices.Contains(ruleNames(res), "a") {
+		t.Errorf("the repo's rules are off and the error is reported: %v, %d off", res.TrustErr, offCount(res))
 	}
 }
 
@@ -362,5 +364,47 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 		if loaded != c.runs {
 			t.Errorf("%s: runs %v, want %v", c.name, loaded, c.runs)
 		}
+	}
+}
+
+// offCount is res.OffRules's count.
+func offCount(res Result) int {
+	n, _ := res.OffRules()
+	return n
+}
+
+// Collect only notes an untrusted .paws: it walks none, whatever is in it. OffRules counts, for the session-start
+// notice, at most MaxOffCount entries, and doesn't follow a symlinked folder inside the .paws.
+func TestOffRulesIsLazyAndBounded(t *testing.T) {
+	repo := trustEnv(t)
+	big := filepath.Join(t.TempDir(), "big")
+	for i := 0; i < 3*MaxOffCount; i++ {
+		if i%100 == 0 {
+			mustMkdir(t, filepath.Join(big, fmt.Sprint(i/100)))
+		}
+		mustWrite(t, filepath.Join(big, fmt.Sprint(i/100), fmt.Sprintf("r%d.md", i)), "x")
+	}
+	if err := os.Symlink(big, filepath.Join(repo, ".paws", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	walks := 0
+	old := walkDir
+	walkDir = func(root string, fn fs.WalkDirFunc) error { walks++; return old(root, fn) }
+	t.Cleanup(func() { walkDir = old })
+	res := Collect(filepath.Join(repo, "sub"))
+	if walks != 0 {
+		t.Errorf("Collect walks no untrusted .paws, got %d walks", walks)
+	}
+	if n, more := res.OffRules(); n != 3 || more {
+		t.Errorf("the linked folder inside .paws isn't followed: 3 files (a, broken, b), got %d more=%v", n, more)
+	}
+	// The .paws itself a link to a huge folder (say $HOME): counting stops at MaxOffCount entries.
+	huge := filepath.Join(t.TempDir(), "huge")
+	mustMkdir(t, filepath.Join(huge, ".git"))
+	if err := os.Symlink(big, filepath.Join(huge, ".paws")); err != nil {
+		t.Fatal(err)
+	}
+	if n, more := Collect(huge).OffRules(); !more || n == 0 || n > MaxOffCount {
+		t.Errorf("a huge .paws is counted up to the cap and says so: %d more=%v", n, more)
 	}
 }

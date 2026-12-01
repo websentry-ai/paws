@@ -48,7 +48,7 @@ func TestUntrustedRepoNeverOpensItsFiles(t *testing.T) {
 	hostileFiles(t, repo)
 	var res Result
 	within(t, "Collect in an untrusted repo", func() { res = Collect(repo) })
-	if got := res.OffRules(); got != 6 { // a, broken, zero, fifo, big, good
+	if got := offCount(res); got != 6 { // a, broken, zero, fifo, big, good
 		t.Errorf("6 rule files counted by name, got %d", got)
 	}
 }

@@ -74,34 +74,57 @@ func Collect(cwd string) Result {
 			}
 			continue
 		}
-		// An untrusted repo's rule files are counted by name, never opened: this runs on every tool call, and a file
-		// there could be anything (a symlink to /dev/zero, a FIFO). RootRules reads them when the user asks to trust.
+		// An untrusted repo's .paws is only noted here: Collect runs on every tool call, and the folder could be
+		// anything (huge, a link to $HOME, holding a link to /dev/zero). OffRules counts its files, bounded, for the
+		// session-start notice; RootRules reads them when the user asks to trust.
 		i := slices.IndexFunc(res.Off, func(o OffRepo) bool { return o.Root == root })
 		if i < 0 {
 			res.Off = append(res.Off, OffRepo{Root: root})
 			i = len(res.Off) - 1
 		}
-		res.Off[i].Found += countRuleFiles(dir)
+		res.Off[i].Dirs = append(res.Off[i].Dirs, dir)
 	}
 	return res
 }
 
-// countRuleFiles is how many rule files the .paws folder dir holds, from its listing alone.
-func countRuleFiles(dir string) int {
-	root := dir
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		root = resolved
-	}
-	n := 0
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if rel, _ := filepath.Rel(root, path); rule.IsRuleFile(rel) {
-				n++
+// walkDir is filepath.WalkDir for OffRules; a test counts its walks.
+var walkDir = filepath.WalkDir
+
+// MaxOffCount is how many entries OffRules looks at, across every untrusted .paws, before it stops counting.
+const MaxOffCount = 1000
+
+// OffRules is how many rule files the untrusted repos in scope hold, by name alone (none is opened), and more when
+// it stopped at MaxOffCount entries: then there are at least n. It walks each .paws, not the symlinked folders in it.
+// Only the session-start notice and explain call it, never a tool call's gate.
+func (res Result) OffRules() (n int, more bool) {
+	seen := 0
+	for _, o := range res.Off {
+		n += len(o.Rules) + len(o.Errs) // read by RootRules
+		for _, dir := range o.Dirs {
+			root := dir
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+				root = resolved // the .paws itself may be a link (a team-shared folder); links inside it aren't followed
+			}
+			err := walkDir(root, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || path == root {
+					return nil
+				}
+				if seen++; seen > MaxOffCount {
+					return fs.SkipAll
+				}
+				if !d.IsDir() {
+					if rel, _ := filepath.Rel(root, path); rule.IsRuleFile(rel) {
+						n++
+					}
+				}
+				return nil
+			})
+			if err == nil && seen > MaxOffCount {
+				return n, true
 			}
 		}
-		return nil
-	})
-	return n
+	}
+	return n, false
 }
 
 // MaxRuleFile is the largest rule file paws reads; a bigger one is skipped and reported.
@@ -144,15 +167,6 @@ func readRegular(path string, max int64) ([]byte, error) {
 		err = errTooBig
 	}
 	return data, err
-}
-
-// OffRules is how many rule files are off in res.Off.
-func (res Result) OffRules() int {
-	n := 0
-	for _, o := range res.Off {
-		n += o.Files()
-	}
-	return n
 }
 
 func pawsDirs(cwd string) []string {

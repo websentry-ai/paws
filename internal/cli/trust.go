@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -366,19 +367,31 @@ func relTo(root, p string) string {
 // offNotice is the one line a session start shows the user when repos in scope have rules that are off; "" when
 // none are. It names no rule: a rule's text is the repo's.
 func offNotice(res gate.Result) string {
-	n := res.OffRules()
+	n, more := res.OffRules()
 	if n == 0 {
 		return ""
 	}
-	verb := "are"
-	if n == 1 {
+	rules, verb := count(n, "rule"), "are"
+	switch {
+	case more: // it stopped counting: at least n
+		rules = fmt.Sprintf("%s+ rules", thousands(n))
+	case n == 1:
 		verb = "is"
 	}
-	msg := fmt.Sprintf("paws: this repo has %s that %s off until you trust it. Run `%s trust` in your terminal.", count(n, "rule"), verb, cliName)
+	msg := fmt.Sprintf("paws: this repo has %s that %s off until you trust it. Run `%s trust` in your terminal.", rules, verb, cliName)
 	if res.TrustErr != nil {
 		msg += "\npaws: " + printable(res.TrustErr.Error()) + ", so every repo's own rules are off; fix or delete it, then run `" + cliName + " trust`."
 	}
 	return msg
+}
+
+// thousands is n with a comma between each group of three digits: 1,000.
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // trustReason is the deny for an agent's command that runs paws trust or untrust.

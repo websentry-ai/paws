@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -306,8 +307,8 @@ func TestTrustListsEveryRuleInTheRepo(t *testing.T) {
 	if strings.Contains(out, "dep-rule") {
 		t.Errorf("a dependency's rule isn't the repo's:\n%s", out)
 	}
-	if res := gate.Collect(filepath.Join(repo, "node_modules", "dep")); slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "dep-rule" }) || res.OffRules() != 0 {
-		t.Errorf("a .paws under node_modules never loads: %d off", res.OffRules())
+	if res := gate.Collect(filepath.Join(repo, "node_modules", "dep")); slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "dep-rule" }) || offCount(res) != 0 {
+		t.Errorf("a .paws under node_modules never loads: %d off", offCount(res))
 	}
 }
 
@@ -332,7 +333,7 @@ func TestUntrustFindsATrustedFolderAbove(t *testing.T) {
 	if code != 0 || !strings.Contains(out, want) {
 		t.Errorf("untrust names the folder above it turned off:\n got %s\nwant %s", out, want)
 	}
-	if res := gate.Collect(sub); res.OffRules() != 1 || len(res.Trusted) != 0 {
+	if res := gate.Collect(sub); offCount(res) != 1 || len(res.Trusted) != 0 {
 		t.Errorf("the rule above is off again: %+v", res)
 	}
 	if _, out := captureStdout(t, func() int { return Untrust(nil) }); !strings.Contains(out, "already off") {
@@ -552,5 +553,34 @@ func TestRequiredSkillsWalksEachRootOnce(t *testing.T) {
 		if !need[fmt.Sprintf("skill-%d", i)] {
 			t.Errorf("skill-%d is still needed: %v", i, need)
 		}
+	}
+}
+
+// offCount is res.OffRules's count.
+func offCount(res gate.Result) int {
+	n, _ := res.OffRules()
+	return n
+}
+
+// With a huge untrusted .paws (a link to $HOME, say), a tool call's gate counts nothing and stays quiet; the
+// session-start notice counts up to the cap and says "N+".
+func TestHugeUntrustedPawsCountsOnlyAtSessionStart(t *testing.T) {
+	home, _ := hostileRepo(t)
+	clone := filepath.Join(home, "clone2")
+	os.MkdirAll(filepath.Join(clone, ".git"), 0o755)
+	big := filepath.Join(home, "big")
+	for i := 0; i < 2*gate.MaxOffCount; i++ {
+		writeFile(t, filepath.Join(big, fmt.Sprint(i/100), fmt.Sprintf("r%d.md", i)), "x")
+	}
+	os.Symlink(big, filepath.Join(clone, ".paws"))
+	if out := runGate(t, map[string]any{"hook_event_name": "PreToolUse", "cwd": clone, "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}); out != "{}" {
+		t.Errorf("a tool call says nothing: %s", out)
+	}
+	got := systemMessage(t, runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "cwd": clone}))
+	if !regexp.MustCompile(`^paws: this repo has [0-9,]+\+ rules that are off until you trust it\.`).MatchString(got) {
+		t.Errorf("the notice says the count stopped: %q", got)
+	}
+	if thousands(1000) != "1,000" || thousands(999) != "999" || thousands(1234567) != "1,234,567" {
+		t.Error("thousands")
 	}
 }

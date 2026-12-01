@@ -5,10 +5,10 @@ import (
 	"unicode/utf8"
 )
 
-// A value as a shell command spells it: a quoted string up to its closing quote (a \" inside double quotes does not
-// close it), or a run of characters up to a space or quote (the quote may close an outer string). An already masked
-// value stays as it is.
-const val = `(?:\*\*\*|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+)`
+// A value as a shell command spells it: one shell word, so quoted parts it runs into (abc"def ghi") belong to it and a
+// \" inside double quotes doesn't close them. A quote that never closes is left alone, since it may close an outer
+// string (sh -c "export TOKEN=x"). An already masked value stays as it is.
+const val = `(?:\*\*\*|(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)`
 
 // Names that mark a header, YAML or JSON key as holding a secret.
 const (
@@ -34,6 +34,8 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)([?&][\w.-]*(?:key|token|secret|sig|passw|auth|credential)[\w.-]*=)[^&\s'"#]+`), "${1}***"},
 	{regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+(@)`), "${1}***${2}"},
 	// curl -u user:pass, --user=user:pass: the user stays.
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^\s:']+:)[^']*`), "${1}***"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^\s:"]+:)(?:[^"\\]|\\.)*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)['"]?[^\s:'"]+:)[^\s'"]+`), "${1}***"},
 	// Passwords given to -p or -k, only for the commands where that flag takes one: elsewhere -p means a port.
 	{regexp.MustCompile(`(?i)(\b(?:docker|podman|buildah|nerdctl|helm|skopeo|oras|crane|az|oc|cf)\s+(?:[\w-]+\s+)?login\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
@@ -49,8 +51,8 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*["']` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^"'\n]+`), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"[^"]*"|'[^']*'|[^\s'",}]+)`), "${1}***"},
-	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"[^"]*"|'[^']*'|[^\s,}\]]+)`), "${1}***"},
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",}]+)`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)`), "${1}***"},
 	{regexp.MustCompile(`\b(?:sk_live_|sk_test_|ghp_|gho_|ghs_|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}`), "***"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-
 	{regexp.MustCompile(`\bpk_[\w-]{8,}`), "***"},          // a paws login key

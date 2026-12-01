@@ -340,9 +340,15 @@ func TestLoginReadsKeyFromStdin(t *testing.T) {
 	}
 }
 
-// Older builds wrote a digest per load=rule skill. The config no longer has those, so a sync removes the file.
+// Older builds wrote a digest per load=rule skill. A sync removes it, even when the config hash is the one already
+// applied: the hash did not change on upgrade.
 func TestSyncRemovesAnOldDigest(t *testing.T) {
 	home, srv := syncEnv(t)
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", backupRule(t))
+	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatal("setup sync failed")
+	}
 	old := filepath.Join(home, "portal", "digests", "backup-first.md")
 	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
 		t.Fatal(err)
@@ -350,8 +356,7 @@ func TestSyncRemovesAnOldDigest(t *testing.T) {
 	if err := os.WriteFile(old, []byte("Make a backup before a big delete.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", backupRule(t))
+	setState(t, func(st *portalState) { st.LastCheck = time.Time{} })
 	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatal("sync failed")
 	}

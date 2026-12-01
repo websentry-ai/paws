@@ -290,6 +290,9 @@ func portalDrifted(st *portalState, cwd string) bool {
 	if !st.ClashChecked && len(st.Skills) > 0 {
 		return true // applied by an older paws, which kept a skill's rules on for a user's own copy of it
 	}
+	if old, _ := filepath.Glob(filepath.Join(dir, "digests", "*.md")); len(old) > 0 {
+		return true // applied by an older paws, whose load=rule rules put a digest in each deny
+	}
 	for _, name := range st.Clashed {
 		if !samePaths(pack.OwnCopies(loaded, name), st.ClashDirs[name]) {
 			return true // the user's copies that kept it out changed: all gone, or one more or fewer to name

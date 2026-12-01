@@ -194,10 +194,49 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 		if r["retry_command"] != "rm -rf build" {
 			t.Errorf("uploaded outcome %v; want retry_command %q", r, "rm -rf build")
 		}
-		_, hasDefs := r["check_defs"]
-		if r["skill"] == "coreutils" && !reflect.DeepEqual(r["check_defs"], wantDefs) || r["skill"] == "audit-trail" && hasDefs {
-			t.Errorf("uploaded outcome %v; want the check_defs of its checks, and none without checks", r)
+		if _, ok := r["check_defs"]; ok {
+			t.Errorf("uploaded outcome %v; want no check_defs: a local rule's checks stay on the laptop", r)
 		}
+	}
+}
+
+// A graded block's check definitions go up for portal and catalog rules only: of a local rule, only pass or fail.
+func TestOnlyPortalAndCatalogOutcomesUploadCheckDefs(t *testing.T) {
+	home, srv := syncEnv(t)
+	cwd, _ := os.Getwd()
+	defs := map[string]any{"listed-first": map[string]any{"label": "Listed what it would delete first", "when": "before",
+		"if": `call.text matches "^ls"`}}
+	line := func(ts, rule, skill, source string) string {
+		b, _ := json.Marshal(map[string]any{"v": 2, "ts": ts, "event": "outcome", "rule": rule, "skill": skill, "source": source,
+			"outcome": "fixed", "checks": map[string]bool{"listed-first": true}, "check_defs": defs, "session": "s"})
+		return string(b)
+	}
+	appendLines(t, filepath.Join(home, "audit.log"),
+		line("2026-11-20T10:00:01Z", "coreutils--rm-1", "coreutils", filepath.Join(portalDir(), "coreutils--rm-1.md")),
+		line("2026-11-20T10:00:02Z", "humanizer-pr", "humanizer", filepath.Join(home, "packs", "writing", "writing", "humanizer-pr.md")),
+		line("2026-11-20T10:00:03Z", "rm-gate", "audit-trail", filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md")))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync exit %d: %s", code, out)
+	}
+	sent := map[string]map[string]any{}
+	for _, body := range srv.bodies {
+		var b struct {
+			Records []map[string]any `json:"records"`
+		}
+		json.Unmarshal([]byte(body), &b)
+		for _, r := range b.Records {
+			sent[r["skill"].(string)] = r
+		}
+	}
+	for _, skill := range []string{"coreutils", "humanizer"} {
+		if !reflect.DeepEqual(sent[skill]["check_defs"], defs) {
+			t.Errorf("%s (portal or catalog) uploaded %v; want check_defs %v", skill, sent[skill], defs)
+		}
+	}
+	if r := sent["audit-trail"]; r == nil || r["checks"] == nil {
+		t.Fatalf("the local rule's outcome didn't upload with its checks: %v", r)
+	} else if _, ok := r["check_defs"]; ok {
+		t.Errorf("the local rule's outcome uploaded check_defs: %v", r)
 	}
 }
 

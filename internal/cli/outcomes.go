@@ -182,7 +182,8 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The
-// portal labels and counts the check's results by it, whichever version of the skill's checks it has.
+// portal labels and counts the check's results by it, whichever version of the skill's checks it has. Every outcome
+// record in the audit log keeps it; sync uploads it for portal and catalog rules only (see toOutcomeUpload).
 type checkDef struct {
 	Label string            `json:"label"`
 	When  string            `json:"when"`

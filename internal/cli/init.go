@@ -59,13 +59,13 @@ func initTrust(targets []initTarget) {
 	if byPerson() && slices.ContainsFunc(targets, func(t initTarget) bool {
 		return filepath.Clean(t.path) == filepath.Clean(t.a.HookFile(false, root))
 	}) {
-		trustHere(root)
+		trustHere(gate.TrustRootAt(cwd))
 	}
 }
 
-// trustHere trusts the repo at root for the person who set paws up in it, and says so; nothing when it is trusted.
-func trustHere(root string) {
-	real := gate.RealPath(root)
+// trustHere trusts the repo at root (a trust root, see gate.TrustRootAt) for the person who set paws up in it, and
+// says so; nothing when it is trusted.
+func trustHere(real string) {
 	if gate.LoadTrusted().Has(real) {
 		return
 	}

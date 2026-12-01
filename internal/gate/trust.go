@@ -46,22 +46,59 @@ func LoadTrusted() Trusted {
 func (t Trusted) Has(root string) bool { return slices.Contains(t.Repos, root) }
 
 // TrustRoot is the folder whose trust turns on the rules in the .paws folder pawsDir: the repo root when the .paws
-// folders in scope sit in a git repo (gitRoot) and the folder holding pawsDir is really inside it, else that folder
-// itself (outside a repo, or a folder of the repo that is a symlink to elsewhere). It is a real path, so a symlink or
-// another spelling of the folder is the same repo. skip is set for a .paws whose folder really sits in the repo's
-// .git or under a node_modules: RootRules never lists those, so they never load, whatever path reaches them.
+// folders in scope sit in a git repo (gitRoot, see repoRootAt) and the folder holding pawsDir is really inside it,
+// else that folder itself (outside a repo, or a folder of the repo that is a symlink to elsewhere). It is a real path,
+// so a symlink or another spelling of the folder is the same repo. skip is set for a .paws whose folder's real path
+// runs through a .git or node_modules folder (a dependency's rules, even one with its own .git): RootRules never
+// lists those, so they never load, whatever path reaches them.
 func TrustRoot(pawsDir, gitRoot string) (root string, skip bool) {
 	holder := RealPath(filepath.Dir(pawsDir))
+	if excluded(holder) {
+		return holder, true
+	}
 	if gitRoot != "" {
 		root := RealPath(gitRoot)
-		if holder == root {
+		if holder == root || strings.HasPrefix(holder, root+string(filepath.Separator)) {
 			return root, false
-		}
-		if rel, ok := strings.CutPrefix(holder, root+string(filepath.Separator)); ok {
-			return root, slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), unlisted)
 		}
 	}
 	return holder, false
+}
+
+// excluded reports whether the real path p runs through a folder RootRules never lists (see unlisted).
+func excluded(p string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(p), "/"), unlisted)
+}
+
+// repoRootAt is the git repo whose trust covers the .paws folders in scope at cwd: the repo root, "" outside one. A
+// home folder that is itself a git repo (dotfiles), or a repo above it, is no repo here: each folder with a .paws
+// under it is then its own trust root, and trust never walks the whole home folder.
+func repoRootAt(cwd string) string {
+	if b := scopeBoundary(cwd); isRepo(b) {
+		return b
+	}
+	return ""
+}
+
+// isRepo reports whether dir is a git repo root below the home folder (or outside it).
+func isRepo(dir string) bool {
+	if !hasGit(dir) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return true
+	}
+	d, h := RealPath(dir), RealPath(home)
+	return d != h && !strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// TrustRootAt is the trust root of cwd's own repo, a real path: its repo root (see repoRootAt), else cwd itself.
+func TrustRootAt(cwd string) string {
+	if r := repoRootAt(cwd); r != "" {
+		return RealPath(r)
+	}
+	return RealPath(cwd)
 }
 
 // unlisted reports whether RootRules skips a folder of this name: its .paws folders are never listed, nor loaded.
@@ -78,7 +115,10 @@ const MaxTrustDirs = 100000
 func RootRules(root string) (o OffRepo, ok bool) {
 	o.Root = root
 	var res Result
-	if !hasGit(root) {
+	if excluded(RealPath(root)) {
+		return o, true // nothing there ever loads
+	}
+	if !isRepo(root) {
 		if st, err := os.Stat(filepath.Join(root, ".paws")); err == nil && st.IsDir() {
 			loadDir(filepath.Join(root, ".paws"), &res)
 		}

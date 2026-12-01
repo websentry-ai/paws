@@ -164,3 +164,47 @@ func TestSymlinkIntoAnUnlistedFolderNeverLoads(t *testing.T) {
 		t.Errorf("RootRules doesn't list it either: %v", ok)
 	}
 }
+
+// A .paws whose real path runs through node_modules never loads: not when the dependency has its own .git, nor outside
+// any repo, trusted or not.
+func TestNodeModulesNeverLoadsInAnyBranch(t *testing.T) {
+	repo := trustEnv(t)
+	dep := filepath.Join(repo, "node_modules", "dep")
+	mustMkdir(t, filepath.Join(dep, ".git"))
+	loose := filepath.Join(os.Getenv("HOME"), "tools", "node_modules", "x")
+	for _, d := range []string{dep, loose} {
+		mustMkdir(t, filepath.Join(d, ".paws"))
+		mustWrite(t, filepath.Join(d, ".paws", "x.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	}
+	trust(t, repo, dep, loose)
+	for _, d := range []string{dep, loose} {
+		res := Collect(d)
+		if slices.Contains(ruleNames(res), "hidden") || res.OffRules() != 0 {
+			t.Errorf("%s: never loads, never off: %v, %d off", d, ruleNames(res), res.OffRules())
+		}
+		if o, _ := RootRules(RealPath(d)); o.Files() != 0 {
+			t.Errorf("%s: RootRules lists none of it: %d", d, o.Files())
+		}
+	}
+}
+
+// A home folder that is a git repo (dotfiles) is no repo for trust: a folder under it with a .paws is its own root.
+func TestHomeRepoIsNoRepo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	home := os.Getenv("HOME")
+	mustMkdir(t, filepath.Join(home, ".git"))
+	proj := filepath.Join(home, "proj")
+	mustMkdir(t, filepath.Join(proj, ".paws"))
+	mustWrite(t, filepath.Join(proj, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	res := Collect(proj)
+	if len(res.Off) != 1 || res.Off[0].Root != RealPath(proj) {
+		t.Fatalf("off under the folder, not the home repo: %+v", res.Off)
+	}
+	if got := TrustRootAt(proj); got != RealPath(proj) {
+		t.Errorf("TrustRootAt is the folder: %s", got)
+	}
+	if o, ok := RootRules(RealPath(proj)); !ok || o.Files() != 1 {
+		t.Errorf("RootRules lists the folder's own rule only: %d %v", o.Files(), ok)
+	}
+}

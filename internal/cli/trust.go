@@ -53,7 +53,7 @@ func Trust(args []string) int {
 		}
 	}
 	if len(roots) == 0 {
-		fmt.Printf("%s is already trusted: its rules in .paws/ run.\n", printable(tilde(gate.RealPath(projectRoot(path)))))
+		fmt.Printf("%s is already trusted: its rules in .paws/ run.\n", printable(tilde(gate.TrustRootAt(path))))
 		return 0
 	}
 	// Every rule the trust turns on, in every .paws folder of the repo: not only the ones in scope here.
@@ -155,7 +155,7 @@ func trustPath(args []string) (string, bool) {
 // trustRoots are the repo's own trust root, then those of the untrusted .paws folders in scope at path: trusting a
 // repo with no rules yet trusts the rules it gets later.
 func trustRoots(path string, res gate.Result) []string {
-	roots := []string{gate.RealPath(projectRoot(path))}
+	roots := []string{gate.TrustRootAt(path)}
 	for _, o := range res.Off {
 		if !slices.Contains(roots, o.Root) {
 			roots = append(roots, o.Root)

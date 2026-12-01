@@ -330,3 +330,40 @@ func TestAddProjectTrustsForAPerson(t *testing.T) {
 		t.Errorf("the added rules run: %d rules, off %+v", len(res.Rules), res.Off)
 	}
 }
+
+// printable drops bidi overrides and isolates, zero-width characters and line separators, not only control
+// characters: a rule name can't show text in another order than it reads.
+func TestPrintableDropsFormatCharacters(t *testing.T) {
+	if got := printable("a‮b⁦c⁩d​e f\x1bg"); got != "abcdefg" {
+		t.Errorf("printable = %q", got)
+	}
+	_, repo := hostileRepo(t)
+	writeFile(t, filepath.Join(repo, ".paws", "bidi.md"), "---\nname: \"safe‮gnp.exe\"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n  deny_message: \"ok⁦hidden⁩\"\n---\n")
+	asPerson(t, "n\n")
+	_, out := captureStdout(t, func() int { return Trust(nil) })
+	if strings.ContainsAny(out, "‮⁦⁩") || !strings.Contains(out, "safegnp.exe") || !strings.Contains(out, "deny message: okhidden") {
+		t.Errorf("the trust listing drops format characters:\n%q", out)
+	}
+	resetDryRun(t)
+	_, out = captureStdout(t, func() int { return Explain([]string{"ls"}) })
+	if strings.ContainsAny(out, "‮⁦⁩") || !strings.Contains(out, "safegnp.exe") {
+		t.Errorf("explain drops format characters:\n%q", out)
+	}
+}
+
+// With a dotfiles repo at $HOME, trust in a folder under it lists and trusts that folder, not the home folder.
+func TestTrustUnderAHomeRepo(t *testing.T) {
+	home, _ := hostileRepo(t)
+	os.MkdirAll(filepath.Join(home, ".git"), 0o755)
+	proj := filepath.Join(home, "notes")
+	writeFile(t, filepath.Join(proj, ".paws", "n.md"), "---\nname: notes-rule\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	t.Chdir(proj)
+	asPerson(t, "y\n")
+	code, out := captureStdout(t, func() int { return Trust(nil) })
+	if code != 0 || !strings.Contains(out, "has 1 rule in .paws/") || strings.Contains(out, "evil") {
+		t.Errorf("trust lists the folder's own rule, not the home folder's tree:\n%s", out)
+	}
+	if tr := gate.LoadTrusted(); len(tr.Repos) != 1 || tr.Repos[0] != gate.RealPath(proj) {
+		t.Errorf("the folder is trusted, not $HOME: %+v", tr)
+	}
+}

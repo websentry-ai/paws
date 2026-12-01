@@ -141,7 +141,8 @@ unbound-paws untrust          # turn them off again
 unbound-paws explain ls       # lists rules that are off under "off until you trust"
 ```
 
-Trust is per repo folder (the repo root's real path, or the folder holding `.paws/` outside a git repo), kept in
+Trust is per repo folder (the repo root's real path, or the folder holding `.paws/` outside a git repo or under a
+home folder that is itself a git repo), kept in
 `~/.paws/trusted.json` (0600). `trust` lists the rules of every `.paws/` folder in the repo, since trusting the repo
 turns them all on. paws never loads a `.paws/` whose real path is in `.git` or under `node_modules`. Once you trust a repo, later edits to its rules run without asking again, as with
 Claude Code's folder trust: review rule changes like any other code you pull. `unbound-paws init` and

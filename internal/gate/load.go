@@ -47,10 +47,7 @@ func UserDir() string {
 func Collect(cwd string) Result {
 	var res Result
 	user := UserDir()
-	gitRoot := ""
-	if b := scopeBoundary(cwd); hasGit(b) {
-		gitRoot = b
-	}
+	gitRoot := repoRootAt(cwd)
 	var trusted *Trusted
 	for _, dir := range pawsDirs(cwd) {
 		res.Dirs = append(res.Dirs, dir)

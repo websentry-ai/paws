@@ -277,11 +277,11 @@ func Add(args []string) int {
 	if f.project {
 		// The rules went into the repo's .paws: a repo's own rules run only once the user trusts it.
 		cwd, _ := os.Getwd()
-		root := projectRoot(cwd)
+		root := gate.TrustRootAt(cwd)
 		switch {
 		case byPerson():
 			trustHere(root)
-		case !gate.LoadTrusted().Has(gate.RealPath(root)):
+		case !gate.LoadTrusted().Has(root):
 			fmt.Printf("\nThis repo's rules, these included, are off until you trust it: run `%s trust` in your terminal.\n", cliName)
 		}
 	}

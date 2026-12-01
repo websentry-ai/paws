@@ -29,6 +29,7 @@ type fakePortal struct {
 	loginEmail  string            // account_email in the /device/token reply; "" leaves it out, like an older portal
 	replaced    []string          // `replaces` of each /device/replace request, with its Authorization after a space
 	replaceWith int               // the /device/replace status (0 is 200); 404 is a portal from before it
+	onReplace   func()            // runs when /device/replace is asked, before it answers
 	triggers    string            // the /catalog/triggers reply
 	histories   []string
 }
@@ -78,6 +79,9 @@ func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"saved":true}`)
 	case "POST /paws/v1/device/replace":
+		if s.onReplace != nil {
+			s.onReplace()
+		}
 		if s.replaceWith != 0 {
 			s.replaced = append(s.replaced, "failed")
 			w.WriteHeader(s.replaceWith)

@@ -241,6 +241,12 @@ func Login(args []string) int {
 	// laptop already holds elsewhere or can't read. A loopback portal is this machine, so it isn't asked about.
 	in := bufio.NewReader(os.Stdin)
 	old, oldErr := loadCredentials()
+	if old == nil && oldErr == nil {
+		// A file without a token or portal address may still be someone's login: it is replaced only when asked.
+		if _, err := os.Stat(path); err == nil {
+			oldErr = fmt.Errorf("%s has no token or portal address", path)
+		}
+	}
 	host := portalHost(api)
 	if api != defaultPortalAPI && !loopbackHost(api) && (old == nil || strings.TrimSuffix(old.API, "/") != api) &&
 		!ask(in, fmt.Sprintf("Log in to a non-default portal %s?", host),
@@ -303,9 +309,15 @@ func Login(args []string) int {
 			c.Replaces = old.Token
 			if werr := writePrivate(path, c); werr != nil {
 				c.Replaces = ""
+				fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v), and couldn't save it to try again (%v); it won't be retried: remove the older entry for this laptop under Settings, Your laptops\n", err, werr)
+			} else {
+				fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); `%s sync` tries again\n", err, cliName)
 			}
-			fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); `%s sync` tries again\n", err, cliName)
 		}
+	}
+	// A handover an earlier login left pending is dropped with the login it belonged to: its device is logged out.
+	if old != nil {
+		logoutPending(old)
 	}
 	if st := loadPortalState(); st.Revoked {
 		st.Revoked, st.AccountDeleted = false, false
@@ -410,6 +422,19 @@ func replaceOld(c, old *credentials) error {
 		return nil
 	}
 	return portalError(status, body)
+}
+
+// logoutPending logs out the older device c still meant to hand over (Replaces), best effort, before the token is
+// forgotten; if that fails, it says where to remove it.
+func logoutPending(c *credentials) {
+	if c.Replaces == "" {
+		return
+	}
+	status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Replaces, map[string]string{})
+	if err == nil && retired(status) {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "paws: couldn't log out an older device of this laptop on %s; remove it under Settings, Your laptops there\n", portalHost(c.API))
 }
 
 // retryReplace is `paws sync`'s one more try at a handover login couldn't finish. Either way the pending token is
@@ -582,6 +607,7 @@ func logout(strict bool) int {
 			fmt.Fprintln(os.Stderr, "paws: couldn't disconnect this laptop in the portal; kept your login so you can run this again when the portal answers")
 			return 1
 		}
+		logoutPending(c)
 	}
 	if err := clearPortal(); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: removing portal rules: %v\n", err)

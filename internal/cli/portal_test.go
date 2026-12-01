@@ -888,3 +888,66 @@ func TestLoginKeepsTheOldDeviceWhenTheHandoverFails(t *testing.T) {
 		})
 	}
 }
+
+// If even the pending handover can't be saved, login says plainly it won't be retried.
+func TestLoginSaysAHandoverItCannotSaveWontBeRetried(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	srv.loginEmail = "alice@example.com"
+	srv.replaceWith = http.StatusInternalServerError
+	srv.onReplace = func() { os.Chmod(home, 0o500) } // the new login is saved; the next write fails
+	t.Cleanup(func() { os.Chmod(home, 0o700) })
+	code, _, errOut := loginSwitch(t, false, "")
+	if code != 0 || !strings.Contains(errOut, "it won't be retried: remove the older entry for this laptop under Settings, Your laptops") || strings.Contains(errOut, "tries again") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || c.Replaces != "" {
+		t.Errorf("credentials %+v", c)
+	}
+}
+
+// A credentials.json with no token or portal address may still be someone's login: replacing it is asked about.
+func TestLoginAsksBeforeReplacingALoginWithoutATokenOrPortal(t *testing.T) {
+	for _, data := range []string{`{}`, `{"api":"https://paws-api.getunbound.ai"}`, `{"token":"t"}`} {
+		home, srv := switchEnv(t, "")
+		path := filepath.Join(home, "credentials.json")
+		os.WriteFile(path, []byte(data), 0o600)
+		code, _, errOut := loginSwitch(t, false, "")
+		if code != 1 || !strings.Contains(errOut, "has no token or portal address") || !strings.Contains(errOut, "not replacing a login paws can't read without a terminal") {
+			t.Errorf("%s: exit %d, stderr %q", data, code, errOut)
+		}
+		if got, _ := os.ReadFile(path); string(got) != data || srv.count("") != 0 {
+			t.Errorf("%s: file %q, requests %v", data, got, srv.requests)
+		}
+	}
+}
+
+// A pending handover token is never just dropped: logout, a re-login and a switch each log its device out first.
+func TestPendingHandoverDeviceIsLoggedOutWhenItsLoginGoes(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T, srv *fakePortal) int{
+		"logout": func(t *testing.T, srv *fakePortal) int {
+			code, _ := captureStdout(t, func() int { return Logout(nil) })
+			return code
+		},
+		"login again": func(t *testing.T, srv *fakePortal) int {
+			srv.loginEmail = "alice@example.com"
+			code, _, _ := loginSwitch(t, false, "")
+			return code
+		},
+		"switch account": func(t *testing.T, srv *fakePortal) int {
+			code, _, _ := loginSwitch(t, true, "y\n")
+			return code
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, srv := switchEnv(t, "")
+			writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"),
+				Token: "tok-old", AccountEmail: "alice@example.com", Replaces: "tok-older"})
+			if code := run(t, srv); code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+			if !slices.Contains(srv.auths, "Bearer tok-older") {
+				t.Errorf("the pending device must be logged out: %v", srv.auths)
+			}
+		})
+	}
+}

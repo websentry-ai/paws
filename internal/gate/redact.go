@@ -5,9 +5,10 @@ import (
 	"unicode/utf8"
 )
 
-// A value as a shell command spells it: a quoted string up to its closing quote, or a run of characters up to a
-// space or quote (the quote may close an outer string). An already masked value stays as it is.
-const val = `(?:\*\*\*|'[^']*'|"[^"]*"|[^\s'"]+)`
+// A value as a shell command spells it: a quoted string up to its closing quote (a \" inside double quotes does not
+// close it), or a run of characters up to a space or quote (the quote may close an outer string). An already masked
+// value stays as it is.
+const val = `(?:\*\*\*|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+)`
 
 // Names that mark a header, YAML or JSON key as holding a secret.
 const (

@@ -69,6 +69,8 @@ func TestRedact(t *testing.T) {
 		{"yaml key", `printf 'password: hunter2\n' > c.yml`, "hunter2", "password: ***"},
 		{"yaml key, single-quoted", `printf "password: 'my secret'\n" > c.yml`, "secret", "password: ***"},
 		{"yaml key, double-quoted", `printf 'password: "my secret"\n' > c.yml`, "secret", "password: ***"},
+		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
+		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},
 		{"slack webhook", `curl -X POST https://hooks.slack` + `.com/services/T` + `fZ8UzDzV8/BfUkkibjL5/DZPjN0MEQ7wjJJibaZUPgHV7 -d '{}'`, "DZPjN0MEQ7wjJJibaZUPgHV7", "curl -X POST"},
 		{"?key= query", `curl "https://maps.example/api?key=abc123&q=x"`, "abc123", "?key=***&q=x"},

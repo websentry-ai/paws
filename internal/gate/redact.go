@@ -38,7 +38,7 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^\s:']+:)[^']*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^\s:"]+:)(?:[^"\\]|\\.)*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^\s:"\\]+:)(?:[^"\\]|\\[^"])*`), "${1}***"},
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)['"]?[^\s:'"]+:)[^\s'"]+`), "${1}***"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)['"]?[^\s:'"]+:)` + val), "${1}***"},
 	// Passwords given to -p or -k, only for the commands where that flag takes one: elsewhere -p means a port.
 	{regexp.MustCompile(`(?i)(\b(?:docker|podman|buildah|nerdctl|helm|skopeo|oras|crane|az|oc|cf)\s+(?:[\w-]+\s+)?login\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
 	{regexp.MustCompile(`(\bsshpass\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},

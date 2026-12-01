@@ -78,6 +78,8 @@ func TestRedact(t *testing.T) {
 		{"header value with the other quote inside", `curl -H "Cookie: session=abc'def" https://example.com`, "def", `-H "Cookie: ***"`},
 		{"flag, two spaces before the value", "mysql --password  hunter2 db", "hunter2", "--password  ***"},
 		{"flag, tab before the value", "mysql --password\thunter2 db", "hunter2", "--password"},
+		{"google key before another query parameter", `curl 'https://example.com/?k=AIzaPtYgjmUhBel31iEl2hpChYgCfrL1spNxnyV&region=us'`, "AIzaPtYgjm", "&region=us"},
+		{"npm token before a query separator", `curl "https://r.example/?t=npm_abcdefghijklmnopqrstuvwxyz0123456789&x=1"`, "npm_abcdefgh", "&x=1"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

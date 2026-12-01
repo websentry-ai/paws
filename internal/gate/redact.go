@@ -58,6 +58,14 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-
 	{regexp.MustCompile(`\bpk_[\w-]{8,}`), "***"},          // a paws login key
 	{regexp.MustCompile(`\bgithub_pat_\w+`), "***"},
+	// Provider token prefixes, masked wherever they sit: the gitleaks rules want a delimiter after the token, and a
+	// query string's & is not one of them.
+	{regexp.MustCompile(`\bAIza[\w-]{35}`), "***"},                     // Google API key
+	{regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}`), "***"},               // npm token
+	{regexp.MustCompile(`\bhf_[A-Za-z]{34}`), "***"},                   // Hugging Face token
+	{regexp.MustCompile(`\brk_(?:live|test)_[A-Za-z0-9]{10,}`), "***"}, // Stripe restricted key
+	{regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), "***"},       // AWS access key id
+	{regexp.MustCompile(`\bhvs\.[\w-]{20,}`), "***"},                   // Vault token
 	{regexp.MustCompile(`\bglpat-[\w-]{16,}`), "***"},
 	{regexp.MustCompile(`\beyJ[\w-]+\.[\w-]+\.[\w-]+`), "***"}, // a bare JWT
 }

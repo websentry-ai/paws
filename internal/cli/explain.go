@@ -129,7 +129,7 @@ func Explain(args []string) int {
 		printCountsToward(res.Rules, ev, hook.CallOf(in.ToolName, in.ToolInput).Env())
 	}
 
-	printDecision(gate.Decide(ev, res.Rules))
+	printDecision(decide(in.HookEventName, []gate.Event{ev}, res.Rules))
 	return 0
 }
 

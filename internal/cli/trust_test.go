@@ -292,3 +292,41 @@ func TestUntrustFindsATrustedFolderAbove(t *testing.T) {
 		t.Errorf("a second untrust says nothing is trusted: %s", out)
 	}
 }
+
+// explain decides as the gate does: an agent's `unbound-paws trust` is denied, whatever the rules say.
+func TestExplainDeniesTrustLikeTheGate(t *testing.T) {
+	resetDryRun(t)
+	hostileRepo(t)
+	_, out := captureStdout(t, func() int { return Explain([]string{"unbound-paws trust"}) })
+	if !strings.Contains(out, "DENY — "+trustReason) {
+		t.Errorf("explain shows the gate's deny of trust:\n%s", out)
+	}
+}
+
+// add --project writes rules into the repo's .paws: a person at a terminal trusts the repo, as init does; otherwise
+// add says the rules are off until trust.
+func TestAddProjectTrustsForAPerson(t *testing.T) {
+	b, _ := catalogEnv(t)
+	b.publish(t, writeTestCatalog(t))
+	for _, k := range agentMarkers {
+		t.Setenv(k, "")
+	}
+	repo := filepath.Join(t.TempDir(), "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	t.Chdir(repo)
+	old := interactive
+	interactive = func() bool { return false }
+	code, out := captureStdout(t, func() int { return Add([]string{"--project", "source-control/git"}) })
+	interactive = old
+	if code != 0 || !strings.Contains(out, "are off until you trust it: run `unbound-paws trust` in your terminal") || len(gate.LoadTrusted().Repos) != 0 {
+		t.Fatalf("no person: nothing trusted, and add says the rules are off: %d %s", code, out)
+	}
+	asPerson(t, "")
+	code, out = captureStdout(t, func() int { return Add([]string{"--project", "writing"}) })
+	if code != 0 || !strings.Contains(out, "Trusted this repo's own rules") || !gate.LoadTrusted().Has(gate.RealPath(repo)) {
+		t.Errorf("a person's add --project trusts the repo: %d %s", code, out)
+	}
+	if res := gate.Collect(repo); len(res.Off) != 0 || len(res.Rules) == 0 {
+		t.Errorf("the added rules run: %d rules, off %+v", len(res.Rules), res.Off)
+	}
+}

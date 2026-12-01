@@ -56,11 +56,15 @@ func Init(args []string) int {
 func initTrust(targets []initTarget) {
 	cwd, _ := os.Getwd()
 	root := projectRoot(cwd)
-	if !byPerson() || !slices.ContainsFunc(targets, func(t initTarget) bool {
+	if byPerson() && slices.ContainsFunc(targets, func(t initTarget) bool {
 		return filepath.Clean(t.path) == filepath.Clean(t.a.HookFile(false, root))
 	}) {
-		return
+		trustHere(root)
 	}
+}
+
+// trustHere trusts the repo at root for the person who set paws up in it, and says so; nothing when it is trusted.
+func trustHere(root string) {
 	real := gate.RealPath(root)
 	if gate.LoadTrusted().Has(real) {
 		return

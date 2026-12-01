@@ -58,14 +58,14 @@ func Collect(cwd string) Result {
 			loadDir(dir, &res)
 			continue
 		}
-		if gitRoot != "" && inNodeModules(dir, gitRoot) {
-			continue // a dependency's rules, not the repo's
+		root, skip := TrustRoot(dir, gitRoot)
+		if skip {
+			continue // in .git or a dependency's node_modules, by its real path: never the repo's rules
 		}
 		if trusted == nil {
 			t := LoadTrusted()
 			trusted = &t
 		}
-		root := TrustRoot(dir, gitRoot)
 		if trusted.Has(root) {
 			loadDir(dir, &res)
 			if !slices.Contains(res.Trusted, root) {

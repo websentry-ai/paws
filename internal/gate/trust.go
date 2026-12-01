@@ -48,15 +48,25 @@ func (t Trusted) Has(root string) bool { return slices.Contains(t.Repos, root) }
 // TrustRoot is the folder whose trust turns on the rules in the .paws folder pawsDir: the repo root when the .paws
 // folders in scope sit in a git repo (gitRoot) and the folder holding pawsDir is really inside it, else that folder
 // itself (outside a repo, or a folder of the repo that is a symlink to elsewhere). It is a real path, so a symlink or
-// another spelling of the folder is the same repo.
-func TrustRoot(pawsDir, gitRoot string) string {
+// another spelling of the folder is the same repo. skip is set for a .paws whose folder really sits in the repo's
+// .git or under a node_modules: RootRules never lists those, so they never load, whatever path reaches them.
+func TrustRoot(pawsDir, gitRoot string) (root string, skip bool) {
 	holder := RealPath(filepath.Dir(pawsDir))
 	if gitRoot != "" {
-		if root := RealPath(gitRoot); holder == root || strings.HasPrefix(holder, root+string(filepath.Separator)) {
-			return root
+		root := RealPath(gitRoot)
+		if holder == root {
+			return root, false
+		}
+		if rel, ok := strings.CutPrefix(holder, root+string(filepath.Separator)); ok {
+			return root, slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), unlisted)
 		}
 	}
-	return holder
+	return holder, false
+}
+
+// unlisted reports whether RootRules skips a folder of this name: its .paws folders are never listed, nor loaded.
+func unlisted(name string) bool {
+	return strings.EqualFold(name, ".git") || strings.EqualFold(name, "node_modules")
 }
 
 // MaxTrustDirs is how many folders RootRules looks through in a repo before it gives up.
@@ -83,7 +93,7 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		name := d.Name()
 		if name == ".paws" && path != user {
 			// A .paws folder, or a symlink to one (a team-shared rules folder), loads as Collect loads it.
-			if st, err := os.Stat(path); err == nil && st.IsDir() && TrustRoot(path, root) == root {
+			if st, err := os.Stat(path); err == nil && st.IsDir() {
 				loadDir(path, &res)
 			}
 			return skipDir(d)
@@ -91,7 +101,7 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		if !d.IsDir() {
 			return nil
 		}
-		if name == ".git" || name == "node_modules" {
+		if unlisted(name) {
 			return filepath.SkipDir
 		}
 		if n++; n > MaxTrustDirs {
@@ -111,13 +121,6 @@ func skipDir(d fs.DirEntry) error {
 		return filepath.SkipDir
 	}
 	return nil
-}
-
-// inNodeModules reports whether pawsDir is inside a node_modules folder of the repo at gitRoot: a dependency's .paws
-// is not the repo's, and Collect never loads it.
-func inNodeModules(pawsDir, gitRoot string) bool {
-	rel, err := filepath.Rel(gitRoot, pawsDir)
-	return err == nil && slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "node_modules")
 }
 
 // RealPath is p absolute with symlinks resolved; p cleaned when it doesn't resolve.

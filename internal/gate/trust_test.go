@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // trust writes the trust file as `paws trust` does, trusting each of roots by its real path.
@@ -133,5 +136,31 @@ func TestTrustRootOfASymlinkedFolder(t *testing.T) {
 	}
 	if o, ok := RootRules(RealPath(repo)); !ok || o.Files() != 3 {
 		t.Errorf("the repo's rules are its own 3 files, not the linked folder's: %d %v", o.Files(), ok)
+	}
+}
+
+// A repo folder that is a symlink into the repo's node_modules or .git reaches a .paws that RootRules never lists:
+// it never loads either, by whatever path, trusted or not.
+func TestSymlinkIntoAnUnlistedFolderNeverLoads(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	for _, target := range []string{filepath.Join("node_modules", "evil"), filepath.Join(".git", "evil")} {
+		mustMkdir(t, filepath.Join(repo, target, ".paws"))
+		mustWrite(t, filepath.Join(repo, target, ".paws", "x.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	}
+	for i, target := range []string{filepath.Join(repo, "node_modules", "evil"), filepath.Join(repo, ".git", "evil")} {
+		link := filepath.Join(repo, "link"+string(rune('a'+i)))
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		for _, cwd := range []string{link, target} {
+			res := Collect(cwd)
+			if slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) || res.OffRules() != 0 {
+				t.Errorf("%s: the rule under %s never loads: %v, %d off", cwd, target, ruleNames(res), res.OffRules())
+			}
+		}
+	}
+	if o, ok := RootRules(RealPath(repo)); !ok || slices.ContainsFunc(o.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) {
+		t.Errorf("RootRules doesn't list it either: %v", ok)
 	}
 }

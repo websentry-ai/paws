@@ -143,9 +143,10 @@ unbound-paws explain ls       # lists rules that are off under "off until you tr
 
 Trust is per repo folder (the repo root's real path, or the folder holding `.paws/` outside a git repo), kept in
 `~/.paws/trusted.json` (0600). `trust` lists the rules of every `.paws/` folder in the repo, since trusting the repo
-turns them all on. A `.paws/` under `node_modules` is a dependency's, so paws never loads it. Once you trust a repo, later edits to its rules run without asking again, as with
-Claude Code's folder trust: review rule changes like any other code you pull. `unbound-paws init` in a terminal trusts
-the repo you run it in, since you are setting paws up there; `init --global` trusts nothing.
+turns them all on. paws never loads a `.paws/` whose real path is in `.git` or under `node_modules`. Once you trust a repo, later edits to its rules run without asking again, as with
+Claude Code's folder trust: review rule changes like any other code you pull. `unbound-paws init` and
+`unbound-paws add --project` in a terminal trust the repo you run them in, since you are setting paws up there;
+`init --global` trusts nothing. Without a terminal, `add --project` says the rules it added are off until you trust.
 
 The limits: `trust` refuses to run without a terminal or inside an agent's command (`CLAUDECODE`, or Codex's
 `CODEX_THREAD_ID` or `CODEX_SANDBOX`, is set), and the hook denies an agent's command that runs `unbound-paws trust` or

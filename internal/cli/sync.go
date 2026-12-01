@@ -180,6 +180,7 @@ func Sync(args []string) int {
 	if creds.AccountEmail != "" {
 		fmt.Printf("Account: %s\n", printable(creds.AccountEmail))
 	}
+	retryReplace(creds)
 	rep, err := syncNow(creds, cwd)
 	if errors.Is(err, errRevoked) {
 		fmt.Fprint(os.Stderr, loggedOutNotice(errors.Is(err, errAccountDeleted)))

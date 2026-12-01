@@ -78,6 +78,9 @@ type credentials struct {
 	// Empty when nothing had been synced, or for a login from before scan.
 	SyncFrom  string `json:"sync_from,omitempty"`
 	SyncFromN int    `json:"sync_from_count,omitempty"` // with SyncFrom, sync's cursor: records at that second up to here
+	// Replaces is the token of this laptop's old device of the same account when handing it over to this login
+	// (POST /device/replace) failed: `paws sync` tries once more.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 func credentialsPath() string {
@@ -296,7 +299,13 @@ func Login(args []string) int {
 	case switched:
 		retireOld(old)
 	case old != nil:
-		replaceOld(&c, old)
+		if err := replaceOld(&c, old); err != nil {
+			c.Replaces = old.Token
+			if werr := writePrivate(path, c); werr != nil {
+				c.Replaces = ""
+			}
+			fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); `%s sync` tries again\n", err, cliName)
+		}
 	}
 	if st := loadPortalState(); st.Revoked {
 		st.Revoked, st.AccountDeleted = false, false
@@ -387,13 +396,36 @@ func loopbackHost(api string) bool {
 }
 
 // replaceOld has the new device of the same account take over from the laptop's old one (its scan and inventory)
-// with POST /device/replace. A portal from before that endpoint gets the old device logged out instead.
-func replaceOld(c, old *credentials) {
-	status, _, err := postJSON(c.API+"/paws/v1/device/replace", c.Token, map[string]string{"replaces": old.Token})
-	if err == nil && status/100 == 2 {
+// with POST /device/replace. A portal from before that endpoint (404) gets the old device logged out instead. Any
+// other failure keeps the old device as it is (logging it out would drop the handover) and returns the error.
+func replaceOld(c, old *credentials) error {
+	status, body, err := postJSON(c.API+"/paws/v1/device/replace", c.Token, map[string]string{"replaces": old.Token})
+	switch {
+	case err != nil:
+		return err
+	case status/100 == 2:
+		return nil
+	case status == http.StatusNotFound:
+		retireOld(old)
+		return nil
+	}
+	return portalError(status, body)
+}
+
+// retryReplace is `paws sync`'s one more try at a handover login couldn't finish. Either way the pending token is
+// forgotten; if this try fails too, the user removes the old laptop in Settings.
+func retryReplace(c *credentials) {
+	if c.Replaces == "" {
 		return
 	}
-	retireOld(old)
+	err := replaceOld(c, &credentials{API: c.API, Token: c.Replaces, AccountEmail: c.AccountEmail})
+	c.Replaces = ""
+	if path := credentialsPath(); path != "" {
+		writePrivate(path, c)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); remove the older entry for this laptop under Settings, Your laptops\n", err)
+	}
 }
 
 // retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.

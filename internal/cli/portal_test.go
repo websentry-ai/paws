@@ -775,7 +775,7 @@ func TestCatalogAPIFollowsTheLogin(t *testing.T) {
 func TestLoginOnAPortalWithoutReplaceLogsTheOldDeviceOut(t *testing.T) {
 	_, srv := switchEnv(t, "")
 	srv.loginEmail = "alice@example.com"
-	srv.failReplace = true
+	srv.replaceWith = http.StatusNotFound
 	if code, _, errOut := loginSwitch(t, false, ""); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -842,4 +842,49 @@ func TestLoginAsksBeforeANonDefaultPortal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The test portal is on this machine: no question, as every other login test shows.
+}
+
+// Any other handover failure keeps the old device (logging it out would drop its scan and inventory): login warns,
+// and `paws sync` tries once more, then says where to remove the old laptop.
+func TestLoginKeepsTheOldDeviceWhenTheHandoverFails(t *testing.T) {
+	for name, retry := range map[string]int{"retry works": 0, "retry fails": http.StatusBadGateway} {
+		t.Run(name, func(t *testing.T) {
+			_, srv := switchEnv(t, "")
+			srv.loginEmail = "alice@example.com"
+			srv.replaceWith = http.StatusInternalServerError
+			code, _, errOut := loginSwitch(t, false, "")
+			if code != 0 || !strings.Contains(errOut, "couldn't hand the laptop's old device over to this login") || !strings.Contains(errOut, "`unbound-paws sync` tries again") {
+				t.Fatalf("exit %d, stderr %q", code, errOut)
+			}
+			if slices.Contains(srv.auths, "Bearer tok-old") {
+				t.Errorf("the old device was logged out: %v", srv.auths)
+			}
+			if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || c.Replaces != "tok-old" {
+				t.Fatalf("credentials %+v; want the new login with the pending handover", c)
+			}
+			srv.replaceWith = retry
+			var errSync string
+			captureStdout(t, func() int {
+				var code int
+				code, errSync = capture(t, &os.Stderr, func() int { return Sync(nil) })
+				return code
+			})
+			want := []string{"failed", "tok-old Bearer tok-login"}
+			if retry != 0 {
+				want = []string{"failed", "failed"}
+			}
+			if !slices.Equal(srv.replaced, want) {
+				t.Errorf("replace requests %v, want %v", srv.replaced, want)
+			}
+			if c, _ := loadCredentials(); c == nil || c.Replaces != "" {
+				t.Errorf("the pending handover must be forgotten after one retry: %+v", c)
+			}
+			if (retry != 0) != strings.Contains(errSync, "remove the older entry for this laptop under Settings, Your laptops") {
+				t.Errorf("sync stderr %q", errSync)
+			}
+			if slices.Contains(srv.auths, "Bearer tok-old") {
+				t.Errorf("the old device was logged out: %v", srv.auths)
+			}
+		})
+	}
 }

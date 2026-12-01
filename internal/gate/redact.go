@@ -6,9 +6,10 @@ import (
 )
 
 // A value as a shell command spells it: one shell word, so quoted parts it runs into (abc"def ghi") belong to it and a
-// \" inside double quotes doesn't close them. A quote that never closes is left alone, since it may close an outer
-// string (sh -c "export TOKEN=x"). An already masked value stays as it is.
-const val = `(?:\*\*\*|(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)`
+// \" inside double quotes doesn't close them. Inside an outer sh -c "...", a value quoted as \"two words\" is one
+// word too. A quote that never closes is left alone, since it may close an outer string (sh -c "export TOKEN=x"). An
+// already masked value stays as it is.
+const val = `(?:\*\*\*|(?:\\"(?:[^"\\]|\\[^"])*\\"|'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+)`
 
 // Names that mark a header, YAML or JSON key as holding a secret.
 const (
@@ -36,6 +37,7 @@ var redactPatterns = []struct {
 	// curl -u user:pass, --user=user:pass: the user stays.
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^\s:']+:)[^']*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^\s:"]+:)(?:[^"\\]|\\.)*`), "${1}***"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^\s:"\\]+:)(?:[^"\\]|\\[^"])*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)['"]?[^\s:'"]+:)[^\s'"]+`), "${1}***"},
 	// Passwords given to -p or -k, only for the commands where that flag takes one: elsewhere -p means a port.
 	{regexp.MustCompile(`(?i)(\b(?:docker|podman|buildah|nerdctl|helm|skopeo|oras|crane|az|oc|cf)\s+(?:[\w-]+\s+)?login\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},

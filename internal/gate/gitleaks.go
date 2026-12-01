@@ -106,7 +106,7 @@ func redactGitleaks(s string) string {
 		// A rule whose match takes the delimiter on both sides misses the second of two secrets one space apart:
 		// the first match used up that space. Run it again until it masks nothing more.
 		for pass := 0; re != nil && pass < 8; pass++ {
-			masked := r.mask(re, s)
+			masked := r.mask(re, s, matchView(s))
 			if masked == s {
 				break
 			}
@@ -116,15 +116,26 @@ func redactGitleaks(s string) string {
 	return s
 }
 
-func (r *gitleaksRule) mask(re *regexp.Regexp, s string) string {
-	ms := re.FindAllStringSubmatchIndex(s, -1)
+// matchView is s with each URL query separator (& and ?) as a space, the same length, so a rule that wants a delimiter
+// after its token also finds one before the next query parameter. Matches index into s unchanged.
+func matchView(s string) string {
+	return strings.Map(func(c rune) rune {
+		if c == '&' || c == '?' {
+			return ' '
+		}
+		return c
+	}, s)
+}
+
+func (r *gitleaksRule) mask(re *regexp.Regexp, s, view string) string {
+	ms := re.FindAllStringSubmatchIndex(view, -1)
 	if ms == nil {
 		return s
 	}
 	var b strings.Builder
 	last := 0
 	for _, m := range ms {
-		lo, hi := secretSpan(s, m, r.secretGroup)
+		lo, hi := secretSpan(view, m, r.secretGroup)
 		if hi == m[1] {
 			hi = tokenEnd(s, hi) // a rule that matches only a fixed prefix of the token (bedrock-api-key-...)
 		}

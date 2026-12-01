@@ -87,6 +87,8 @@ func TestRedact(t *testing.T) {
 		{"curl -u, password runs into a quoted part", `curl -u admin:abc"def ghi" https://example.com`, "ghi", "-u admin:***"},
 		{"curl -u, double-quoted password joined to a quoted part", `curl -u "admin:abc"'def ghi' https://x`, "ghi", "curl -u "},
 		{"curl -u, single-quoted password joined to a quoted part", `curl -u 'admin:abc'"def ghi" https://x`, "ghi", "curl -u "},
+		{"digitalocean token before another query parameter", "curl 'https://api.example/?t=dop_v1_" + strings.Repeat("a1b2c3d4", 8) + "&x=1'", "a1b2c3d4a1b2", "&x=1"},
+		{"yaml key, doubled single quote inside", `printf "password: 'it''s a secret'\n" > c.yml`, "secret'", "password: ***"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

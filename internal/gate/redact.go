@@ -59,7 +59,7 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*'` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^'\n]+`), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\*\*\*|\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s'",}]+)`), "${1}***"},
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\*\*\*|\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}]+)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\*\*\*|\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)`), "${1}***"},
 	{regexp.MustCompile(`\b(?:sk_live_|sk_test_|ghp_|gho_|ghs_|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}`), "***"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-

@@ -195,7 +195,9 @@ removes those rules.
 `unbound-paws login --api <url>` logs in to another portal: login ignores
 `PAWS_PORTAL_API`, so a pasted variable can't send it to another server. The
 address must be https; plain http is accepted only for `localhost`,
-`127.0.0.1` or `::1`, with a warning. You confirm the code in your own
+`127.0.0.1` or `::1`, with a warning. Once logged in, every command (`add`
+and `search` too) uses that portal; not logged in, `add` and `search` use
+`PAWS_PORTAL_API` (default `https://paws-api.getunbound.ai`). You confirm the code in your own
 signed-in browser. If the laptop is already logged in to another account or
 another portal, login asks before it switches (`[y/N]`); without a terminal
 it refuses, and `unbound-paws logout` then `unbound-paws login` switches on

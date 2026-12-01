@@ -550,17 +550,18 @@ func TestLoginRecordsWhereSyncStood(t *testing.T) {
 // Logging in again on a laptop sends the token it held, so the portal retires the old device; logging out tells the
 // portal too. A token for another portal is never sent.
 func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
-	srv := &fakePortal{t: t}
+	srv := &fakePortal{t: t, loginEmail: "alice@example.com"}
 	home := portalEnv(t, srv)
 	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
-	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-old"})
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-old", AccountEmail: "alice@example.com"})
 	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("login exit %d: %s", code, out)
 	}
 	if srv.loginBody["replaces"] != "tok-old" {
 		t.Errorf("POST /device/token replaces = %q, want tok-old", srv.loginBody["replaces"])
 	}
-	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://other.example", Token: "tok-elsewhere"})
+	elsewhere := &fakePortal{t: t}
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: srvURL(t, elsewhere), Token: "tok-elsewhere"})
 	oldInteractive := interactive
 	interactive = func() bool { return true } // the switch to this portal is asked about
 	defer func() { interactive = oldInteractive }()
@@ -568,6 +569,9 @@ func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
 	captureStdout(t, func() int { return Login(loginArgs()) })
 	if _, sent := srv.loginBody["replaces"]; sent || srv.loginBody == nil {
 		t.Errorf("sent another portal's token: %v", srv.loginBody)
+	}
+	if elsewhere.count("POST /paws/v1/device/logout") != 1 || srv.count("POST /paws/v1/device/logout") != 0 {
+		t.Errorf("the other portal's device must be logged out there: %v, here %v", elsewhere.requests, srv.requests)
 	}
 	if code, out := captureStdout(t, func() int { return Logout(nil) }); code != 0 || srv.count("POST /paws/v1/device/logout") != 1 {
 		t.Errorf("logout exit %d, %d logout calls: %s", code, srv.count("POST /paws/v1/device/logout"), out)
@@ -644,30 +648,82 @@ func TestLoginAsksBeforeSwitchingAccounts(t *testing.T) {
 	}
 }
 
-// The same account (any case), or one an older portal didn't name, logs in again without a question.
+// The same account (any case) logs in again without a question, replacing the laptop's old device.
 func TestLoginSameAccountDoesNotAsk(t *testing.T) {
-	for _, email := range []string{"ALICE@example.com", ""} {
-		_, srv := switchEnv(t, "")
-		srv.loginEmail = email
-		if code, out, errOut := loginSwitch(t, false, ""); code != 0 || strings.Contains(out, "[y/N]") {
-			t.Errorf("%q: exit %d, out %q, stderr %q", email, code, out, errOut)
-		}
-		if srv.loginBody["replaces"] != "tok-old" || srv.count("POST /paws/v1/device/logout") != 0 {
-			t.Errorf("%q: replaces %q, requests %v", email, srv.loginBody["replaces"], srv.requests)
-		}
+	_, srv := switchEnv(t, "")
+	srv.loginEmail = "ALICE@example.com"
+	if code, out, errOut := loginSwitch(t, false, ""); code != 0 || strings.Contains(out, "[y/N]") {
+		t.Errorf("exit %d, out %q, stderr %q", code, out, errOut)
+	}
+	if srv.loginBody["replaces"] != "tok-old" || srv.count("POST /paws/v1/device/logout") != 0 {
+		t.Errorf("replaces %q, requests %v", srv.loginBody["replaces"], srv.requests)
+	}
+}
+
+// An account either side doesn't name (an older portal) may be another one: it is a switch. No token is offered for
+// the portal to retire, so a refusal keeps the old login working.
+func TestLoginUnknownAccountCountsAsASwitch(t *testing.T) {
+	for name, c := range map[string]struct{ oldEmail, newEmail, question string }{
+		"old unknown": {"", "bob@example.com", "This laptop is linked to an account. Link it to bob@example.com on "},
+		"new unknown": {"alice@example.com", "", "This laptop is linked to alice@example.com. Link it to an account on "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, srv := switchEnv(t, "")
+			srv.loginEmail = c.newEmail
+			writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-old", AccountEmail: c.oldEmail})
+			if code, _, errOut := loginSwitch(t, false, ""); code != 1 || !strings.Contains(errOut, "without a terminal to confirm") {
+				t.Errorf("no terminal: exit %d, stderr %q", code, errOut)
+			}
+			if cred, _ := loadCredentials(); cred == nil || cred.Token != "tok-old" {
+				t.Errorf("credentials %+v, want the old login kept", cred)
+			}
+			if _, sent := srv.loginBody["replaces"]; sent == (c.oldEmail == "") {
+				t.Errorf("replaces sent %v with old email %q: %v", sent, c.oldEmail, srv.loginBody)
+			}
+			if !slices.Contains(srv.auths, "Bearer tok-login") || slices.Contains(srv.auths, "Bearer tok-old") {
+				t.Errorf("only the new device may be logged out: %v", srv.auths)
+			}
+			if code, out, _ := loginSwitch(t, true, "y\n"); code != 0 || !strings.Contains(out, c.question) || !slices.Contains(srv.auths, "Bearer tok-old") {
+				t.Errorf("yes: exit %d, out %q, auths %v", code, out, srv.auths)
+			}
+		})
+	}
+}
+
+// The new login is saved before the old device is logged out: if saving fails, the old login stays whole and the
+// new device is given back.
+func TestLoginKeepsTheOldLoginWhenSavingFails(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	path := filepath.Join(home, "credentials.json")
+	before, _ := os.ReadFile(path)
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := loginSwitch(t, true, "y\n")
+	if code != 1 || !strings.Contains(errOut, "saving credentials") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("credentials changed: %s", after)
+	}
+	if !slices.Contains(srv.auths, "Bearer tok-login") || slices.Contains(srv.auths, "Bearer tok-old") {
+		t.Errorf("want the new device logged out and the old one kept: %v", srv.auths)
 	}
 }
 
 // Moving to another portal is asked about before that portal is contacted at all, and without a terminal refused.
 func TestLoginAsksBeforeSwitchingPortals(t *testing.T) {
-	_, srv := switchEnv(t, "https://paws-api.getunbound.ai")
+	oldPortal := &fakePortal{t: t}
+	oldURL := srvURL(t, oldPortal)
+	_, srv := switchEnv(t, oldURL)
 	host := func() string { u, _ := url.Parse(os.Getenv("PAWS_PORTAL_API")); return u.Host }
+	oldHost := strings.TrimPrefix(oldURL, "http://")
 	code, _, errOut := loginSwitch(t, false, "")
-	if code != 1 || !strings.Contains(errOut, "this laptop is linked to alice@example.com on paws-api.getunbound.ai; not linking it to an account on "+host()) {
+	if code != 1 || !strings.Contains(errOut, "this laptop is linked to alice@example.com on "+oldHost+"; not linking it to an account on "+host()) {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 	code, out, _ := loginSwitch(t, true, "n\n")
-	if code != 1 || !strings.Contains(out, "This laptop is linked to alice@example.com on paws-api.getunbound.ai. Link it to an account on "+host()+" instead? [y/N]") {
+	if code != 1 || !strings.Contains(out, "This laptop is linked to alice@example.com on "+oldHost+". Link it to an account on "+host()+" instead? [y/N]") {
 		t.Errorf("exit %d, out %q", code, out)
 	}
 	if srv.count("") != 0 {
@@ -681,5 +737,34 @@ func TestLoginAsksBeforeSwitchingPortals(t *testing.T) {
 	}
 	if _, sent := srv.loginBody["replaces"]; sent {
 		t.Errorf("sent the other portal's token: %v", srv.loginBody)
+	}
+	// The old portal's device is logged out there, once the new login is saved.
+	if oldPortal.count("POST /paws/v1/device/logout") != 1 || oldPortal.auths[0] != "Bearer tok-old" {
+		t.Errorf("old portal: %v %v", oldPortal.requests, oldPortal.auths)
+	}
+}
+
+// When the old portal can't be reached to log the laptop out, login still succeeds and says where to remove it.
+func TestLoginSaysHowToRemoveAnOldDeviceItCouldNotLogOut(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	switchEnv(t, gone.URL)
+	code, _, errOut := loginSwitch(t, true, "y\n")
+	host := strings.TrimPrefix(gone.URL, "http://")
+	if code != 0 || !strings.Contains(errOut, "couldn't log this laptop out of alice@example.com on "+host+"; remove it under Settings, Your laptops there") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// add and search ask the portal this laptop logged in to; PAWS_PORTAL_API only when it isn't logged in.
+func TestCatalogAPIFollowsTheLogin(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	t.Setenv("PAWS_PORTAL_API", "https://env.example/")
+	if api, err := catalogAPI(); err != nil || api != "https://env.example" {
+		t.Errorf("not logged in: %q %v", api, err)
+	}
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://login.example", Token: "t"})
+	if api, err := catalogAPI(); err != nil || api != "https://login.example" {
+		t.Errorf("logged in: %q %v, want the login's portal", api, err)
 	}
 }

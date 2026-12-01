@@ -115,6 +115,7 @@ work leaves the machine unless you run unbound-paws login. Once logged in, the
 async prompt and Stop hooks pull portal settings when you send Claude a
 message and upload records (throttled); the gate itself never uses the
 network. login uses https://paws-api.getunbound.ai unless --api names another
-portal, and later commands use the portal you logged in to.
+portal, and later commands (add and search too) use the portal you logged in
+to. Not logged in, add and search use $PAWS_PORTAL_API (default the same).
 `)
 }

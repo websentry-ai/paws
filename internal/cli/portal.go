@@ -238,16 +238,20 @@ func Login(args []string) int {
 	if loopback {
 		fmt.Fprintf(os.Stderr, "paws: warning: %s is plain http; use it only for a local portal\n", api)
 	}
-	// Logging in again on this laptop (step 2 run twice) replaces its device: the portal retires the old one, so its
-	// history scan and laptop slot stop counting. Another portal is asked about before it is contacted at all.
+	// Logging in again on this laptop (step 2 run twice) replaces its device: the portal retires the old one of the
+	// same account, so its history scan and laptop slot stop counting. Another portal is asked about before it is
+	// contacted at all. A login whose account isn't known (an older portal) sends no token to replace: it might be
+	// another account's, and the user hasn't been asked yet.
 	old, _ := loadCredentials()
-	replaces := ""
+	replaces, switched := "", false
 	if old != nil {
-		if strings.TrimSuffix(old.API, "/") != api {
+		switch {
+		case strings.TrimSuffix(old.API, "/") != api:
 			if !confirmSwitch(old, "", api) {
 				return 1
 			}
-		} else {
+			switched = true
+		case old.AccountEmail != "":
 			replaces = old.Token
 		}
 	}
@@ -262,21 +266,27 @@ func Login(args []string) int {
 	}
 	c := credentials{API: api, Token: tok.Token, DeviceID: tok.DeviceID, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		AccountEmail: strings.TrimSpace(printable(tok.AccountEmail))}
-	// The account is known only once the code is confirmed. The portal leaves another account's laptop alone, so a
-	// "no" keeps the old login working and gives the new one back; a "yes" logs the old one out, as `paws logout` does.
-	if replaces != "" && old.AccountEmail != "" && c.AccountEmail != "" && !strings.EqualFold(old.AccountEmail, c.AccountEmail) {
+	// The account is known only once the code is confirmed; an unknown one on either side counts as another. The
+	// portal leaves another account's laptop alone, so a "no" keeps the old login working and gives the new one back.
+	if old != nil && !switched && (old.AccountEmail == "" || !strings.EqualFold(old.AccountEmail, c.AccountEmail)) {
 		if !confirmSwitch(old, c.AccountEmail, api) {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 			return 1
 		}
-		postJSON(api+"/paws/v1/device/logout", old.Token, map[string]string{})
+		switched = true
 	}
 	// Scan needs to know which audit records this account received through sync.
 	cur := accountSyncFrom(api, c.AccountEmail)
 	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 	if err := writePrivate(path, c); err != nil {
+		// The old credentials stay; give the new device back so it doesn't linger in the portal.
+		postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 		fmt.Fprintf(os.Stderr, "paws: saving credentials: %v\n", err)
 		return 1
+	}
+	// Only once the new login is saved: the old device is logged out where it lives, as `paws logout` does.
+	if switched {
+		retireOld(old)
 	}
 	if st := loadPortalState(); st.Revoked {
 		st.Revoked, st.AccountDeleted = false, false
@@ -346,6 +356,19 @@ func confirmSwitch(old *credentials, newEmail, api string) bool {
 	}
 	fmt.Println("Kept the current login.")
 	return false
+}
+
+// retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.
+func retireOld(old *credentials) {
+	status, _, err := postJSON(strings.TrimSuffix(old.API, "/")+"/paws/v1/device/logout", old.Token, map[string]string{})
+	if err == nil && retired(status) {
+		return
+	}
+	who := "the account"
+	if old.AccountEmail != "" {
+		who = old.AccountEmail
+	}
+	fmt.Fprintf(os.Stderr, "paws: couldn't log this laptop out of %s on %s; remove it under Settings, Your laptops there\n", who, portalHost(old.API))
 }
 
 // portalHost is the host (and port) of a portal address, for the switch question.

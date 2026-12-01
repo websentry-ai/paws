@@ -66,6 +66,8 @@ type auditRecord struct {
 	BlockedExact string `json:"blocked_exact"`
 	// Each graded check's definition, by id, as the rule that graded it had it; older records have none.
 	CheckDefs map[string]checkDef `json:"check_defs"`
+	// The definitions are exactly what the portal sent (local only; see portalSent): only then does sync upload them.
+	ChecksFromPortal bool `json:"checks_from_portal"`
 }
 
 // summarize reads audit records in order (rotated file first) and counts them.

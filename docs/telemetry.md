@@ -61,7 +61,9 @@ require-skill rule denied in that turn, saying what Claude did next. paws reads 
 own log (the main conversation, and subagents started after the deny) and keeps the result and the one call that answered the block: `rule`, `skill`,
 `source`, `tool`, `blocked_at` (the deny's `ts`), `blocked_exact` (the deny's `at`, local only), `outcome`, `checks` (each [`expect`](rules.md#expect) check's
 id and whether it passed), `check_defs` (each check in `checks`, by id, as the rule that graded it defined it: its `label`, `when`,
-and `if` or `cases`; left out when `checks` is empty, and absent from records an older paws graded) and `retry_command` (the retry, or the first call on another route: a Bash command redacted
+and `if` or `cases`; left out when `checks` is empty, and absent from records an older paws graded), `checks_from_portal`
+(local only: `true` when the rule is a portal rule whose checks are exactly the ones paws wrote from the portal config,
+not edited since) and `retry_command` (the retry, or the first call on another route: a Bash command redacted
 and cut to 4 KB, else the tool with its repo-relative file or MCP tool; empty when Claude stopped). Nothing else of the
 turn's calls.
 
@@ -189,8 +191,8 @@ most 1,000 records and 1 MB. `unbound-paws sync --dry-run` prints the request bo
 `file`, `mcp`, `harness`, `model` as in the audit log (above).
 
 **Outcome record:** `kind: outcome`, `ts`, `blocked_at`, `skill`, `action_id` (catalog and portal rules: the
-trigger's id), `tool`, `outcome`, `checks`, `check_defs` (portal rules only: of a catalog rule or your own, only
-each check's pass or fail goes up) and `retry_command` (the call Claude ran after the block, whether it retried or went
+trigger's id), `tool`, `outcome`, `checks`, `check_defs` (only from a record with `checks_from_portal`: of a
+catalog rule, your own rule or a portal rule you edited, only each check's pass or fail goes up) and `retry_command` (the call Claude ran after the block, whether it retried or went
 another route; a Bash command, redacted and cut to 4 KB, else the tool with its repo-relative file or MCP tool; empty
 when Claude stopped), `harness` and `model`, as in the audit log (above).
 

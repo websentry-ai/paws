@@ -200,15 +200,79 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 	}
 }
 
-// A graded block's check definitions go up for portal rules only: of a catalog binding (which the user may have
-// edited in place) or a local rule, only pass or fail. PAWS_HOME is a symlink here, and the gate names rule files by
-// their resolved path: the portal rule is still told apart.
-func TestOnlyPortalOutcomesUploadCheckDefs(t *testing.T) {
+// Sync uploads check_defs only from an outcome grading marked as the portal's own checks: of a record without the
+// mark (a catalog binding, a local rule, an edited portal rule, or one graded before the mark existed), only pass or
+// fail.
+func TestOnlyOutcomesMarkedFromThePortalUploadCheckDefs(t *testing.T) {
 	home, srv := syncEnv(t)
-	cwd, _ := os.Getwd()
-	if err := os.MkdirAll(filepath.Join(home, "portal"), 0o700); err != nil {
-		t.Fatal(err)
+	defs := map[string]any{"listed-first": map[string]any{"label": "Listed what it would delete first", "when": "before",
+		"if": `call.text matches "^ls"`}}
+	line := func(ts, rule, skill, source string, fromPortal bool) string {
+		rec := map[string]any{"v": 2, "ts": ts, "event": "outcome", "rule": rule, "skill": skill, "source": source,
+			"outcome": "fixed", "checks": map[string]bool{"listed-first": true}, "check_defs": defs, "session": "s"}
+		if fromPortal {
+			rec["checks_from_portal"] = true
+		}
+		b, _ := json.Marshal(rec)
+		return string(b)
 	}
+	portalRule := filepath.Join(portalDir(), "coreutils--rm-1.md")
+	appendLines(t, filepath.Join(home, "audit.log"),
+		line("2026-11-20T10:00:01Z", "coreutils--rm-1", "coreutils", portalRule, true),
+		line("2026-11-20T10:00:02Z", "coreutils--rm-1", "coreutils-edited", portalRule, false),
+		line("2026-11-20T10:00:03Z", "humanizer-pr", "humanizer", filepath.Join(home, "packs", "writing", "writing", "humanizer-pr.md"), false),
+		line("2026-11-20T10:00:04Z", "rm-gate", "audit-trail", filepath.Join(t.TempDir(), ".paws", "pre-tool", "rm-gate.md"), false))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync exit %d: %s", code, out)
+	}
+	sent := map[string]map[string]any{}
+	for _, r := range uploadedOutcomes(srv) {
+		sent[r["skill"].(string)] = r
+	}
+	if !reflect.DeepEqual(sent["coreutils"]["check_defs"], defs) {
+		t.Errorf("the marked outcome uploaded %v; want check_defs %v", sent["coreutils"], defs)
+	}
+	for _, skill := range []string{"coreutils-edited", "humanizer", "audit-trail"} {
+		if r := sent[skill]; r == nil || r["checks"] == nil {
+			t.Fatalf("%s: the outcome didn't upload with its checks: %v", skill, r)
+		} else if _, ok := r["check_defs"]; ok {
+			t.Errorf("%s: an unmarked outcome uploaded check_defs: %v", skill, r)
+		} else if _, ok := r["checks_from_portal"]; ok {
+			t.Errorf("%s: the local mark was uploaded: %v", skill, r)
+		}
+	}
+	if _, ok := sent["coreutils"]["checks_from_portal"]; ok {
+		t.Errorf("the local mark was uploaded: %v", sent["coreutils"])
+	}
+}
+
+// uploadedOutcomes is every outcome record the fake portal received.
+func uploadedOutcomes(srv *fakePortal) []map[string]any {
+	var out []map[string]any
+	for _, body := range srv.bodies {
+		var b struct {
+			Records []map[string]any `json:"records"`
+		}
+		json.Unmarshal([]byte(body), &b)
+		for _, r := range b.Records {
+			if r["kind"] == "outcome" {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// portalRmCheck is the check the portal sends with the cleanup skill's rm action.
+var portalRmCheck = map[string]any{"id": "listed-first", "label": "Listed what it would delete first", "when": "before",
+	"if": `call.tool == "Bash" && call.text matches "^ls\\b"`}
+
+// gradePortalBlock applies a portal config whose rule has portalRmCheck, lets edit change the rule file paws wrote,
+// then has the rule deny a delete, grades the turn at Stop and syncs: it returns the uploaded outcome. PAWS_HOME is a
+// symlink, and the gate names rule files by their resolved path.
+func gradePortalBlock(t *testing.T, edit func(path string)) map[string]any {
+	t.Helper()
+	home, srv := syncEnv(t)
 	resolved, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		t.Fatal(err)
@@ -218,43 +282,75 @@ func TestOnlyPortalOutcomesUploadCheckDefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PAWS_HOME", link)
-	defs := map[string]any{"listed-first": map[string]any{"label": "Listed what it would delete first", "when": "before",
-		"if": `call.text matches "^ls"`}}
-	line := func(ts, rule, skill, source string) string {
-		b, _ := json.Marshal(map[string]any{"v": 2, "ts": ts, "event": "outcome", "rule": rule, "skill": skill, "source": source,
-			"outcome": "fixed", "checks": map[string]bool{"listed-first": true}, "check_defs": defs, "session": "s"})
-		return string(b)
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", map[string]any{"name": "cleanup", "kind": "rule", "load": "rule", "status": "on",
+		"rule_text": "List what you delete first.", "actions": []map[string]any{{"id": "rm", "label": "rm -r", "event": "pre-tool",
+			"tool": "Bash", "command_regex": `\brm\s+-\S*r`, "expect": []map[string]any{portalRmCheck}}}})
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "Config: 1 skill (cleanup) applied.") {
+		t.Fatalf("sync exit %d, output %q", code, out)
 	}
-	appendLines(t, filepath.Join(home, "audit.log"),
-		line("2026-11-20T10:00:01Z", "coreutils--rm-1", "coreutils", filepath.Join(resolved, "portal", "coreutils--rm-1.md")),
-		// Under the link, where fromCatalog recognizes it: a binding known to be the catalog's still sends no definitions.
-		line("2026-11-20T10:00:02Z", "humanizer-pr", "humanizer", filepath.Join(link, "packs", "writing", "writing", "humanizer-pr.md")),
-		line("2026-11-20T10:00:03Z", "rm-gate", "audit-trail", filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md")))
+	ruleFile := filepath.Join(home, "portal", "cleanup--rm.md")
+	edit(ruleFile)
+	cwd := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "sess-p.jsonl")
+	if out := runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-p", "transcript_path": transcript,
+		"cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}}); !strings.Contains(out, `"deny"`) {
+		t.Fatalf("the portal rule didn't deny: %s", out)
+	}
+	start := time.Now().Add(-20 * time.Second)
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{
+		{"rm -rf build", "PreToolUse:Bash hook error: paws: load cleanup first", true},
+		{"ls build", "a.o b.o", false},
+		{"rm -rf build", "", false},
+	})
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": "sess-p", "transcript_path": transcript, "cwd": cwd})
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync exit %d: %s", code, out)
 	}
-	sent := map[string]map[string]any{}
-	for _, body := range srv.bodies {
-		var b struct {
-			Records []map[string]any `json:"records"`
-		}
-		json.Unmarshal([]byte(body), &b)
-		for _, r := range b.Records {
-			sent[r["skill"].(string)] = r
-		}
+	sent := uploadedOutcomes(srv)
+	if len(sent) != 1 || sent[0]["skill"] != "cleanup" || sent[0]["outcome"] != "fixed" {
+		t.Fatalf("uploaded outcomes %v; want the cleanup block, fixed", sent)
 	}
-	if !reflect.DeepEqual(sent["coreutils"]["check_defs"], defs) {
-		t.Errorf("the portal rule's outcome uploaded %v; want check_defs %v", sent["coreutils"], defs)
+	return sent[0]
+}
+
+// A portal rule file paws wrote and nobody changed since: its checks' definitions go up with the outcome.
+func TestAnUneditedPortalRuleUploadsItsCheckDefs(t *testing.T) {
+	up := gradePortalBlock(t, func(string) {})
+	want := map[string]any{"listed-first": map[string]any{"label": portalRmCheck["label"], "when": "before", "if": portalRmCheck["if"]}}
+	if !reflect.DeepEqual(up["check_defs"], want) {
+		t.Errorf("uploaded %v; want check_defs %v", up, want)
 	}
-	if sent["humanizer"]["action_id"] != "humanizer-pr" {
-		t.Errorf("the catalog outcome %v; want it seen as the catalog binding humanizer-pr", sent["humanizer"])
-	}
-	for _, skill := range []string{"humanizer", "audit-trail"} { // a catalog binding, a local rule
-		if r := sent[skill]; r == nil || r["checks"] == nil {
-			t.Fatalf("%s: the outcome didn't upload with its checks: %v", skill, r)
-		} else if _, ok := r["check_defs"]; ok {
-			t.Errorf("%s: the outcome uploaded check_defs: %v", skill, r)
+}
+
+// A portal rule whose check the user edited in its file (the config's hash unchanged, so no sync rewrites it): the
+// edited check text stays on the laptop, and only pass or fail goes up.
+func TestAnEditedPortalRuleUploadsNoCheckDefs(t *testing.T) {
+	var ruleFile string
+	up := gradePortalBlock(t, func(path string) {
+		ruleFile = path
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "Listed what it would delete first") {
+			t.Fatalf("portal rule file %q, %v", data, err)
 		}
+		edited := strings.Replace(string(data), "Listed what it would delete first", "Listed private-repo-name first", 1)
+		if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if data, _ := os.ReadFile(ruleFile); !strings.Contains(string(data), "private-repo-name") {
+		t.Fatalf("a sync rewrote the edited rule file; the case needs the edit to persist: %q", data)
+	}
+	if up["checks"] == nil {
+		t.Errorf("uploaded %v; want its checks", up)
+	}
+	if _, ok := up["check_defs"]; ok {
+		t.Errorf("uploaded %v; want no check_defs for a portal rule the user edited", up)
 	}
 }
 

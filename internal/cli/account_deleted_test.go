@@ -81,29 +81,25 @@ func TestBackgroundRoundForADeletedAccountLogsOut(t *testing.T) {
 }
 
 func TestLoginToADeletedAccountFailsWithoutSavingCredentials(t *testing.T) {
-	for name, args := range map[string][]string{"browser": nil, "key": {"--key", "pk_one-time"}} {
-		t.Run(name, func(t *testing.T) {
-			portal := &deletedPortal{}
-			home := portalEnv(t, portal)
-			var code int
-			errOut := ""
-			captureStdout(t, func() int {
-				code, errOut = capture(t, &os.Stderr, func() int { return Login(args) })
-				return code
-			})
-			last := strings.TrimSpace(errOut)
-			last = last[strings.LastIndex(last, "\n")+1:] // after the plain-http warning for the test server
-			if code != 1 || last != "This account was deleted. Contact support to restore it." {
-				t.Errorf("exit %d, stderr %q", code, errOut)
-			}
-			if _, err := os.Stat(filepath.Join(home, "credentials.json")); !os.IsNotExist(err) {
-				t.Error("no credentials may be written")
-			}
-			for _, r := range portal.requests {
-				if strings.HasSuffix(r, "/sync") {
-					t.Errorf("no sync may run after a refused login: %v", portal.requests)
-				}
-			}
-		})
+	portal := &deletedPortal{}
+	home := portalEnv(t, portal)
+	var code int
+	errOut := ""
+	captureStdout(t, func() int {
+		code, errOut = capture(t, &os.Stderr, func() int { return Login(loginArgs()) })
+		return code
+	})
+	last := strings.TrimSpace(errOut)
+	last = last[strings.LastIndex(last, "\n")+1:] // after the plain-http warning for the test server
+	if code != 1 || last != "This account was deleted. Contact support to restore it." {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "credentials.json")); !os.IsNotExist(err) {
+		t.Error("no credentials may be written")
+	}
+	for _, r := range portal.requests {
+		if strings.HasSuffix(r, "/sync") {
+			t.Errorf("no sync may run after a refused login: %v", portal.requests)
+		}
 	}
 }

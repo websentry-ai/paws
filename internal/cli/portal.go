@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -209,15 +210,16 @@ func printable(s string) string {
 	}, s)
 }
 
-// Login links this machine to a portal account: `paws login` runs the device flow in the
-// browser; `paws login --key <one-time-key>` connects a machine with no browser (`--key -`
-// reads the key from stdin, keeping it out of shell history). Then it syncs once, so the
-// portal sees this machine's skills right away.
+// Login links this machine to a portal account: `paws login` shows a code that the user confirms on the paws site,
+// signed in to their own account. Then it syncs once, so the portal sees this machine's skills right away.
+// The portal is the default one unless --api names another: PAWS_PORTAL_API is ignored here, so a pasted variable
+// can't send the login to a server that approves anything. Moving a logged-in laptop to another account or portal
+// asks first on the terminal, and without one it is refused.
 func Login(args []string) int {
 	args, scan, days, ok := loginScanFlags(args)
-	key, keyOK := loginKey(args)
-	if !ok || !keyOK {
-		fmt.Fprintln(os.Stderr, "usage: unbound-paws login [--key <one-time-key> | --key -] [--scan [--days 30|90]]")
+	api, apiOK := loginAPI(args)
+	if !ok || !apiOK {
+		fmt.Fprintln(os.Stderr, "usage: unbound-paws login [--api <url>] [--scan [--days 30|90]]")
 		return 2
 	}
 	path := credentialsPath()
@@ -225,7 +227,9 @@ func Login(args []string) int {
 		fmt.Fprintln(os.Stderr, "paws: no home directory for credentials.json; set PAWS_HOME")
 		return 1
 	}
-	api := portalAPI()
+	if v := strings.TrimRight(os.Getenv("PAWS_PORTAL_API"), "/"); v != "" && v != api {
+		fmt.Fprintf(os.Stderr, "paws: login ignores PAWS_PORTAL_API; to log in to %s, run `%s login --api %s`\n", printable(v), cliName, printable(v))
+	}
 	loopback, err := checkPortalAPI(api)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
@@ -234,24 +238,20 @@ func Login(args []string) int {
 	if loopback {
 		fmt.Fprintf(os.Stderr, "paws: warning: %s is plain http; use it only for a local portal\n", api)
 	}
-	if key == "-" {
-		if key, err = readKey(os.Stdin); err != nil {
-			fmt.Fprintf(os.Stderr, "paws: %v\n", err)
-			return 1
+	// Logging in again on this laptop (step 2 run twice) replaces its device: the portal retires the old one, so its
+	// history scan and laptop slot stop counting. Another portal is asked about before it is contacted at all.
+	old, _ := loadCredentials()
+	replaces := ""
+	if old != nil {
+		if strings.TrimSuffix(old.API, "/") != api {
+			if !confirmSwitch(old, "", api) {
+				return 1
+			}
+		} else {
+			replaces = old.Token
 		}
 	}
-	// Logging in again on this laptop (step 2 run twice, or another account) replaces its device: the portal retires
-	// the old one, so its history scan and laptop slot stop counting.
-	replaces := ""
-	if old, err := loadCredentials(); err == nil && old != nil && strings.TrimSuffix(old.API, "/") == strings.TrimSuffix(api, "/") {
-		replaces = old.Token
-	}
-	var tok deviceToken
-	if key != "" {
-		tok, err = redeemKey(api, key, replaces)
-	} else {
-		tok, err = deviceLogin(api, replaces)
-	}
+	tok, err := deviceLogin(api, replaces)
 	if errors.Is(err, errAccountDeleted) {
 		fmt.Fprintln(os.Stderr, accountDeletedMessage)
 		return 1
@@ -262,6 +262,15 @@ func Login(args []string) int {
 	}
 	c := credentials{API: api, Token: tok.Token, DeviceID: tok.DeviceID, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		AccountEmail: strings.TrimSpace(printable(tok.AccountEmail))}
+	// The account is known only once the code is confirmed. The portal leaves another account's laptop alone, so a
+	// "no" keeps the old login working and gives the new one back; a "yes" logs the old one out, as `paws logout` does.
+	if replaces != "" && old.AccountEmail != "" && c.AccountEmail != "" && !strings.EqualFold(old.AccountEmail, c.AccountEmail) {
+		if !confirmSwitch(old, c.AccountEmail, api) {
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			return 1
+		}
+		postJSON(api+"/paws/v1/device/logout", old.Token, map[string]string{})
+	}
 	// Scan needs to know which audit records this account received through sync.
 	cur := accountSyncFrom(api, c.AccountEmail)
 	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
@@ -297,6 +306,56 @@ func Login(args []string) int {
 	return 0
 }
 
+// loginAPI reads `--api URL`; with no arguments, login uses the default portal.
+func loginAPI(args []string) (string, bool) {
+	switch {
+	case len(args) == 0:
+		return defaultPortalAPI, true
+	case len(args) == 2 && args[0] == "--api" && args[1] != "":
+		return strings.TrimRight(args[1], "/"), true
+	}
+	return "", false
+}
+
+// confirmSwitch asks before this laptop leaves the login in old for another account (newEmail) or another portal
+// (newEmail is "" when only the portal changed, since the account is known only after the browser step). Without a
+// terminal it refuses and says how to switch on purpose.
+func confirmSwitch(old *credentials, newEmail, api string) bool {
+	from, to := "an account", "an account"
+	if old.AccountEmail != "" {
+		from = old.AccountEmail
+	}
+	if newEmail != "" {
+		to = newEmail
+	}
+	host := portalHost(api)
+	if oldHost := portalHost(old.API); oldHost != host {
+		from += " on " + oldHost
+	}
+	if !interactive() {
+		fmt.Fprintf(os.Stderr, "paws: this laptop is linked to %s; not linking it to %s on %s without a terminal to confirm. To switch, run `%s logout`, then `%s login` again.\n", from, to, host, cliName, cliName)
+		return false
+	}
+	fmt.Printf("This laptop is linked to %s. Link it to %s on %s instead? [y/N] ", from, to, host)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		fmt.Println()
+	}
+	if a := strings.ToLower(strings.TrimSpace(line)); a == "y" || a == "yes" {
+		return true
+	}
+	fmt.Println("Kept the current login.")
+	return false
+}
+
+// portalHost is the host (and port) of a portal address, for the switch question.
+func portalHost(api string) string {
+	if u, err := url.Parse(api); err == nil && u.Host != "" {
+		return printable(u.Host)
+	}
+	return printable(api)
+}
+
 // loginScanFlags takes --scan and --days N out of login's arguments; --days needs --scan.
 func loginScanFlags(args []string) (rest []string, scan bool, days int, ok bool) {
 	days = defaultScanDays
@@ -319,32 +378,6 @@ func loginScanFlags(args []string) (rest []string, scan bool, days int, ok bool)
 	return rest, scan, days, scan || !daysSet
 }
 
-// loginKey reads `--key K` or `--key=K`; no arguments means the device flow.
-func loginKey(args []string) (string, bool) {
-	switch {
-	case len(args) == 0:
-		return "", true
-	case len(args) == 2 && args[0] == "--key" && args[1] != "":
-		return args[1], true
-	case len(args) == 1 && strings.HasPrefix(args[0], "--key=") && len(args[0]) > len("--key="):
-		return strings.TrimPrefix(args[0], "--key="), true
-	}
-	return "", false
-}
-
-// readKey reads a one-time key from r (`paws login --key -`): the first line, trimmed.
-func readKey(r io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, 4096))
-	if err != nil {
-		return "", fmt.Errorf("reading the key from stdin: %v", err)
-	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	if key := strings.TrimSpace(line); key != "" {
-		return key, nil
-	}
-	return "", errors.New("no key on stdin")
-}
-
 // deviceLogin shows a code to confirm in the browser and waits for the confirmation.
 func deviceLogin(api, replaces string) (deviceToken, error) {
 	dc, err := requestDeviceCode(api)
@@ -357,37 +390,6 @@ func deviceLogin(api, replaces string) (deviceToken, error) {
 	}
 	fmt.Println("Waiting for confirmation (Ctrl-C to cancel)...")
 	return pollDeviceToken(api, dc, replaces)
-}
-
-// redeemKey trades a one-time key made in the portal for a device token. replaces is the token this laptop held
-// before, if any.
-func redeemKey(api, key, replaces string) (deviceToken, error) {
-	body := deviceInfo()
-	body["key"] = key
-	if replaces != "" {
-		body["replaces"] = replaces
-	}
-	var tok deviceToken
-	status, resp, err := postJSON(api+"/paws/v1/device/key", "", body)
-	if err != nil {
-		return tok, err
-	}
-	switch status {
-	case http.StatusOK:
-		if json.Unmarshal(resp, &tok) == nil && tok.Status == "ok" && tok.Token != "" {
-			return tok, nil
-		}
-		return tok, errors.New("portal: malformed token response")
-	case http.StatusGone:
-		return tok, errors.New("this key was already used or has expired; make a new one in the portal")
-	case http.StatusForbidden:
-		if isAccountDeleted(resp) {
-			return tok, errAccountDeleted
-		}
-		return tok, portalError(status, resp)
-	default:
-		return tok, portalError(status, resp)
-	}
 }
 
 // deviceInfo names this machine to the portal.

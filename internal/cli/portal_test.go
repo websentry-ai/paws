@@ -2,12 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +38,11 @@ func portalEnv(t *testing.T, h http.Handler) string {
 	sleep, openURL = func(time.Duration) {}, func(string) {}
 	t.Cleanup(func() { sleep, openURL = oldSleep, oldOpen })
 	return home
+}
+
+// loginArgs are login's arguments for the test portal: login ignores PAWS_PORTAL_API, so it gets --api.
+func loginArgs(args ...string) []string {
+	return append([]string{"--api", os.Getenv("PAWS_PORTAL_API")}, args...)
 }
 
 // captureStdout runs fn and returns its exit code and what it printed to stdout.
@@ -125,7 +133,7 @@ func TestLoginPollsUntilConfirmed(t *testing.T) {
 	sleep = func(d time.Duration) { slept = append(slept, d) }
 	openURL = func(u string) { opened = u }
 
-	code, out := captureStdout(t, func() int { return Login(nil) })
+	code, out := captureStdout(t, func() int { return Login(loginArgs()) })
 	if code != 0 {
 		t.Fatalf("login exit %d, output %q", code, out)
 	}
@@ -176,7 +184,7 @@ func TestLoginStopsOnDeniedOrExpired(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			flow := &deviceFlow{t: t, replies: []tokenReply{{428, `{"status":"pending"}`}, final, {200, `{"status":"ok","token":"x"}`}}}
 			home := portalEnv(t, flow)
-			code, _ := captureStdout(t, func() int { return Login(nil) })
+			code, _ := captureStdout(t, func() int { return Login(loginArgs()) })
 			if code != 1 {
 				t.Errorf("exit %d, want 1", code)
 			}
@@ -209,7 +217,7 @@ func TestLoginStopsPollingAtExpiry(t *testing.T) {
 			var slept []time.Duration
 			sleep = func(d time.Duration) { slept = append(slept, d) }
 			code, errOut := capture(t, &os.Stderr, func() int {
-				code, _ := captureStdout(t, func() int { return Login(nil) })
+				code, _ := captureStdout(t, func() int { return Login(loginArgs()) })
 				return code
 			})
 			if code != 1 || !strings.Contains(errOut, "the code expired") {
@@ -233,7 +241,7 @@ func TestLoginStripsControlCharacters(t *testing.T) {
 	var out string
 	_, errOut := capture(t, &os.Stderr, func() int {
 		var code int
-		code, out = captureStdout(t, func() int { return Login(nil) })
+		code, out = captureStdout(t, func() int { return Login(loginArgs()) })
 		return code
 	})
 	if !strings.Contains(out, "Open https://p/d]8;;x and confirm code AB[2JCDforged\n") {
@@ -252,8 +260,7 @@ func TestLoginRequiresHTTPS(t *testing.T) {
 	srv := &fakePortal{t: t}
 	home := portalEnv(t, srv)
 	for _, api := range []string{"http://portal.example.com", "http://127.0.0.1.evil.com", "ftp://localhost", "portal.example.com"} {
-		t.Setenv("PAWS_PORTAL_API", api)
-		code, errOut := capture(t, &os.Stderr, func() int { return Login([]string{"--key", "pk_abc"}) })
+		code, errOut := capture(t, &os.Stderr, func() int { return Login([]string{"--api", api}) })
 		if code != 1 || !strings.Contains(errOut, "must use https") && !strings.Contains(errOut, "not a URL") {
 			t.Errorf("%s: exit %d, stderr %q", api, code, errOut)
 		}
@@ -265,9 +272,9 @@ func TestLoginRequiresHTTPS(t *testing.T) {
 		t.Error("credentials written for a refused address")
 	}
 	// Loopback http works, with a warning.
-	t.Setenv("PAWS_PORTAL_API", strings.Replace(srvURL(t, srv), "127.0.0.1", "localhost", 1))
+	loopback := strings.Replace(srvURL(t, srv), "127.0.0.1", "localhost", 1)
 	code, errOut := capture(t, &os.Stderr, func() int {
-		code, _ := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) })
+		code, _ := captureStdout(t, func() int { return Login([]string{"--api", loopback}) })
 		return code
 	})
 	if code != 0 || !strings.Contains(errOut, "is plain http; use it only for a local portal") {
@@ -308,35 +315,52 @@ func TestSyncRefusesHTTPCredentialsForARemoteHost(t *testing.T) {
 	}
 }
 
-// `paws login --key -` reads the key from stdin, keeping it out of shell history.
-func TestLoginReadsKeyFromStdin(t *testing.T) {
+// One-time keys are gone: whoever made the key got the laptop, with no approval from its owner. --key is refused
+// before anything is sent.
+func TestLoginRefusesAKey(t *testing.T) {
+	srv := &fakePortal{t: t}
+	home := portalEnv(t, srv)
+	for _, args := range [][]string{{"--key", "pk_abc"}, {"--key", "-"}, {"--key=pk_abc"}, {"--key"}, {"--api"}, {"--api", "https://a.example", "x"}} {
+		code, errOut := capture(t, &os.Stderr, func() int { return Login(args) })
+		if code != 2 || !strings.Contains(errOut, "usage: unbound-paws login [--api <url>] [--scan [--days 30|90]]") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, errOut)
+		}
+	}
+	if srv.count("") != 0 {
+		t.Errorf("requests made: %v", srv.requests)
+	}
+	if _, err := os.Stat(filepath.Join(home, "credentials.json")); !os.IsNotExist(err) {
+		t.Error("credentials written")
+	}
+}
+
+// hostRecorder fails every request and notes the hosts asked, so a test sees where login went without the network.
+type hostRecorder struct{ hosts []string }
+
+func (h *hostRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.hosts = append(h.hosts, r.URL.Host)
+	return nil, errors.New("network disabled in this test")
+}
+
+// A pasted PAWS_PORTAL_API can't point login at a server that approves anything: login goes to the default portal
+// and says how to use another one on purpose.
+func TestLoginIgnoresPortalAPIFromTheEnvironment(t *testing.T) {
 	srv := &fakePortal{t: t}
 	portalEnv(t, srv)
-	withStdin := func(data string, fn func() int) int {
-		path := filepath.Join(t.TempDir(), "stdin")
-		os.WriteFile(path, []byte(data), 0o600)
-		f, err := os.Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		old := os.Stdin
-		os.Stdin = f
-		defer func() { os.Stdin = old }()
-		return fn()
-	}
+	rec := &hostRecorder{}
+	old := http.DefaultTransport
+	http.DefaultTransport = rec
+	defer func() { http.DefaultTransport = old }()
 	code, errOut := capture(t, &os.Stderr, func() int {
-		return withStdin("\n", func() int { return Login([]string{"--key", "-"}) })
-	})
-	if code != 1 || !strings.Contains(errOut, "no key on stdin") {
-		t.Errorf("empty stdin: exit %d, stderr %q", code, errOut)
-	}
-	code = withStdin("  pk_abc  \n", func() int {
-		code, _ := captureStdout(t, func() int { return Login([]string{"--key", "-"}) })
+		code, _ := captureStdout(t, func() int { return Login(nil) })
 		return code
 	})
-	if code != 0 || srv.keyBody["key"] != "pk_abc" {
-		t.Errorf("exit %d, key sent %q", code, srv.keyBody["key"])
+	env := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	if code != 1 || !strings.Contains(errOut, "login ignores PAWS_PORTAL_API; to log in to "+env+", run `unbound-paws login --api "+env+"`") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if srv.count("") != 0 || len(rec.hosts) != 1 || rec.hosts[0] != "paws-api.getunbound.ai" {
+		t.Errorf("login went to %v, test portal saw %v; want the default portal only", rec.hosts, srv.requests)
 	}
 }
 
@@ -407,90 +431,59 @@ func TestLogoutDeletesCredentials(t *testing.T) {
 	}
 }
 
-func TestLoginWithOneTimeKey(t *testing.T) {
+func TestLoginSavesTheTokenAndSyncsOnce(t *testing.T) {
 	srv := &fakePortal{t: t}
 	home := portalEnv(t, srv)
-	code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) })
+	code, out := captureStdout(t, func() int { return Login(loginArgs()) })
 	if code != 0 || !strings.Contains(out, "Logged in.\nNothing new to upload.") {
-		t.Fatalf("login --key exit %d, output %q", code, out)
+		t.Fatalf("login exit %d, output %q", code, out)
 	}
 	if !strings.Contains(out, "init --global") {
 		t.Errorf("login with no global hook should say how to apply portal skills everywhere: %q", out)
 	}
-	host, _ := os.Hostname()
-	if srv.keyBody["key"] != "pk_abc" || srv.keyBody["device_name"] != host || srv.keyBody["os"] != runtime.GOOS || srv.keyBody["paws_version"] != Version {
-		t.Errorf("POST /device/key body: %v", srv.keyBody)
-	}
 	c, err := loadCredentials()
-	if err != nil || c == nil || c.Token != "tok-key" || string(c.DeviceID) != "7" {
+	if err != nil || c == nil || c.Token != "tok-login" || string(c.DeviceID) != "7" || c.API != strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/") {
 		t.Fatalf("credentials: %+v %v", c, err)
 	}
 	if st, _ := os.Stat(filepath.Join(home, "credentials.json")); st.Mode().Perm() != 0o600 {
 		t.Errorf("credentials.json mode %v, want 0600", st.Mode().Perm())
 	}
-	if len(srv.auths) == 0 || srv.auths[0] != "Bearer tok-key" {
-		t.Errorf("login --key must sync once with the new token, auths %v", srv.auths)
-	}
-}
-
-func TestLoginWithUsedKeyFails(t *testing.T) {
-	srv := &fakePortal{t: t}
-	home := portalEnv(t, srv)
-	code, errOut := capture(t, &os.Stderr, func() int { return Login([]string{"--key=pk_used"}) })
-	if code != 1 || !strings.Contains(errOut, "already used or has expired") {
-		t.Errorf("used key: exit %d, stderr %q", code, errOut)
-	}
-	if _, err := os.Stat(filepath.Join(home, "credentials.json")); !os.IsNotExist(err) {
-		t.Error("no credentials may be written for a used key")
-	}
-	if code, _ := capture(t, &os.Stderr, func() int { return Login([]string{"--key"}) }); code != 2 {
-		t.Errorf("--key with no value: exit %d, want 2", code)
+	if len(srv.auths) == 0 || srv.auths[0] != "Bearer tok-login" {
+		t.Errorf("login must sync once with the new token, auths %v", srv.auths)
 	}
 }
 
 // A portal that names the account: login says which one (both flows), credentials.json keeps
 // it, and `paws sync` leads with it. Control characters never reach the terminal or the file.
 func TestLoginShowsTheAccount(t *testing.T) {
-	for name, login := range map[string]func(t *testing.T) func() int{
-		"device flow": func(t *testing.T) func() int {
-			portalEnv(t, &deviceFlow{t: t, replies: []tokenReply{
-				{200, `{"status":"ok","token":"tok-abc","device_id":"d-1","account_email":"alice@example.com\u001b[2J\n"}`},
-			}})
-			return func() int { return Login(nil) }
-		},
-		"one-time key": func(t *testing.T) func() int {
-			portalEnv(t, &fakePortal{t: t, keyEmail: "alice@example.com\u001b[2J\n"})
-			return func() int { return Login([]string{"--key", "pk_abc"}) }
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			code, out := captureStdout(t, login(t))
-			if code != 0 || !strings.Contains(out, "Logged in as alice@example.com[2J.\nNothing new to upload.") {
-				t.Fatalf("login exit %d, output %q", code, out)
-			}
-			c, err := loadCredentials()
-			if err != nil || c == nil || c.AccountEmail != "alice@example.com[2J" {
-				t.Fatalf("credentials: %+v %v", c, err)
-			}
-			code, out = captureStdout(t, func() int { return Sync(nil) })
-			if code != 0 || !strings.HasPrefix(out, "Account: alice@example.com[2J\nNothing new to upload.") {
-				t.Errorf("sync exit %d, output %q", code, out)
-			}
-			code, out = captureStdout(t, func() int { return Sync([]string{"--dry-run"}) })
-			if code != 0 || !strings.HasPrefix(out, "{") {
-				t.Errorf("sync --dry-run must print only JSON on stdout, exit %d, output %q", code, out)
-			}
-			if strings.ContainsRune(out, 0x1b) {
-				t.Errorf("an escape reached the terminal: %q", out)
-			}
-		})
+	portalEnv(t, &deviceFlow{t: t, replies: []tokenReply{
+		{200, `{"status":"ok","token":"tok-abc","device_id":"d-1","account_email":"alice@example.com\u001b[2J\n"}`},
+	}})
+	code, out := captureStdout(t, func() int { return Login(loginArgs()) })
+	if code != 0 || !strings.Contains(out, "Logged in as alice@example.com[2J.\nNothing new to upload.") {
+		t.Fatalf("login exit %d, output %q", code, out)
+	}
+	c, err := loadCredentials()
+	if err != nil || c == nil || c.AccountEmail != "alice@example.com[2J" {
+		t.Fatalf("credentials: %+v %v", c, err)
+	}
+	code, out = captureStdout(t, func() int { return Sync(nil) })
+	if code != 0 || !strings.HasPrefix(out, "Account: alice@example.com[2J\nNothing new to upload.") {
+		t.Errorf("sync exit %d, output %q", code, out)
+	}
+	code, out = captureStdout(t, func() int { return Sync([]string{"--dry-run"}) })
+	if code != 0 || !strings.HasPrefix(out, "{") {
+		t.Errorf("sync --dry-run must print only JSON on stdout, exit %d, output %q", code, out)
+	}
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("an escape reached the terminal: %q", out)
 	}
 }
 
 // An older portal sends no account_email: login and sync print what they always did.
 func TestLoginWithoutAccountEmail(t *testing.T) {
 	home := portalEnv(t, &fakePortal{t: t})
-	if code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) }); code != 0 || !strings.Contains(out, "Logged in.\nNothing new to upload.") {
+	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 || !strings.Contains(out, "Logged in.\nNothing new to upload.") {
 		t.Fatalf("login exit %d, output %q", code, out)
 	}
 	data, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
@@ -521,7 +514,7 @@ func TestLoginRecordsWhereSyncStood(t *testing.T) {
 	if err := writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-11-04T00:00:00Z", N: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) }); code != 0 {
+	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("login exit %d: %s", code, out)
 	}
 	// No login was noted on this machine before (it synced under an older paws), so its syncs may have gone to this
@@ -534,7 +527,7 @@ func TestLoginRecordsWhereSyncStood(t *testing.T) {
 	// from its own first login on.
 	writePrivate(filepath.Join(home, "sync-from.json"), map[string]syncCursor{"https://other.example someone@else.dev": {}})
 	os.Remove(filepath.Join(home, "credentials.json"))
-	if code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) }); code != 0 {
+	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("login exit %d: %s", code, out)
 	}
 	if c, err = loadCredentials(); err != nil || c == nil || c.SyncFrom != "2026-11-04T00:00:00Z" || c.SyncFromN != 3 {
@@ -546,7 +539,7 @@ func TestLoginRecordsWhereSyncStood(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(filepath.Join(home, "credentials.json"))
-	if code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) }); code != 0 {
+	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("second login exit %d: %s", code, out)
 	}
 	if c, _ := loadCredentials(); c == nil || c.SyncFrom != "2026-11-04T00:00:00Z" {
@@ -561,19 +554,132 @@ func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
 	home := portalEnv(t, srv)
 	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
 	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-old"})
-	if code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) }); code != 0 {
+	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("login exit %d: %s", code, out)
 	}
-	if srv.keyBody["replaces"] != "tok-old" {
-		t.Errorf("POST /device/key replaces = %q, want tok-old", srv.keyBody["replaces"])
+	if srv.loginBody["replaces"] != "tok-old" {
+		t.Errorf("POST /device/token replaces = %q, want tok-old", srv.loginBody["replaces"])
 	}
 	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://other.example", Token: "tok-elsewhere"})
-	srv.keyBody = nil // Decode merges into a map it already has
-	captureStdout(t, func() int { return Login([]string{"--key", "pk_abc"}) })
-	if _, sent := srv.keyBody["replaces"]; sent {
-		t.Errorf("sent another portal's token: %v", srv.keyBody)
+	oldInteractive := interactive
+	interactive = func() bool { return true } // the switch to this portal is asked about
+	defer func() { interactive = oldInteractive }()
+	withStdin(t, "y\n")
+	captureStdout(t, func() int { return Login(loginArgs()) })
+	if _, sent := srv.loginBody["replaces"]; sent || srv.loginBody == nil {
+		t.Errorf("sent another portal's token: %v", srv.loginBody)
 	}
 	if code, out := captureStdout(t, func() int { return Logout(nil) }); code != 0 || srv.count("POST /paws/v1/device/logout") != 1 {
 		t.Errorf("logout exit %d, %d logout calls: %s", code, srv.count("POST /paws/v1/device/logout"), out)
+	}
+}
+
+// switchEnv is a laptop logged in to alice@example.com at old (the test portal when ""), with the test portal
+// answering a login as bob@example.com.
+func switchEnv(t *testing.T, old string) (string, *fakePortal) {
+	t.Helper()
+	srv := &fakePortal{t: t, loginEmail: "bob@example.com"}
+	home := portalEnv(t, srv)
+	if old == "" {
+		old = strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	}
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: old, Token: "tok-old", AccountEmail: "alice@example.com"})
+	oldInteractive := interactive
+	t.Cleanup(func() { interactive = oldInteractive })
+	return home, srv
+}
+
+func loginSwitch(t *testing.T, terminal bool, answer string) (int, string, string) {
+	t.Helper()
+	interactive = func() bool { return terminal }
+	withStdin(t, answer)
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int {
+		var code int
+		code, out = captureStdout(t, func() int { return Login(loginArgs()) })
+		return code
+	})
+	return code, out, errOut
+}
+
+// Logging in again to another account asks first, once the browser step says which account it is. No, or no terminal,
+// keeps the old login (the portal left it alone) and logs the new device out again; yes logs the old one out.
+func TestLoginAsksBeforeSwitchingAccounts(t *testing.T) {
+	host := func() string { u, _ := url.Parse(os.Getenv("PAWS_PORTAL_API")); return u.Host }
+	for name, c := range map[string]struct {
+		terminal bool
+		answer   string
+		switched bool
+	}{
+		"no terminal": {false, "y\n", false},
+		"no":          {true, "n\n", false},
+		"no answer":   {true, "", false},
+		"yes":         {true, "y\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, srv := switchEnv(t, "")
+			code, out, errOut := loginSwitch(t, c.terminal, c.answer)
+			question := "This laptop is linked to alice@example.com. Link it to bob@example.com on " + host() + " instead? [y/N]"
+			if c.terminal != strings.Contains(out, question) {
+				t.Errorf("question asked %v, want %v: %q", !c.terminal, c.terminal, out)
+			}
+			if !c.terminal && !strings.Contains(errOut, "not linking it to bob@example.com on "+host()+" without a terminal to confirm. To switch, run `unbound-paws logout`, then `unbound-paws login` again.") {
+				t.Errorf("stderr %q", errOut)
+			}
+			cred, _ := loadCredentials()
+			loggedOut := "Bearer tok-login"
+			if c.switched {
+				loggedOut = "Bearer tok-old"
+			}
+			if c.switched != (code == 0) || cred == nil || (cred.Token == "tok-login") != c.switched || (cred.AccountEmail == "bob@example.com") != c.switched {
+				t.Errorf("exit %d, credentials %+v; switched want %v", code, cred, c.switched)
+			}
+			if srv.count("POST /paws/v1/device/logout") != 1 || !slices.Contains(srv.auths, loggedOut) {
+				t.Errorf("want one logout with %s, auths %v requests %v", loggedOut, srv.auths, srv.requests)
+			}
+			if synced := srv.count("POST /paws/v1/sync") > 0; synced != c.switched {
+				t.Errorf("synced %v, want %v", synced, c.switched)
+			}
+		})
+	}
+}
+
+// The same account (any case), or one an older portal didn't name, logs in again without a question.
+func TestLoginSameAccountDoesNotAsk(t *testing.T) {
+	for _, email := range []string{"ALICE@example.com", ""} {
+		_, srv := switchEnv(t, "")
+		srv.loginEmail = email
+		if code, out, errOut := loginSwitch(t, false, ""); code != 0 || strings.Contains(out, "[y/N]") {
+			t.Errorf("%q: exit %d, out %q, stderr %q", email, code, out, errOut)
+		}
+		if srv.loginBody["replaces"] != "tok-old" || srv.count("POST /paws/v1/device/logout") != 0 {
+			t.Errorf("%q: replaces %q, requests %v", email, srv.loginBody["replaces"], srv.requests)
+		}
+	}
+}
+
+// Moving to another portal is asked about before that portal is contacted at all, and without a terminal refused.
+func TestLoginAsksBeforeSwitchingPortals(t *testing.T) {
+	_, srv := switchEnv(t, "https://paws-api.getunbound.ai")
+	host := func() string { u, _ := url.Parse(os.Getenv("PAWS_PORTAL_API")); return u.Host }
+	code, _, errOut := loginSwitch(t, false, "")
+	if code != 1 || !strings.Contains(errOut, "this laptop is linked to alice@example.com on paws-api.getunbound.ai; not linking it to an account on "+host()) {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	code, out, _ := loginSwitch(t, true, "n\n")
+	if code != 1 || !strings.Contains(out, "This laptop is linked to alice@example.com on paws-api.getunbound.ai. Link it to an account on "+host()+" instead? [y/N]") {
+		t.Errorf("exit %d, out %q", code, out)
+	}
+	if srv.count("") != 0 {
+		t.Errorf("the new portal was contacted before the user agreed: %v", srv.requests)
+	}
+	if cred, _ := loadCredentials(); cred == nil || cred.Token != "tok-old" {
+		t.Errorf("credentials %+v, want the old login kept", cred)
+	}
+	if code, out, _ := loginSwitch(t, true, "y\n"); code != 0 || !strings.Contains(out, "Logged in as bob@example.com.") {
+		t.Errorf("yes: exit %d, out %q", code, out)
+	}
+	if _, sent := srv.loginBody["replaces"]; sent {
+		t.Errorf("sent the other portal's token: %v", srv.loginBody)
 	}
 }

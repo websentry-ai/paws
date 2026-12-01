@@ -221,14 +221,14 @@ func TestLoginScan(t *testing.T) {
 	portalEnv(t, srv)
 	fixScanClock(t)
 	writeScanSessions(t)
-	code, out := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc", "--scan", "--days", "90"}) })
+	code, out := captureStdout(t, func() int { return Login(loginArgs("--scan", "--days", "90")) })
 	if code != 0 || len(srv.histories) != 1 || !strings.Contains(out, "Sent the counts") {
 		t.Fatalf("login --scan exit %d, %d uploads: %s", code, len(srv.histories), out)
 	}
 	if !strings.Contains(srv.histories[0], `"window_days": 90`) {
 		t.Errorf("upload %s", srv.histories[0])
 	}
-	if code, _ := captureStdout(t, func() int { return Login([]string{"--key", "pk_abc", "--days", "90"}) }); code != 2 {
+	if code, _ := captureStdout(t, func() int { return Login(loginArgs("--days", "90")) }); code != 2 {
 		t.Errorf("--days without --scan exit %d, want 2", code)
 	}
 }

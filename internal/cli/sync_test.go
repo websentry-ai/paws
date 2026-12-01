@@ -25,9 +25,9 @@ type fakePortal struct {
 	bodies     []string // /sync bodies
 	auths      []string
 	requests   []string
-	keyBody    map[string]string
-	keyEmail   string // account_email in the /device/key reply; "" leaves it out, like an older portal
-	triggers   string // the /catalog/triggers reply
+	loginBody  map[string]string // the /device/token request
+	loginEmail string            // account_email in the /device/token reply; "" leaves it out, like an older portal
+	triggers   string            // the /catalog/triggers reply
 	histories  []string
 }
 
@@ -78,18 +78,16 @@ func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /paws/v1/device/logout":
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"logged_out":true}`)
-	case "POST /paws/v1/device/key":
-		json.NewDecoder(r.Body).Decode(&s.keyBody)
-		if s.keyBody["key"] == "pk_used" {
-			w.WriteHeader(http.StatusGone)
-			io.WriteString(w, `{"error":"key used or expired"}`)
+	case "POST /paws/v1/device/code":
+		io.WriteString(w, `{"device_code":"dev-123","user_code":"WXYZ-4823","verification_uri":"https://portal.example/device","interval":1,"expires_in":600}`)
+	case "POST /paws/v1/device/token": // confirmed at once
+		s.loginBody = nil // Decode merges into a map it already has
+		json.NewDecoder(r.Body).Decode(&s.loginBody)
+		if s.loginEmail != "" {
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok", "token": "tok-login", "device_id": 7, "account_email": s.loginEmail})
 			return
 		}
-		if s.keyEmail != "" {
-			json.NewEncoder(w).Encode(map[string]any{"status": "ok", "token": "tok-key", "device_id": 7, "account_email": s.keyEmail})
-			return
-		}
-		io.WriteString(w, `{"status":"ok","token":"tok-key","device_id":7}`)
+		io.WriteString(w, `{"status":"ok","token":"tok-login","device_id":7}`)
 	default:
 		s.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)

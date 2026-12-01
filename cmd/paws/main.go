@@ -96,9 +96,9 @@ Usage:
                                                          A catalog on disk as JSON; --portal: the portal's catalog document.
   unbound-paws validate [root]                           Check root/catalog bindings and root/packs manifests.
   unbound-paws pin [root]                                Fetch upstream skills and pin their content hashes.
-  unbound-paws login [--key <one-time-key>|-] [--scan [--days 30|90]]
-                                                         Link this machine to the paws portal (opt-in); --key for no browser (- reads stdin).
-                                                         --scan also runs scan once logged in.
+  unbound-paws login [--api <url>] [--scan [--days 30|90]]
+                                                         Link this machine to the paws portal (opt-in): confirm a code in your browser.
+                                                         --api logs in to another portal; --scan also runs scan once logged in.
   unbound-paws logout                                    Forget the portal login and remove its rules.
   unbound-paws sync [--dry-run]                          Upload new records and pull portal settings now; --dry-run prints the upload.
   unbound-paws scan [--days 30|90] [--dry-run]           Count the tool calls of past Claude Code sessions against the catalog and send
@@ -114,7 +114,7 @@ downloaded from it and checked against its content hash. Nothing about your
 work leaves the machine unless you run unbound-paws login. Once logged in, the
 async prompt and Stop hooks pull portal settings when you send Claude a
 message and upload records (throttled); the gate itself never uses the
-network. The portal
-address is $PAWS_PORTAL_API (default https://paws-api.getunbound.ai).
+network. login uses https://paws-api.getunbound.ai unless --api names another
+portal, and later commands use the portal you logged in to.
 `)
 }

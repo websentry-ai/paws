@@ -9,7 +9,8 @@ import (
 )
 
 // Expect is one check of what should follow when the rule blocks a call: did Claude do what the skill asks? It
-// runs locally after the turn, on the turn's own tool calls, and only its result (pass or fail) leaves the laptop.
+// runs locally after the turn, on the turn's own tool calls, and only its result (pass or fail) leaves the laptop,
+// with, for a portal rule whose checks are as the portal sent them, its definition.
 //
 //	expect:
 //	  - id: listed-first

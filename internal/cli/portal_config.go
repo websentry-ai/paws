@@ -56,6 +56,10 @@ type portalState struct {
 	// ClashChecked is set once a config was applied by a paws that leaves out clashing skills. A state file without
 	// it re-applies once, so rules an older paws kept on for a user's own copy go.
 	ClashChecked bool `json:"clash_checked,omitempty"`
+	// ExpectHashes are, by rule name, a hash of each portal rule's expect checks as the last applied config wrote
+	// them. An outcome sends its checks' definitions only while its rule still has these (see gradeCalls): a check
+	// the user edited in a portal rule file stays on the laptop.
+	ExpectHashes map[string]string `json:"expect_hashes,omitempty"`
 }
 
 // portalConfig is GET /config: the account's skills that are on.
@@ -123,6 +127,8 @@ type applyResult struct {
 	ClashDirs map[string][]string
 	Catalog   []string // the applied skills whose files paws installs
 	Pending   bool     // a skill was left out; keep checking instead of recording the hash
+	// ExpectHashes are each written rule's expectHash, by rule name.
+	ExpectHashes map[string]string
 }
 
 func portalDir() string {
@@ -263,6 +269,7 @@ func pullConfig(creds *credentials, st *portalState, known, cwd string) (*applyR
 		// it was, an older paws's included, so the next check sees the same drift and retries.
 		st.Skills = res.Applied
 		st.Clashes, st.Clashed, st.ClashDirs, st.Installed, st.ClashChecked = res.Clashes, res.Clashed, res.ClashDirs, res.Catalog, true
+		st.ExpectHashes = res.ExpectHashes
 	}
 	if err == nil && !res.Pending {
 		st.AppliedHash = cfg.ConfigHash
@@ -382,10 +389,25 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 		}
 	}
 	sort.Strings(res.Applied)
+	res.ExpectHashes = expectHashes(dir, want)
 	if err := writeManaged(dir, want); err != nil {
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)
+}
+
+// expectHashes parses each rule file in want as the gate will, and hashes its checks (see expectHash), by rule name.
+func expectHashes(dir string, want map[string][]byte) map[string]string {
+	out := map[string]string{}
+	for p, data := range want {
+		if strings.HasPrefix(p, "digests/") {
+			continue
+		}
+		if r, err := rule.Parse(data, filepath.Join(dir, filepath.FromSlash(p))); err == nil {
+			out[r.Name] = expectHash(r)
+		}
+	}
+	return out
 }
 
 // skillFiles installs a skill when it comes from the catalog and returns its rule files.

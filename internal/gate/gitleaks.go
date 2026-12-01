@@ -125,6 +125,9 @@ func (r *gitleaksRule) mask(re *regexp.Regexp, s string) string {
 	last := 0
 	for _, m := range ms {
 		lo, hi := secretSpan(s, m, r.secretGroup)
+		if hi == m[1] {
+			hi = tokenEnd(s, hi) // a rule that matches only a fixed prefix of the token (bedrock-api-key-...)
+		}
 		if lo < last || lo == hi || s[lo:hi] == "***" || (r.entropy > 0 && shannonEntropy(s[lo:hi]) <= r.entropy) {
 			continue
 		}
@@ -162,6 +165,20 @@ func secretSpan(s string, m []int, group int) (int, int) {
 		}
 	}
 	return m[0], m[1]
+}
+
+// tokenEnd extends a secret that ends where its match ends over the token characters right after it. A rule can stop
+// partway through a token, and a fixed public prefix masked alone would leave the secret part in the command.
+func tokenEnd(s string, hi int) int {
+	for hi < len(s) {
+		c := s[hi]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("+/=_.-", c) >= 0 {
+			hi++
+			continue
+		}
+		break
+	}
+	return hi
 }
 
 // shannonEntropy is gitleaks's: bits per character over the characters of s.

@@ -274,6 +274,7 @@ func TestGitleaksWholeSecret(t *testing.T) {
 		{"curl -X POST " + teams + " -d x", "curl -X POST *** -d x"},
 		{"echo " + jwt64 + " | base64 -d", "echo *** | base64 -d"},
 		{"echo " + azure1 + " " + azure2, "echo *** ***"},
+		{"export AWS_BEARER_TOKEN_BEDROCK=" + "bedrock-api-key-" + "YmVkcm9jay5hbWF6b25hd3MuY29t" + "Lz9BY3Rpb249Q2FsbFdpdGhCZWFyZXJUb2tlbiZYLUFtei1EYXRlPTIw" + " && run", "export AWS_BEARER_TOKEN_BEDROCK=*** && run"},
 	} {
 		if got := redactGitleaks(c.in); got != c.want {
 			t.Errorf("redactGitleaks(%q) = %q, want %q", c.in, got, c.want)

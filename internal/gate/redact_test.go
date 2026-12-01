@@ -94,6 +94,8 @@ func TestRedact(t *testing.T) {
 		{"yaml block scalar in printf", `printf 'password: |\n  hunter2-block\nother: 1\n' > c.yml`, "hunter2-block", "other: 1"},
 		{"yaml block scalar with a blank line inside", "cat > c.yml <<EOF\npassword: |\n  first-part\n\n  hunter2-after-blank\nother: 1\nEOF", "hunter2-after-blank", "other: 1"},
 		{"yaml block scalar in printf with a blank line", `printf 'password: |\n  first-part\n\n  hunter2-after-blank\nother: 1\n' > c.yml`, "hunter2-after-blank", "other: 1"},
+		{"yaml block scalar with a comment on the indicator", "cat > c.yml <<EOF\npassword: | # db\n  hunter2-commented\nother: 1\nEOF", "hunter2-commented", "other: 1"},
+		{"yaml block scalar in printf with a comment", `printf 'password: >- # db\n  hunter2-commented\nother: 1\n' > c.yml`, "hunter2-commented", "other: 1"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

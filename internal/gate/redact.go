@@ -61,8 +61,8 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*'` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^'\n]+`), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
 	// A YAML block scalar (password: | then indented lines), with real newlines (a heredoc) or \n inside a printf.
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]*[|>][-+0-9]*[ \t]*\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]*[|>][-+0-9]*[ \t]*\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n'"]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n'"]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\*\*\*|\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}]+)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\*\*\*|\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)`), "${1}***"},

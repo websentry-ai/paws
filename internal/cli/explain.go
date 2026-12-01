@@ -82,6 +82,9 @@ func Explain(args []string) int {
 	if len(res.Dirs) == 0 {
 		fmt.Println("        (none found — no .paws directory in scope)")
 	}
+	if res.TrustErr != nil {
+		fmt.Printf("  ! %s, so every repo's own rules are off\n", printable(res.TrustErr.Error()))
+	}
 	for _, fe := range res.Errs {
 		fmt.Printf("  ! skipped %s: %s\n", printable(fe.Path), printableLines(fe.Err.Error()))
 	}

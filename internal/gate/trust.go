@@ -3,11 +3,13 @@ package gate
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -31,15 +33,38 @@ type Trusted struct {
 	Repos []string `json:"repos"` // each repo folder's real path
 }
 
-// LoadTrusted reads TrustFile; a missing or unreadable file trusts nothing.
+// LoadTrusted is ReadTrusted without its error: a file it can't read trusts nothing.
 func LoadTrusted() Trusted {
-	var t Trusted
-	if path := TrustFile(); path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(data, &t)
+	t, _ := ReadTrusted()
+	return t
+}
+
+// ReadTrusted reads TrustFile; a missing file trusts nothing. paws writes the file whole (a temp file renamed over
+// it), so a reader never sees half of a write; a file that still doesn't read or decode, after one more try in case
+// some other writer was mid-write, is an error. It then trusts nothing: a repo's rules stay off (the safe side), and
+// the caller says why, so a broken file never turns trusted rules off silently.
+func ReadTrusted() (Trusted, error) {
+	path := TrustFile()
+	if path == "" {
+		return Trusted{}, nil
+	}
+	var err error
+	for try := 0; try < 2; try++ {
+		if try > 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		var data []byte
+		if data, err = os.ReadFile(path); errors.Is(err, fs.ErrNotExist) {
+			return Trusted{}, nil
+		}
+		var t Trusted
+		if err == nil {
+			if err = json.Unmarshal(data, &t); err == nil {
+				return t, nil
+			}
 		}
 	}
-	return t
+	return Trusted{}, fmt.Errorf("%s can't be read: %v", path, err)
 }
 
 // Has reports whether the repo folder root (a real path, see TrustRoot) is trusted.
@@ -144,6 +169,10 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		if unlisted(name) {
 			return filepath.SkipDir
 		}
+		if hasGit(path) { // a nested repo: Collect makes it its own trust root (see repoRootAt)
+			o.Nested = append(o.Nested, path)
+			return filepath.SkipDir
+		}
 		if n++; n > MaxTrustDirs {
 			return errTooMany
 		}
@@ -179,6 +208,9 @@ type OffRepo struct {
 	Root  string // the trust root (see TrustRoot)
 	Rules []*rule.Rule
 	Errs  []FileError // its rule files that don't parse
+	// Nested are the git repos inside it (submodules, nested clones) that RootRules left out: each is its own trust
+	// root, as Collect decides for a call inside it.
+	Nested []string
 }
 
 // Files is how many rule files the repo has: the rules plus the files that don't parse.

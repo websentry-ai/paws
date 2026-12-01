@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/websentry-ai/paws/internal/gate"
@@ -434,5 +436,69 @@ func TestTrustUnderAHomeRepo(t *testing.T) {
 	}
 	if tr := gate.LoadTrusted(); len(tr.Repos) != 1 || tr.Repos[0] != gate.RealPath(proj) {
 		t.Errorf("the folder is trusted, not $HOME: %+v", tr)
+	}
+}
+
+// Trust and untrust running at once lose no change: each takes the lock, and writes a whole new file (0600) by rename.
+func TestConcurrentTrustLosesNothing(t *testing.T) {
+	hostileRepo(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- setTrust([]string{fmt.Sprintf("/repo/%02d", i)}, true)
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr, err := gate.ReadTrusted()
+	if err != nil || len(tr.Repos) != 20 {
+		t.Fatalf("all 20 trusts kept: %d %v", len(tr.Repos), err)
+	}
+	dir := filepath.Dir(gate.TrustFile())
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != "trusted.json" {
+			t.Errorf("no lock or temp file left behind: %s", e.Name())
+		}
+	}
+	if st, _ := os.Stat(gate.TrustFile()); st.Mode().Perm() != 0o600 {
+		t.Errorf("trusted.json is 0600: %v", st.Mode())
+	}
+}
+
+// A trust file that doesn't read is never overwritten, and the session-start notice says why repo rules are off.
+func TestBrokenTrustFileIsNeverOverwritten(t *testing.T) {
+	_, repo := hostileRepo(t)
+	os.MkdirAll(filepath.Dir(gate.TrustFile()), 0o700)
+	os.WriteFile(gate.TrustFile(), []byte("{not json"), 0o600)
+	if err := setTrust([]string{gate.RealPath(repo)}, true); err == nil || !strings.Contains(err.Error(), "fix or delete it") {
+		t.Errorf("setTrust refuses a file it can't read: %v", err)
+	}
+	if data, _ := os.ReadFile(gate.TrustFile()); string(data) != "{not json" {
+		t.Errorf("the file is left as it was: %q", data)
+	}
+	got := systemMessage(t, runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "cwd": repo}))
+	if !strings.Contains(got, "trusted.json can't be read") || !strings.Contains(got, "every repo's own rules are off") {
+		t.Errorf("the notice says the trust file is broken: %q", got)
+	}
+}
+
+// The trust listing names the nested repos it left out: their rules need their own trust.
+func TestTrustNamesNestedRepos(t *testing.T) {
+	_, repo := hostileRepo(t)
+	writeFile(t, filepath.Join(repo, "libs", "sub", ".git"), "gitdir: ../../.git/modules/sub\n")
+	writeFile(t, filepath.Join(repo, "libs", "sub", ".paws", "n.md"), "---\nname: nested-rule\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	asPerson(t, "n\n")
+	_, out := captureStdout(t, func() int { return Trust(nil) })
+	if strings.Contains(out, "nested-rule") || !strings.Contains(out, "Not listed: 1 repo nested in") || !strings.Contains(out, "(libs/sub)") {
+		t.Errorf("the nested repo is named, not listed:\n%s", out)
 	}
 }

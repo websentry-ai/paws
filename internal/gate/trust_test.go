@@ -208,3 +208,42 @@ func TestHomeRepoIsNoRepo(t *testing.T) {
 		t.Errorf("RootRules lists the folder's own rule only: %d %v", o.Files(), ok)
 	}
 }
+
+// A trust file that doesn't decode is an error, never an empty set read as fine: every repo's rules are off, and
+// Collect says why.
+func TestBrokenTrustFileIsAnError(t *testing.T) {
+	repo := trustEnv(t)
+	mustWrite(t, TrustFile(), `{"repos": ["`+RealPath(repo))
+	if _, err := ReadTrusted(); err == nil {
+		t.Fatal("a cut-off trust file is an error")
+	}
+	res := Collect(repo)
+	if res.TrustErr == nil || res.OffRules() != 2 || slices.Contains(ruleNames(res), "a") {
+		t.Errorf("the repo's rules are off and the error is reported: %v, %d off", res.TrustErr, res.OffRules())
+	}
+}
+
+// RootRules stops at a nested repo (a submodule's .git file, a nested clone's .git folder), as Collect makes each its
+// own trust root: trusting the outer repo neither lists nor turns on their rules.
+func TestRootRulesStopsAtNestedRepos(t *testing.T) {
+	repo := trustEnv(t)
+	sub, clone := filepath.Join(repo, "vendor", "sub"), filepath.Join(repo, "clone")
+	mustMkdir(t, filepath.Join(sub, ".paws"))
+	mustWrite(t, filepath.Join(sub, ".git"), "gitdir: ../../.git/modules/sub\n")
+	mustMkdir(t, filepath.Join(clone, ".git"))
+	mustMkdir(t, filepath.Join(clone, ".paws"))
+	for _, d := range []string{sub, clone} {
+		mustWrite(t, filepath.Join(d, ".paws", "n.md"), "---\nname: nested\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	}
+	o, ok := RootRules(RealPath(repo))
+	if !ok || o.Files() != 3 || len(o.Nested) != 2 {
+		t.Errorf("the outer repo's own 3 files, the 2 nested repos left out: %d files, nested %v", o.Files(), o.Nested)
+	}
+	trust(t, repo)
+	for _, d := range []string{sub, clone} {
+		res := Collect(d)
+		if len(res.Off) != 1 || res.Off[0].Root != RealPath(d) || slices.Contains(ruleNames(res), "nested") {
+			t.Errorf("%s: its own trust root, off though the outer repo is trusted: %+v", d, res.Off)
+		}
+	}
+}

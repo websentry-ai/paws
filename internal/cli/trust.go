@@ -2,11 +2,13 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/rule"
@@ -87,7 +89,8 @@ func Trust(args []string) int {
 // trustListing prints every rule that trusting roots turns on, but those chosen says the person just chose, and
 // returns how many rule files it printed. It fails when a repo has too many folders to list every rule.
 func trustListing(roots []string, chosen func(path string) bool) (int, error) {
-	total := 0
+	total, notes := 0, []string(nil)
+	defer func() { fmt.Print(strings.Join(notes, "")) }() // after every root's rules, before the question
 	for _, root := range roots {
 		o, ok := gate.RootRules(root)
 		if !ok {
@@ -97,6 +100,7 @@ func trustListing(roots []string, chosen func(path string) bool) (int, error) {
 			o.Rules = slices.DeleteFunc(o.Rules, func(r *rule.Rule) bool { return chosen(r.SourcePath) })
 			o.Errs = slices.DeleteFunc(o.Errs, func(fe gate.FileError) bool { return chosen(fe.Path) })
 		}
+		notes = append(notes, nestedNote(o))
 		if o.Files() == 0 {
 			continue
 		}
@@ -114,6 +118,23 @@ func trustListing(roots []string, chosen func(path string) bool) (int, error) {
 		fmt.Println()
 	}
 	return total, nil
+}
+
+// nestedNote says which nested repos a listing of root left out: their rules need their own trust.
+func nestedNote(o gate.OffRepo) string {
+	if len(o.Nested) == 0 {
+		return ""
+	}
+	var names []string
+	for _, n := range o.Nested[:min(5, len(o.Nested))] {
+		names = append(names, printable(relTo(o.Root, n)))
+	}
+	more := ""
+	if len(o.Nested) > 5 {
+		more = fmt.Sprintf(" and %d more", len(o.Nested)-5)
+	}
+	return fmt.Sprintf("Not listed: %s nested in %s (%s%s). Each is its own repo: trust it there to turn its rules on.\n",
+		count(len(o.Nested), "repo"), printable(tilde(o.Root)), strings.Join(names, ", "), more)
 }
 
 // askTrust says what trust does and asks y/N on stdin; err when no answer comes.
@@ -218,13 +239,24 @@ func trustRoots(path string, res gate.Result) []string {
 	return roots
 }
 
-// setTrust adds or removes roots in the trust file, a 0600 file in the 0700 user dir.
+// setTrust adds or removes roots in the trust file, a 0600 file in the 0700 user dir. It holds trustLock while it
+// reads and rewrites the file, so two trust or untrust runs can't lose each other's change, and writes a temp file
+// renamed over the old one, so a hook reading meanwhile sees the old file or the new one, never half of one. A file
+// that doesn't read is never overwritten: the person fixes or deletes it.
 func setTrust(roots []string, on bool) error {
 	path := gate.TrustFile()
 	if path == "" {
 		return fmt.Errorf("no home directory for %s; set PAWS_HOME", "trusted.json")
 	}
-	t := gate.LoadTrusted()
+	unlock, err := trustLock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	t, err := gate.ReadTrusted()
+	if err != nil {
+		return fmt.Errorf("%v; fix or delete it, then run `%s trust` again", err, cliName)
+	}
 	for _, r := range roots {
 		switch {
 		case on && !t.Has(r):
@@ -237,7 +269,37 @@ func setTrust(roots []string, on bool) error {
 	if t.Repos == nil {
 		t.Repos = []string{}
 	}
-	return writePrivate(path, t)
+	data, err := json.MarshalIndent(t, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(data, '\n'), 0o600)
+}
+
+// trustLockStale is the age past which the trust file's lock is taken to be left by a run that died: a live run
+// holds it for a read and a rename.
+const trustLockStale = 30 * time.Second
+
+// trustLock takes <trust file>.lock, a file only one process can create, waiting up to 5 s for another trust or
+// untrust to finish. (A lock file, not flock: paws builds for Windows too, as the other paws locks do.)
+func trustLock(path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock := path + ".lock"
+	for i := 0; i < 100; i++ {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(lock) }, nil
+		}
+		if st, err := os.Stat(lock); err == nil && time.Since(st.ModTime()) > trustLockStale {
+			os.Remove(lock)
+			continue
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("%s is busy: another trust or untrust is running; try again", path)
 }
 
 // describeRule is what trust shows of one rule, every value printable: a rule's text is the repo's, not paws's.
@@ -311,7 +373,11 @@ func offNotice(res gate.Result) string {
 	if n == 1 {
 		verb = "is"
 	}
-	return fmt.Sprintf("paws: this repo has %s that %s off until you trust it. Run `%s trust` in your terminal.", count(n, "rule"), verb, cliName)
+	msg := fmt.Sprintf("paws: this repo has %s that %s off until you trust it. Run `%s trust` in your terminal.", count(n, "rule"), verb, cliName)
+	if res.TrustErr != nil {
+		msg += "\npaws: " + printable(res.TrustErr.Error()) + ", so every repo's own rules are off; fix or delete it, then run `" + cliName + " trust`."
+	}
+	return msg
 }
 
 // trustReason is the deny for an agent's command that runs paws trust or untrust.

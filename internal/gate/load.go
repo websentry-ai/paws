@@ -20,6 +20,8 @@ type Result struct {
 	Warns []FileError
 	Dirs  []string
 	Off   []OffRepo
+	// TrustErr is why the trust file couldn't be read: every repo's own rules are then off.
+	TrustErr error
 	// Trusted are the trust roots of the repo .paws dirs in scope whose rules loaded, nearest-first.
 	Trusted []string
 }
@@ -60,8 +62,8 @@ func Collect(cwd string) Result {
 			continue // in .git or a dependency's node_modules, by its real path: never the repo's rules
 		}
 		if trusted == nil {
-			t := LoadTrusted()
-			trusted = &t
+			t, err := ReadTrusted()
+			trusted, res.TrustErr = &t, err
 		}
 		if trusted.Has(root) {
 			loadDir(dir, &res)

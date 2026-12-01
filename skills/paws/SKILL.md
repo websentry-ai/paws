@@ -27,7 +27,7 @@ reads every rule on every tool call, so a saved rule is live.
    near-miss; for a Bash rule, make the near-miss that command inside
    `echo '...'`. Done when the first shows `→` on the rule and `DENY` naming
    the skill, the second shows neither, and no `! skipped` line appears. If
-   the rule is listed under "off until you trust", the repo isn't trusted:
+   explain says rules are "off until you trust", the repo isn't trusted:
    its rules don't run until the user runs `unbound-paws trust` in their own
    terminal. Never run trust yourself; tell the user.
 5. **Report** the path and what the rule does.

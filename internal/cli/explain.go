@@ -120,14 +120,17 @@ func Explain(args []string) int {
 		fmt.Println("  (no rules loaded)")
 	}
 	for _, o := range res.Off {
-		fmt.Printf("\noff until you trust %s (run `%s trust`):\n", printable(tilde(o.Root)), cliName)
-		o, _ = gate.RootRules(o.Root) // the gate never reads an untrusted repo's files; explain reads them, safely
-		for _, r := range o.Rules {
-			fmt.Printf("    %-24s event=%-12s action=%-14s %s\n", printable(r.Name), printable(r.Event), printable(r.Action.Type), printable(tilde(r.SourcePath)))
+		// Only a count: an agent runs explain, and an untrusted repo's rule names, paths and parse errors are its
+		// text. `trust`, which a person runs, lists them.
+		n, more := gate.Result{Off: []gate.OffRepo{o}}.OffRules()
+		what := count(n, "rule") + " in .paws/ are"
+		switch {
+		case more:
+			what = fmt.Sprintf("%s+ rules in .paws/ are", thousands(n))
+		case n == 1:
+			what = "1 rule in .paws/ is"
 		}
-		for _, fe := range o.Errs {
-			fmt.Printf("    ! %s doesn't load: %s\n", printable(tilde(fe.Path)), printable(oneLine(fe.Err)))
-		}
+		fmt.Printf("\n%s off until you trust %s; `%s trust`, run by you in a terminal, lists them.\n", what, printable(tilde(o.Root)), cliName)
 	}
 	if ev.Tool != "" {
 		printCountsToward(res.Rules, ev, hook.CallOf(in.ToolName, in.ToolInput).Env())

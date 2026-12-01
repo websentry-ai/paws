@@ -138,13 +138,14 @@ paws: this repo has 3 rules that are off until you trust it. Run `unbound-paws t
 unbound-paws trust            # list this repo's rules (name, event, matcher, action, messages, digest text), ask y/N
 unbound-paws trust ../other   # another repo
 unbound-paws untrust          # turn them off again
-unbound-paws explain ls       # lists rules that are off under "off until you trust"
+unbound-paws explain ls       # counts the rules that are off; names them only once you trust the repo
 ```
 
 Trust is per repo folder (the repo root's real path, or the folder holding `.paws/` outside a git repo or under a
 home folder that is itself a git repo), kept in
 `~/.paws/trusted.json` (0600). `trust` lists the rules of every `.paws/` folder in the repo, since trusting the repo
-turns them all on; a nested repo (a submodule or a clone inside it) is its own repo and needs its own trust. paws never loads a `.paws/` whose real path is in `.git` or under `node_modules`. Once you trust a repo, later edits to its rules run without asking again, as with
+turns them all on; a nested repo (a submodule or a clone inside it) is its own repo and needs its own trust. paws never loads a `.paws/` whose real path is in `.git` or under `node_modules`, or one inside another `.paws/`
+(such as `.paws/skills/x/.paws/`). Once you trust a repo, later edits to its rules run without asking again, as with
 Claude Code's folder trust: review rule changes like any other code you pull. `unbound-paws init` and
 `unbound-paws add --project` in a terminal trust the repo you run them in, since you are setting paws up there.
 When the repo already has rules (other than the ones `add` just wrote), they list them and ask first, as `trust` does;

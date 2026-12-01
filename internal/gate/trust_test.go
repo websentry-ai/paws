@@ -3,7 +3,6 @@ package gate
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -250,7 +249,7 @@ func TestRootRulesStopsAtNestedRepos(t *testing.T) {
 	}
 }
 
-// Every symlink shape, run through RootRules (does trusting the outer repo list the rule?) and Collect (does the rule
+// Every symlink shape (and a .paws inside a .paws), run through RootRules (does trusting the outer repo list the rule?) and Collect (does the rule
 // load once the outer repo is trusted?): the two always agree, so a trust never turns on a rule it didn't show.
 func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -337,6 +336,15 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 			link(filepath.Join(other, "x"), filepath.Join(repo, "l6"))
 			return filepath.Join(repo, "l6")
 		}, false},
+		{"paws-inside-paws", func() string { // .paws/skills/x/.paws: the outer .paws doesn't load it, the walk doesn't enter
+			ruleIn(filepath.Join(repo, "h", ".paws", "skills", "x", ".paws"), "paws-inside-paws")
+			return filepath.Join(repo, "h", ".paws", "skills", "x")
+		}, false},
+		{"holder-link-into-a-paws", func() string { // under skills/, which the outer .paws doesn't load either
+			ruleIn(filepath.Join(repo, "i", ".paws", "skills", "sub", ".paws"), "holder-link-into-a-paws")
+			link(filepath.Join(repo, "i", ".paws", "skills", "sub"), filepath.Join(repo, "l7"))
+			return filepath.Join(repo, "l7")
+		}, false},
 		{"paws-link-into-other-repo", func() string {
 			ruleIn(filepath.Join(other, "rules"), "paws-link-into-other-repo")
 			link(filepath.Join(other, "rules"), filepath.Join(repo, "g", ".paws"))
@@ -388,9 +396,9 @@ func TestOffRulesIsLazyAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	walks := 0
-	old := walkDir
-	walkDir = func(root string, fn fs.WalkDirFunc) error { walks++; return old(root, fn) }
-	t.Cleanup(func() { walkDir = old })
+	old := countDir
+	countDir = func(root string, budget *int) (int, bool) { walks++; return old(root, budget) }
+	t.Cleanup(func() { countDir = old })
 	res := Collect(filepath.Join(repo, "sub"))
 	if walks != 0 {
 		t.Errorf("Collect walks no untrusted .paws, got %d walks", walks)
@@ -406,5 +414,23 @@ func TestOffRulesIsLazyAndBounded(t *testing.T) {
 	}
 	if n, more := Collect(huge).OffRules(); !more || n == 0 || n > MaxOffCount {
 		t.Errorf("a huge .paws is counted up to the cap and says so: %d more=%v", n, more)
+	}
+}
+
+// countRuleFiles reads a folder in batches and stops at the budget: a folder of thousands of entries costs only the
+// budget, and says the count stopped.
+func TestCountRuleFilesStopsAtTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 5000; i++ {
+		mustWrite(t, filepath.Join(dir, fmt.Sprintf("r%04d.md", i)), "x")
+	}
+	budget := 10
+	n, stopped := countRuleFiles(dir, &budget)
+	if !stopped || budget != 0 || n != 10 {
+		t.Errorf("10 entries read, then stopped: n=%d stopped=%v budget=%d", n, stopped, budget)
+	}
+	budget = 10000
+	if n, stopped := countRuleFiles(dir, &budget); stopped || n != 5000 {
+		t.Errorf("all counted under a big budget: n=%d stopped=%v", n, stopped)
 	}
 }

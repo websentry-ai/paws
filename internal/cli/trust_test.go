@@ -212,8 +212,10 @@ func TestExplainShowsOffRulesPrintably(t *testing.T) {
 	resetDryRun(t)
 	_, repo := hostileRepo(t)
 	_, out := captureStdout(t, func() int { return Explain([]string{"ls"}) })
-	if !strings.Contains(out, "off until you trust") || !strings.Contains(out, "evil[2J]0;pwnedgate") {
-		t.Errorf("explain lists the off rules:\n%s", out)
+	// Untrusted: only the count. An agent runs explain, and the names, paths and errors are the repo's text.
+	if !strings.Contains(out, "3 rules in .paws/ are off until you trust") || strings.Contains(out, "pwned") ||
+		strings.Contains(out, "all.md") || strings.Contains(out, "hello") {
+		t.Errorf("explain counts the off rules and names none:\n%s", out)
 	}
 	if !strings.Contains(out, "allow (no matching gate)") {
 		t.Errorf("an off rule decides nothing:\n%s", out)
@@ -417,8 +419,9 @@ func TestPrintableDropsFormatCharacters(t *testing.T) {
 		t.Errorf("the trust listing drops format characters:\n%q", out)
 	}
 	resetDryRun(t)
+	setTrust([]string{gate.RealPath(repo)}, true) // explain names a trusted repo's rules
 	_, out = captureStdout(t, func() int { return Explain([]string{"ls"}) })
-	if strings.ContainsAny(out, "‮⁦⁩") || !strings.Contains(out, "safegnp.exe") {
+	if strings.ContainsAny(out, "\u202e\u2066\u2069") || !strings.Contains(out, "safegnp.exe") {
 		t.Errorf("explain drops format characters:\n%q", out)
 	}
 }
@@ -593,7 +596,7 @@ func TestNoticeShowsWhenTheCountStopsAtZero(t *testing.T) {
 	os.MkdirAll(filepath.Join(clone, ".git"), 0o755)
 	big := filepath.Join(home, "noise")
 	for i := 0; i < gate.MaxOffCount+10; i++ {
-		writeFile(t, filepath.Join(big, "aaa", fmt.Sprintf("f%d.txt", i)), "x") // walked first; none is a rule file
+		writeFile(t, filepath.Join(big, fmt.Sprintf("f%d.txt", i)), "x") // read before any sub-folder; none is a rule file
 	}
 	writeFile(t, filepath.Join(big, "zzz", "rule.md"), "---\nname: deep\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
 	os.Symlink(big, filepath.Join(clone, ".paws"))

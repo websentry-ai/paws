@@ -78,16 +78,23 @@ func (t Trusted) Has(root string) bool { return slices.Contains(t.Repos, root) }
 // it really is). The root is the nearest git repo at or above the holder (a submodule or nested clone is its own
 // repo; $HOME or above is no repo, see isRepo), else the holder itself. A .paws entry may itself be a symlink to a
 // rules folder elsewhere: it belongs to the holder's root, and RootRules lists it there. skip is set when the holder
-// or the .paws target really sits in a .git or node_modules folder: those never load and are never listed.
+// or the .paws target really sits in a .git or node_modules folder, or the holder is inside another .paws: those
+// never load and are never listed.
 func TrustRoot(pawsDir string) (root string, skip bool) {
 	holder := RealPath(filepath.Dir(pawsDir))
-	if excluded(holder) || excluded(RealPath(pawsDir)) {
+	if excluded(holder) || excluded(RealPath(pawsDir)) || insidePaws(holder) {
 		return holder, true
 	}
 	if r := ownerRepo(holder); r != "" {
 		return r, false
 	}
 	return holder, false
+}
+
+// insidePaws reports whether the real folder p is inside a .paws folder: a .paws there (.paws/skills/x/.paws) is
+// never loaded. The listing never walks into a .paws, and the outer .paws doesn't load it either.
+func insidePaws(p string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(p), "/"), func(n string) bool { return strings.EqualFold(n, ".paws") })
 }
 
 // excluded reports whether the real path p runs through a folder RootRules never lists (see unlisted).

@@ -87,17 +87,17 @@ func Collect(cwd string) Result {
 	return res
 }
 
-// walkDir is filepath.WalkDir for OffRules; a test counts its walks.
-var walkDir = filepath.WalkDir
+// countDir counts rule files under a .paws folder for OffRules; a test counts its calls.
+var countDir = countRuleFiles
 
 // MaxOffCount is how many entries OffRules looks at, across every untrusted .paws, before it stops counting.
 const MaxOffCount = 1000
 
 // OffRules is how many rule files the untrusted repos in scope hold, by name alone (none is opened), and more when
-// it stopped at MaxOffCount entries: then there are at least n. It walks each .paws, not the symlinked folders in it.
+// it stopped at MaxOffCount entries: then there are at least n. It doesn't follow symlinked folders inside a .paws.
 // Only the session-start notice and explain call it, never a tool call's gate.
 func (res Result) OffRules() (n int, more bool) {
-	seen := 0
+	budget := MaxOffCount
 	for _, o := range res.Off {
 		n += len(o.Rules) + len(o.Errs) // read by RootRules
 		for _, dir := range o.Dirs {
@@ -105,24 +105,47 @@ func (res Result) OffRules() (n int, more bool) {
 			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 				root = resolved // the .paws itself may be a link (a team-shared folder); links inside it aren't followed
 			}
-			err := walkDir(root, func(path string, d fs.DirEntry, err error) error {
-				if err != nil || path == root {
-					return nil
-				}
-				if seen++; seen > MaxOffCount {
-					return fs.SkipAll
-				}
-				if !d.IsDir() {
-					if rel, _ := filepath.Rel(root, path); rule.IsRuleFile(rel) {
-						n++
-					}
-				}
-				return nil
-			})
-			if err == nil && seen > MaxOffCount {
+			c, stopped := countDir(root, &budget)
+			if n += c; stopped {
 				return n, true
 			}
 		}
+	}
+	return n, false
+}
+
+// countRuleFiles counts the rule files under root by name, reading at most *budget entries, 256 at a time, so a
+// folder with millions of entries costs no more than the budget. stopped is set when entries were left unread. It
+// opens folders only (never a file), and doesn't follow a symlinked folder.
+func countRuleFiles(root string, budget *int) (n int, stopped bool) {
+	stack := []string{root}
+	for len(stack) > 0 {
+		dir := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		f, err := os.Open(dir)
+		if err != nil {
+			continue
+		}
+		for {
+			entries, err := f.ReadDir(256)
+			for _, e := range entries {
+				if *budget <= 0 {
+					f.Close()
+					return n, true
+				}
+				*budget--
+				p := filepath.Join(dir, e.Name())
+				if e.IsDir() { // a symlink is no folder here: not followed
+					stack = append(stack, p)
+				} else if rel, _ := filepath.Rel(root, p); rule.IsRuleFile(rel) {
+					n++
+				}
+			}
+			if err != nil { // io.EOF: the folder is done
+				break
+			}
+		}
+		f.Close()
 	}
 	return n, false
 }

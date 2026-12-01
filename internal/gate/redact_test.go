@@ -92,6 +92,8 @@ func TestRedact(t *testing.T) {
 		{"curl -u, user quoted on its own", `curl -u 'admin':pw https://example.com`, ":pw", "curl -u "},
 		{"yaml block scalar in a heredoc", "cat > c.yml <<EOF\npassword: |\n  hunter2-block\nother: 1\nEOF", "hunter2-block", "other: 1"},
 		{"yaml block scalar in printf", `printf 'password: |\n  hunter2-block\nother: 1\n' > c.yml`, "hunter2-block", "other: 1"},
+		{"yaml block scalar with a blank line inside", "cat > c.yml <<EOF\npassword: |\n  first-part\n\n  hunter2-after-blank\nother: 1\nEOF", "hunter2-after-blank", "other: 1"},
+		{"yaml block scalar in printf with a blank line", `printf 'password: |\n  first-part\n\n  hunter2-after-blank\nother: 1\n' > c.yml`, "hunter2-after-blank", "other: 1"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

@@ -189,7 +189,7 @@ most 1,000 records and 1 MB. `unbound-paws sync --dry-run` prints the request bo
 `file`, `mcp`, `harness`, `model` as in the audit log (above).
 
 **Outcome record:** `kind: outcome`, `ts`, `blocked_at`, `skill`, `action_id` (catalog and portal rules: the
-trigger's id), `tool`, `outcome`, `checks`, `check_defs` (catalog and portal rules only: of your own rules, only
+trigger's id), `tool`, `outcome`, `checks`, `check_defs` (portal rules only: of a catalog rule or your own, only
 each check's pass or fail goes up) and `retry_command` (the call Claude ran after the block, whether it retried or went
 another route; a Bash command, redacted and cut to 4 KB, else the tool with its repo-relative file or MCP tool; empty
 when Claude stopped), `harness` and `model`, as in the audit log (above).

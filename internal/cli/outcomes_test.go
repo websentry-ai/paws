@@ -200,10 +200,24 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 	}
 }
 
-// A graded block's check definitions go up for portal and catalog rules only: of a local rule, only pass or fail.
-func TestOnlyPortalAndCatalogOutcomesUploadCheckDefs(t *testing.T) {
+// A graded block's check definitions go up for portal rules only: of a catalog binding (which the user may have
+// edited in place) or a local rule, only pass or fail. PAWS_HOME is a symlink here, and the gate names rule files by
+// their resolved path: the portal rule is still told apart.
+func TestOnlyPortalOutcomesUploadCheckDefs(t *testing.T) {
 	home, srv := syncEnv(t)
 	cwd, _ := os.Getwd()
+	if err := os.MkdirAll(filepath.Join(home, "portal"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "paws-link")
+	if err := os.Symlink(resolved, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PAWS_HOME", link)
 	defs := map[string]any{"listed-first": map[string]any{"label": "Listed what it would delete first", "when": "before",
 		"if": `call.text matches "^ls"`}}
 	line := func(ts, rule, skill, source string) string {
@@ -212,8 +226,9 @@ func TestOnlyPortalAndCatalogOutcomesUploadCheckDefs(t *testing.T) {
 		return string(b)
 	}
 	appendLines(t, filepath.Join(home, "audit.log"),
-		line("2026-11-20T10:00:01Z", "coreutils--rm-1", "coreutils", filepath.Join(portalDir(), "coreutils--rm-1.md")),
-		line("2026-11-20T10:00:02Z", "humanizer-pr", "humanizer", filepath.Join(home, "packs", "writing", "writing", "humanizer-pr.md")),
+		line("2026-11-20T10:00:01Z", "coreutils--rm-1", "coreutils", filepath.Join(resolved, "portal", "coreutils--rm-1.md")),
+		// Under the link, where fromCatalog recognizes it: a binding known to be the catalog's still sends no definitions.
+		line("2026-11-20T10:00:02Z", "humanizer-pr", "humanizer", filepath.Join(link, "packs", "writing", "writing", "humanizer-pr.md")),
 		line("2026-11-20T10:00:03Z", "rm-gate", "audit-trail", filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md")))
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync exit %d: %s", code, out)
@@ -228,15 +243,18 @@ func TestOnlyPortalAndCatalogOutcomesUploadCheckDefs(t *testing.T) {
 			sent[r["skill"].(string)] = r
 		}
 	}
-	for _, skill := range []string{"coreutils", "humanizer"} {
-		if !reflect.DeepEqual(sent[skill]["check_defs"], defs) {
-			t.Errorf("%s (portal or catalog) uploaded %v; want check_defs %v", skill, sent[skill], defs)
-		}
+	if !reflect.DeepEqual(sent["coreutils"]["check_defs"], defs) {
+		t.Errorf("the portal rule's outcome uploaded %v; want check_defs %v", sent["coreutils"], defs)
 	}
-	if r := sent["audit-trail"]; r == nil || r["checks"] == nil {
-		t.Fatalf("the local rule's outcome didn't upload with its checks: %v", r)
-	} else if _, ok := r["check_defs"]; ok {
-		t.Errorf("the local rule's outcome uploaded check_defs: %v", r)
+	if sent["humanizer"]["action_id"] != "humanizer-pr" {
+		t.Errorf("the catalog outcome %v; want it seen as the catalog binding humanizer-pr", sent["humanizer"])
+	}
+	for _, skill := range []string{"humanizer", "audit-trail"} { // a catalog binding, a local rule
+		if r := sent[skill]; r == nil || r["checks"] == nil {
+			t.Fatalf("%s: the outcome didn't upload with its checks: %v", skill, r)
+		} else if _, ok := r["check_defs"]; ok {
+			t.Errorf("%s: the outcome uploaded check_defs: %v", skill, r)
+		}
 	}
 }
 

@@ -158,7 +158,7 @@ so a single retry clears them all.
 ## expect
 
 Optional checks of what should follow when the rule blocks a call. paws grades them at the end of the turn, on
-the turn's own tool calls, and keeps only pass or fail (see [outcome records](telemetry.md#records-schema-v2)):
+the turn's own tool calls, and keeps only pass or fail. For a portal rule whose checks you haven't edited, the upload also carries the check's definition, which came from the portal (see [outcome records](telemetry.md#records-schema-v2)):
 
 ```yaml
 expect:

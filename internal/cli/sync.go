@@ -57,6 +57,9 @@ type outcomeUpload struct {
 	Tool      string          `json:"tool,omitempty"`
 	Outcome   string          `json:"outcome"`
 	Checks    map[string]bool `json:"checks,omitempty"`
+	// Each check's definition as the rule that graded it had it, by id: only when those are exactly what the portal
+	// sent, and none on a record from an older paws.
+	CheckDefs map[string]checkDef `json:"check_defs,omitempty"`
 	// What Claude ran after the block (the retry, or the other route): a redacted Bash command, else the tool and
 	// its file or MCP tool. Empty for a stopped block.
 	RetryCommand string `json:"retry_command,omitempty"`
@@ -407,6 +410,12 @@ func toActionUpload(r auditRecord) actionUpload {
 func toOutcomeUpload(r auditRecord) outcomeUpload {
 	rec := outcomeUpload{Kind: "outcome", TS: r.TS, BlockedAt: r.BlockedAt, Skill: r.Skill, Tool: r.Tool,
 		Outcome: r.Outcome, Checks: r.Checks, RetryCommand: r.RetryCommand, Harness: r.Harness, Model: uploadModel(r.Model)}
+	// The checks' definitions go up only when grading found them exactly as the portal sent them (see portalSent).
+	// A catalog binding or portal rule the user edited in place, or their own rule, could hold their own check text:
+	// of those, only pass or fail leaves the laptop.
+	if r.ChecksFromPortal {
+		rec.CheckDefs = r.CheckDefs
+	}
 	switch {
 	case managed(r.Source): // a portal rule is named <skill>--<action id>
 		// The skill's own name comes off the front, so a `--` inside the skill's name or the action id splits nowhere.

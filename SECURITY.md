@@ -2,10 +2,8 @@
 
 ## Report a vulnerability
 
-Please report security problems privately, not in a public issue:
-
-- On GitHub: open the repository's **Security** tab and choose **Report a vulnerability**.
-- By email: hello@getunbound.ai, with "paws security" in the subject.
+Please report security problems privately, not in a public issue. Email hello@getunbound.ai with "paws security" in
+the subject.
 
 Tell us what you found, the paws version (`unbound-paws --version`), and the steps to reproduce it. We reply within
 3 working days, and we tell you when a fix ships. We credit reporters in the release notes unless you ask us not to.

@@ -63,8 +63,9 @@ var redactPatterns = []struct {
 	// A YAML block scalar (password: | then indented lines), with real newlines (a heredoc) or \n inside a printf.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n'"]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
-	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\]+)`), "${1}***"},
+	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string. A plain
+	// YAML value runs to the end of its line (password: correct horse battery).
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\][^\n'",}\\]*)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]\\]+)`), "${1}***"},
 	{regexp.MustCompile(`\b(?:sk_live_|sk_test_|ghp_|gho_|ghs_|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}`), "***"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-

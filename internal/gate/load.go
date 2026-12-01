@@ -218,15 +218,24 @@ func hasGit(dir string) bool {
 	return err == nil
 }
 
-func loadDir(dir string, res *Result) {
+// loadDir loads every rule file in the .paws folder dir into res. Its error is the first folder in dir it couldn't
+// read: Collect goes on without it, and RootRules won't list a .paws it can't read whole.
+func loadDir(dir string, res *Result) error {
 	// WalkDir doesn't follow a symlinked root — resolve it first so a team-shared
 	// .paws directory (a common pattern) doesn't silently load zero rules.
 	root := dir
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		root = resolved
 	}
+	var unread error
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			if unread == nil && !errors.Is(err, fs.ErrNotExist) {
+				unread = fmt.Errorf("can't read %s: %w", path, err)
+			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if rel, _ := filepath.Rel(root, path); !rule.IsRuleFile(rel) {
@@ -253,4 +262,5 @@ func loadDir(dir string, res *Result) {
 		}
 		return nil
 	})
+	return unread
 }

@@ -502,3 +502,55 @@ func TestTrustNamesNestedRepos(t *testing.T) {
 		t.Errorf("the nested repo is named, not listed:\n%s", out)
 	}
 }
+
+// trust, and init's trust question, refuse on a listing that missed a folder: they name it and trust nothing.
+func TestTrustRefusesAnIncompleteListing(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	_, repo := hostileRepo(t)
+	t.Setenv("PATH", t.TempDir())
+	locked := filepath.Join(repo, "locked")
+	writeFile(t, filepath.Join(locked, ".paws", "hidden.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	os.Chmod(locked, 0o111)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	asPerson(t, "y\n")
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int { c, o := captureStdout(t, func() int { return Trust(nil) }); out = o; return c })
+	if code != 1 || !strings.Contains(errOut, "can't read "+gate.RealPath(locked)) || strings.Contains(out, "[y/N]") || len(gate.LoadTrusted().Repos) != 0 {
+		t.Errorf("trust refuses and names the folder: %d %q %q", code, errOut, out)
+	}
+	asPerson(t, "y\n")
+	_, errOut = capture(t, &os.Stderr, func() int {
+		c, o := captureStdout(t, func() int { return Init([]string{"--project"}) })
+		out = o
+		return c
+	})
+	if !strings.Contains(errOut, "can't read "+gate.RealPath(locked)) || !strings.Contains(out, "rules stay off until you trust it") || len(gate.LoadTrusted().Repos) != 0 {
+		t.Errorf("init's trust step refuses too, and init finishes: %q %q", errOut, out)
+	}
+}
+
+// uninstall reads an untrusted repo's rules once, however many .paws folders the repo has.
+func TestRequiredSkillsWalksEachRootOnce(t *testing.T) {
+	_, repo := hostileRepo(t)
+	for i := 0; i < 5; i++ {
+		writeFile(t, filepath.Join(repo, "pkg", fmt.Sprint(i), ".paws", "r.md"),
+			fmt.Sprintf("---\nname: pkg%d\nevent: pre-tool\naction:\n  type: require-skill\n  skill: skill-%d\n---\n", i, i))
+	}
+	walks := 0
+	old := rootRules
+	rootRules = func(root string) (gate.OffRepo, error) { walks++; return old(root) }
+	oldCache := requiredCache
+	requiredCache = nil
+	t.Cleanup(func() { rootRules, requiredCache = old, oldCache })
+	need := requiredSkills()
+	if walks != 1 {
+		t.Errorf("one walk of the repo, got %d", walks)
+	}
+	for i := 0; i < 5; i++ {
+		if !need[fmt.Sprintf("skill-%d", i)] {
+			t.Errorf("skill-%d is still needed: %v", i, need)
+		}
+	}
+}

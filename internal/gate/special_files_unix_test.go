@@ -93,3 +93,36 @@ func TestTrustedRepoSkipsSpecialFiles(t *testing.T) {
 		}
 	}
 }
+
+// A folder the trust walk can enter but not list (mode 0111) hides what's in it: RootRules says the listing is
+// incomplete and names the folder, though Collect, which never lists it, still loads a .paws inside once trusted.
+func TestRootRulesReportsAFolderItCantRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	repo := trustEnv(t)
+	locked := filepath.Join(repo, "locked")
+	mustMkdir(t, filepath.Join(locked, ".paws"))
+	mustWrite(t, filepath.Join(locked, ".paws", "hidden.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if err := os.Chmod(locked, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	_, err := RootRules(RealPath(repo))
+	if err == nil || !strings.Contains(err.Error(), "can't read "+RealPath(locked)) {
+		t.Errorf("the listing is incomplete and names the folder: %v", err)
+	}
+	// A .paws itself unreadable inside: incomplete too.
+	if err := os.Chmod(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(locked, ".paws", "more")
+	mustMkdir(t, sub)
+	if err := os.Chmod(sub, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(sub, 0o755) })
+	if _, err := RootRules(RealPath(repo)); err == nil || !strings.Contains(err.Error(), "can't read "+RealPath(sub)) {
+		t.Errorf("an unreadable folder inside a .paws makes the listing incomplete: %v", err)
+	}
+}

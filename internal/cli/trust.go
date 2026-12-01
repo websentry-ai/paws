@@ -87,14 +87,15 @@ func Trust(args []string) int {
 }
 
 // trustListing prints every rule that trusting roots turns on, but those chosen says the person just chose, and
-// returns how many rule files it printed. It fails when a repo has too many folders to list every rule.
+// returns how many rule files it printed. It fails when a repo's listing is incomplete (a folder it can't read, or too
+// many folders): a trust never goes ahead on a partial listing.
 func trustListing(roots []string, chosen func(path string) bool) (int, error) {
 	total, notes := 0, []string(nil)
 	defer func() { fmt.Print(strings.Join(notes, "")) }() // after every root's rules, before the question
 	for _, root := range roots {
-		o, ok := gate.RootRules(root)
-		if !ok {
-			return total, fmt.Errorf("%s has more than %d folders, too many to list every rule in its .paws folders", printable(tilde(root)), gate.MaxTrustDirs)
+		o, err := gate.RootRules(root)
+		if err != nil { // an incomplete listing: a rule it couldn't show might run later, so never trust on it
+			return total, fmt.Errorf("%s, so not every rule this trust turns on can be shown", printable(err.Error()))
 		}
 		if chosen != nil {
 			o.Rules = slices.DeleteFunc(o.Rules, func(r *rule.Rule) bool { return chosen(r.SourcePath) })

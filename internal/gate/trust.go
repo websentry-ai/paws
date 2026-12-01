@@ -147,35 +147,50 @@ func unlisted(name string) bool {
 const MaxTrustDirs = 100000
 
 // RootRules is every rule that trusting root turns on: in a git repo, the rules of each .paws folder in it (none in
-// .git or under node_modules, which Collect never loads); elsewhere, root's own .paws. Root is a trust root (see
-// TrustRoot). ok is false when the repo has more than MaxTrustDirs folders: then not every rule could be listed.
-func RootRules(root string) (o OffRepo, ok bool) {
+// .git or under node_modules, which Collect never loads, nor in a nested repo, its own trust root); elsewhere, root's
+// own .paws. Root is a trust root (see TrustRoot). The error says why the listing is incomplete: a folder or file it
+// couldn't read (whose rules Collect might load later), or more than MaxTrustDirs folders. A trust never goes ahead
+// on an incomplete listing.
+func RootRules(root string) (o OffRepo, err error) {
 	o.Root = root
 	var res Result
 	if excluded(RealPath(root)) {
-		return o, true // nothing there ever loads
+		return o, nil // nothing there ever loads
 	}
 	if !isRepo(root) {
 		p := filepath.Join(root, ".paws")
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
+		st, err := os.Stat(p)
+		switch {
+		case err != nil:
+			err = unreadable(p, err)
+		case st.IsDir():
 			if r, skip := TrustRoot(p); !skip && r == root {
-				loadDir(p, &res)
+				err = loadDir(p, &res)
 			}
 		}
 		o.Rules, o.Errs = res.Rules, res.Errs
-		return o, true
+		return o, err
 	}
 	user, n := UserDir(), 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == root {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return unreadable(path, err)
+		}
+		if path == root {
 			return nil
 		}
 		name := d.Name()
 		if name == ".paws" && path != user {
 			// A .paws folder, or a symlink to one (a team-shared rules folder), loads as Collect loads it.
-			if st, err := os.Stat(path); err == nil && st.IsDir() {
+			st, err := os.Stat(path)
+			if err != nil {
+				return unreadable(path, err)
+			}
+			if st.IsDir() {
 				if r, skip := TrustRoot(path); !skip && r == root { // the very test Collect makes
-					loadDir(path, &res)
+					if err := loadDir(path, &res); err != nil {
+						return err
+					}
 				}
 			}
 			return skipDir(d)
@@ -191,15 +206,22 @@ func RootRules(root string) (o OffRepo, ok bool) {
 			return filepath.SkipDir
 		}
 		if n++; n > MaxTrustDirs {
-			return errTooMany
+			return fmt.Errorf("%s has more than %d folders, too many to list every rule in its .paws folders", root, MaxTrustDirs)
 		}
 		return nil
 	})
 	o.Rules, o.Errs = res.Rules, res.Errs
-	return o, err == nil
+	return o, err
 }
 
-var errTooMany = errors.New("too many folders")
+// unreadable is the error for a path the trust walk couldn't read; nil for one that doesn't exist (a dangling link),
+// which holds nothing Collect could load either.
+func unreadable(path string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("can't read %s: %w", path, err)
+}
 
 // skipDir skips a folder's contents; a symlink has none to skip.
 func skipDir(d fs.DirEntry) error {

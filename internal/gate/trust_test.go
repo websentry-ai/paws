@@ -134,8 +134,8 @@ func TestTrustRootOfASymlinkedFolder(t *testing.T) {
 	if len(res.Off) != 1 || res.Off[0].Root != RealPath(elsewhere) {
 		t.Errorf("the linked folder's rules are off under their own root: %+v", res.Off)
 	}
-	if o, ok := RootRules(RealPath(repo)); !ok || o.Files() != 3 {
-		t.Errorf("the repo's rules are its own 3 files, not the linked folder's: %d %v", o.Files(), ok)
+	if o, err := RootRules(RealPath(repo)); err != nil || o.Files() != 3 {
+		t.Errorf("the repo's rules are its own 3 files, not the linked folder's: %d %v", o.Files(), err)
 	}
 }
 
@@ -160,8 +160,8 @@ func TestSymlinkIntoAnUnlistedFolderNeverLoads(t *testing.T) {
 			}
 		}
 	}
-	if o, ok := RootRules(RealPath(repo)); !ok || slices.ContainsFunc(o.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) {
-		t.Errorf("RootRules doesn't list it either: %v", ok)
+	if o, err := RootRules(RealPath(repo)); err != nil || slices.ContainsFunc(o.Rules, func(r *rule.Rule) bool { return r.Name == "hidden" }) {
+		t.Errorf("RootRules doesn't list it either: %v", err)
 	}
 }
 
@@ -204,8 +204,8 @@ func TestHomeRepoIsNoRepo(t *testing.T) {
 	if got := TrustRootAt(proj); got != RealPath(proj) {
 		t.Errorf("TrustRootAt is the folder: %s", got)
 	}
-	if o, ok := RootRules(RealPath(proj)); !ok || o.Files() != 1 {
-		t.Errorf("RootRules lists the folder's own rule only: %d %v", o.Files(), ok)
+	if o, err := RootRules(RealPath(proj)); err != nil || o.Files() != 1 {
+		t.Errorf("RootRules lists the folder's own rule only: %d %v", o.Files(), err)
 	}
 }
 
@@ -235,8 +235,8 @@ func TestRootRulesStopsAtNestedRepos(t *testing.T) {
 	for _, d := range []string{sub, clone} {
 		mustWrite(t, filepath.Join(d, ".paws", "n.md"), "---\nname: nested\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
 	}
-	o, ok := RootRules(RealPath(repo))
-	if !ok || o.Files() != 3 || len(o.Nested) != 2 {
+	o, err := RootRules(RealPath(repo))
+	if err != nil || o.Files() != 3 || len(o.Nested) != 2 {
 		t.Errorf("the outer repo's own 3 files, the 2 nested repos left out: %d files, nested %v", o.Files(), o.Nested)
 	}
 	trust(t, repo)
@@ -346,8 +346,8 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 		cwds[c.name] = c.setup()
 	}
 	trust(t, repo)
-	o, ok := RootRules(RealPath(repo))
-	if !ok {
+	o, err := RootRules(RealPath(repo))
+	if err != nil {
 		t.Fatal("RootRules gave up")
 	}
 	listed := map[string]bool{}

@@ -873,26 +873,49 @@ func TestAnEarlierRefusalByAnotherHookIsNotTheBlock(t *testing.T) {
 	}
 }
 
-// A rule that a sync bound to another skill since the deny doesn't grade it: the outcome would name the wrong skill.
-func TestARuleRebindingSinceTheDenyLeavesItUngraded(t *testing.T) {
+// gradeAfterRebind has a rule bound to skill deny a delete, a sync bind it to rebound, then the Stop grade the turn:
+// it returns the outcome records.
+func gradeAfterRebind(t *testing.T, skill, rebound string) []map[string]any {
+	t.Helper()
 	home := portalEnv(t, http.NotFoundHandler())
 	cwd, _ := os.Getwd()
 	path := filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md")
-	writeRule(t, path, rmRule)
+	writeRule(t, path, strings.Replace(rmRule, "skill: coreutils", "skill: "+skill, 1))
 	transcript := filepath.Join(t.TempDir(), "sess-k.jsonl")
 	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-k", "transcript_path": transcript, "cwd": cwd,
 		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
-	writeRule(t, path, strings.Replace(rmRule, "skill: coreutils", "skill: other", 1))
-	transcriptLines(t, transcript, time.Now().Add(-20*time.Second), []struct {
+	writeRule(t, path, strings.Replace(rmRule, "skill: coreutils", "skill: "+rebound, 1))
+	start := time.Now().Add(-20 * time.Second)
+	transcriptLines(t, transcript, start, []struct {
 		cmd    string
 		result string
 		isErr  bool
-	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load " + skill, true}, {"rm -rf build", "", false}})
+	denyAt(t, home, start.Add(1100*time.Millisecond)) // just after the refused call, as live
 	runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": "sess-k", "transcript_path": transcript, "cwd": cwd})
+	var out []map[string]any
 	for _, rec := range auditLines(t, home) {
 		if rec["event"] == "outcome" {
-			t.Errorf("graded with a rule now bound to another skill: %v", rec)
+			out = append(out, rec)
 		}
+	}
+	return out
+}
+
+// A rule that a sync bound to another skill since the deny doesn't grade it: the outcome would name the wrong skill.
+// (Bound to the same skill, the same block is graded: see TestANewVersionOfTheSkillStillGradesTheBlock.)
+func TestARuleRebindingSinceTheDenyLeavesItUngraded(t *testing.T) {
+	if got := gradeAfterRebind(t, "humanizer", "other"); len(got) != 0 {
+		t.Errorf("graded with a rule now bound to another skill: %v", got)
+	}
+}
+
+// A sync that moved the rule's skill to a new pinned version still grades the block: it is the same skill. The outcome
+// names the version the deny named, so the portal pairs the two.
+func TestANewVersionOfTheSkillStillGradesTheBlock(t *testing.T) {
+	got := gradeAfterRebind(t, "humanizer@aaa1111", "humanizer@bbb2222")
+	if len(got) != 1 || got[0]["outcome"] != "same_retry" || got[0]["skill"] != "humanizer@aaa1111" {
+		t.Errorf("outcomes %v; want the block graded, same_retry, under the deny's humanizer@aaa1111", got)
 	}
 }
 

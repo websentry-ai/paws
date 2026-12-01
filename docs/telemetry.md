@@ -86,7 +86,8 @@ now. Some blocks stay unknown:
 
 - the session's log is gone: Claude Code deletes it after `cleanupPeriodDays`, 30 by default;
 - you interrupted the turn;
-- the rule is gone, or now binds another skill;
+- the rule is gone, or now binds another skill (a new pinned version of the same skill still grades it, and the
+  outcome names the version the deny named);
 - the deny is from Codex: Codex was never hooked by a paws that didn't grade.
 
 A block in a session's last turn waits until the log has been idle for an hour, because that turn may still be

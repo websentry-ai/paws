@@ -130,8 +130,9 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		key := denyKey(d.Source, d.Rule, d.AgentID, blockedWhen(d.At, d.TS))
 		r := rules[d.Source+"|"+d.Rule]
 		// The rule as it is now: a portal sync may have replaced it since the deny. Gone, or bound to another skill,
-		// it can't grade this block (left ungraded); new checks still grade what followed.
-		if r == nil || r.Action.Type != rule.ActionRequireSkill || d.Skill != "" && r.Action.Skill != d.Skill {
+		// it can't grade this block (left ungraded); new checks still grade what followed. A new pinned version of the
+		// same skill (humanizer@a1b2c3d) is the same skill.
+		if r == nil || r.Action.Type != rule.ActionRequireSkill || d.Skill != "" && skillBase(r.Action.Skill) != skillBase(d.Skill) {
 			continue
 		}
 		ruleKey := d.Source + "|" + d.Rule
@@ -162,7 +163,8 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 			calls[i].DeniedAt = at
 		}
 		res := outcome.GradeWhere(r, calls, i, applied)
-		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
+		// The skill as the deny named it, version and all: the portal pairs an outcome with its deny by that name.
+		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": cmp.Or(d.Skill, r.Action.Skill),
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {
 			rec["check_defs"] = checkDefs(r, res.Checks) // r as it graded them: a later sync may change its checks
@@ -187,6 +189,12 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		n++
 	}
 	return n, complete
+}
+
+// skillBase is a skill's name without its pinned version: humanizer@a1b2c3d is humanizer.
+func skillBase(skill string) string {
+	name, _, _ := strings.Cut(skill, "@")
+	return name
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

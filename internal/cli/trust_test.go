@@ -584,3 +584,37 @@ func TestHugeUntrustedPawsCountsOnlyAtSessionStart(t *testing.T) {
 		t.Error("thousands")
 	}
 }
+
+// When the count stops before it finds a rule file (the first 1,000 entries of a huge .paws hold none), the notice
+// still shows: there may be rules further in.
+func TestNoticeShowsWhenTheCountStopsAtZero(t *testing.T) {
+	home, _ := hostileRepo(t)
+	clone := filepath.Join(home, "clone3")
+	os.MkdirAll(filepath.Join(clone, ".git"), 0o755)
+	big := filepath.Join(home, "noise")
+	for i := 0; i < gate.MaxOffCount+10; i++ {
+		writeFile(t, filepath.Join(big, "aaa", fmt.Sprintf("f%d.txt", i)), "x") // walked first; none is a rule file
+	}
+	writeFile(t, filepath.Join(big, "zzz", "rule.md"), "---\nname: deep\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	os.Symlink(big, filepath.Join(clone, ".paws"))
+	got := systemMessage(t, runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "cwd": clone}))
+	want := "paws: this repo's .paws folder is too large to count; its rules are off until you trust it. Run `unbound-paws trust` in your terminal."
+	if got != want {
+		t.Errorf("the notice shows though the count found none:\n got %q\nwant %q", got, want)
+	}
+}
+
+// untrust with a trust file paws can't read refuses with the reason (exit 1), never "already off".
+func TestUntrustRefusesABrokenTrustFile(t *testing.T) {
+	hostileRepo(t)
+	os.MkdirAll(filepath.Dir(gate.TrustFile()), 0o700)
+	os.WriteFile(gate.TrustFile(), []byte("{not json"), 0o600)
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int { c, o := captureStdout(t, func() int { return Untrust(nil) }); out = o; return c })
+	if code != 1 || !strings.Contains(errOut, "trusted.json can't be read") || strings.Contains(out, "already off") {
+		t.Errorf("untrust refuses: %d %q %q", code, errOut, out)
+	}
+	if data, _ := os.ReadFile(gate.TrustFile()); string(data) != "{not json" {
+		t.Errorf("the file is left as it was: %q", data)
+	}
+}

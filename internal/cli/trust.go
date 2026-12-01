@@ -191,7 +191,12 @@ func Untrust(args []string) int {
 		return 2
 	}
 	// Every trusted root whose rules apply here: the repo's, and outside a repo each folder above with a trusted .paws.
-	t, res := gate.LoadTrusted(), gate.Collect(path)
+	t, err := gate.ReadTrusted()
+	if err != nil { // never "already off" on a file paws can't read: say so, as setTrust does
+		fmt.Fprintf(os.Stderr, "paws: %v; fix or delete it, then run `%s untrust` again\n", printable(err.Error()), cliName)
+		return 1
+	}
+	res := gate.Collect(path)
 	var had []string
 	for _, r := range append(trustRoots(path, res), res.Trusted...) {
 		if t.Has(r) && !slices.Contains(had, r) {
@@ -368,17 +373,22 @@ func relTo(root, p string) string {
 // none are. It names no rule: a rule's text is the repo's.
 func offNotice(res gate.Result) string {
 	n, more := res.OffRules()
-	if n == 0 {
+	if n == 0 && !more {
 		return ""
 	}
 	rules, verb := count(n, "rule"), "are"
 	switch {
+	case more && n == 0: // it stopped counting before it found one: there may be any number further in
+		rules = ""
 	case more: // it stopped counting: at least n
 		rules = fmt.Sprintf("%s+ rules", thousands(n))
 	case n == 1:
 		verb = "is"
 	}
 	msg := fmt.Sprintf("paws: this repo has %s that %s off until you trust it. Run `%s trust` in your terminal.", rules, verb, cliName)
+	if rules == "" {
+		msg = fmt.Sprintf("paws: this repo's .paws folder is too large to count; its rules are off until you trust it. Run `%s trust` in your terminal.", cliName)
+	}
 	if res.TrustErr != nil {
 		msg += "\npaws: " + printable(res.TrustErr.Error()) + ", so every repo's own rules are off; fix or delete it, then run `" + cliName + " trust`."
 	}

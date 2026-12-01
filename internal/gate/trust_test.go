@@ -247,3 +247,120 @@ func TestRootRulesStopsAtNestedRepos(t *testing.T) {
 		}
 	}
 }
+
+// Every symlink shape, run through RootRules (does trusting the outer repo list the rule?) and Collect (does the rule
+// load once the outer repo is trusted?): the two always agree, so a trust never turns on a rule it didn't show.
+func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	repo := filepath.Join(t.TempDir(), "repo")
+	outside := filepath.Join(t.TempDir(), "outside") // no repo around it
+	other := filepath.Join(t.TempDir(), "other")     // another repo
+	nested := filepath.Join(repo, "nested")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(nested, ".git"), filepath.Join(other, ".git"), outside} {
+		mustMkdir(t, d)
+	}
+	ruleIn := func(dir, name string) {
+		mustMkdir(t, dir)
+		mustWrite(t, filepath.Join(dir, name+".md"), "---\nname: "+name+"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	}
+	link := func(target, at string) {
+		mustMkdir(t, filepath.Dir(at))
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func() (cwd string) // makes the shape, holding a rule named name; returns where the agent works
+		runs  bool                // whether trusting the outer repo turns the rule on (and lists it)
+	}{
+		{"plain", func() string { ruleIn(filepath.Join(repo, "a", ".paws"), "plain"); return filepath.Join(repo, "a") }, true},
+		{"holder-link-in-repo", func() string {
+			ruleIn(filepath.Join(repo, "real1", ".paws"), "holder-link-in-repo")
+			link(filepath.Join(repo, "real1"), filepath.Join(repo, "l1"))
+			return filepath.Join(repo, "l1")
+		}, true},
+		{"paws-link-in-repo", func() string {
+			ruleIn(filepath.Join(repo, "shared-rules"), "paws-link-in-repo")
+			link(filepath.Join(repo, "shared-rules"), filepath.Join(repo, "b", ".paws"))
+			return filepath.Join(repo, "b")
+		}, true},
+		{"holder-link-into-node_modules", func() string {
+			ruleIn(filepath.Join(repo, "node_modules", "dep", ".paws"), "holder-link-into-node_modules")
+			link(filepath.Join(repo, "node_modules", "dep"), filepath.Join(repo, "l2"))
+			return filepath.Join(repo, "l2")
+		}, false},
+		{"paws-link-into-node_modules", func() string {
+			ruleIn(filepath.Join(repo, "node_modules", "dep2", ".paws"), "paws-link-into-node_modules")
+			link(filepath.Join(repo, "node_modules", "dep2", ".paws"), filepath.Join(repo, "c", ".paws"))
+			return filepath.Join(repo, "c")
+		}, false},
+		{"holder-link-into-git", func() string {
+			ruleIn(filepath.Join(repo, ".git", "x", ".paws"), "holder-link-into-git")
+			link(filepath.Join(repo, ".git", "x"), filepath.Join(repo, "l3"))
+			return filepath.Join(repo, "l3")
+		}, false},
+		{"paws-link-into-git", func() string {
+			ruleIn(filepath.Join(repo, ".git", "y", ".paws"), "paws-link-into-git")
+			link(filepath.Join(repo, ".git", "y", ".paws"), filepath.Join(repo, "d", ".paws"))
+			return filepath.Join(repo, "d")
+		}, false},
+		{"holder-link-into-nested-repo", func() string {
+			ruleIn(filepath.Join(nested, "sub", ".paws"), "holder-link-into-nested-repo")
+			link(filepath.Join(nested, "sub"), filepath.Join(repo, "l4"))
+			return filepath.Join(repo, "l4")
+		}, false},
+		{"paws-link-into-nested-repo", func() string { // the .paws entry is the outer repo's: listed there, so it runs
+			ruleIn(filepath.Join(nested, "rules"), "paws-link-into-nested-repo")
+			link(filepath.Join(nested, "rules"), filepath.Join(repo, "e", ".paws"))
+			return filepath.Join(repo, "e")
+		}, true},
+		{"inside-nested-repo", func() string {
+			ruleIn(filepath.Join(nested, "sub2", ".paws"), "inside-nested-repo")
+			return filepath.Join(nested, "sub2")
+		}, false},
+		{"holder-link-out-of-repo", func() string {
+			ruleIn(filepath.Join(outside, "x", ".paws"), "holder-link-out-of-repo")
+			link(filepath.Join(outside, "x"), filepath.Join(repo, "l5"))
+			return filepath.Join(repo, "l5")
+		}, false},
+		{"paws-link-out-of-repo", func() string { // a team-shared rules folder: the outer repo's .paws entry, listed there
+			ruleIn(filepath.Join(outside, "team-rules"), "paws-link-out-of-repo")
+			link(filepath.Join(outside, "team-rules"), filepath.Join(repo, "f", ".paws"))
+			return filepath.Join(repo, "f")
+		}, true},
+		{"holder-link-into-other-repo", func() string {
+			ruleIn(filepath.Join(other, "x", ".paws"), "holder-link-into-other-repo")
+			link(filepath.Join(other, "x"), filepath.Join(repo, "l6"))
+			return filepath.Join(repo, "l6")
+		}, false},
+		{"paws-link-into-other-repo", func() string {
+			ruleIn(filepath.Join(other, "rules"), "paws-link-into-other-repo")
+			link(filepath.Join(other, "rules"), filepath.Join(repo, "g", ".paws"))
+			return filepath.Join(repo, "g")
+		}, true},
+	}
+	cwds := map[string]string{}
+	for _, c := range cases {
+		cwds[c.name] = c.setup()
+	}
+	trust(t, repo)
+	o, ok := RootRules(RealPath(repo))
+	if !ok {
+		t.Fatal("RootRules gave up")
+	}
+	listed := map[string]bool{}
+	for _, r := range o.Rules {
+		listed[r.Name] = true
+	}
+	for _, c := range cases {
+		loaded := slices.Contains(ruleNames(Collect(cwds[c.name])), c.name)
+		if loaded != listed[c.name] {
+			t.Errorf("%s: listed %v but loaded %v", c.name, listed[c.name], loaded)
+		}
+		if loaded != c.runs {
+			t.Errorf("%s: runs %v, want %v", c.name, loaded, c.runs)
+		}
+	}
+}

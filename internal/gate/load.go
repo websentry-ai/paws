@@ -49,7 +49,6 @@ func UserDir() string {
 func Collect(cwd string) Result {
 	var res Result
 	user := UserDir()
-	gitRoot := repoRootAt(cwd)
 	var trusted *Trusted
 	for _, dir := range pawsDirs(cwd) {
 		res.Dirs = append(res.Dirs, dir)
@@ -57,7 +56,7 @@ func Collect(cwd string) Result {
 			loadDir(dir, &res)
 			continue
 		}
-		root, skip := TrustRoot(dir, gitRoot)
+		root, skip := TrustRoot(dir)
 		if skip {
 			continue // in .git or a dependency's node_modules, by its real path: never the repo's rules
 		}

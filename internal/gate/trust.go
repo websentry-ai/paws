@@ -70,22 +70,22 @@ func ReadTrusted() (Trusted, error) {
 // Has reports whether the repo folder root (a real path, see TrustRoot) is trusted.
 func (t Trusted) Has(root string) bool { return slices.Contains(t.Repos, root) }
 
-// TrustRoot is the folder whose trust turns on the rules in the .paws folder pawsDir: the repo root when the .paws
-// folders in scope sit in a git repo (gitRoot, see repoRootAt) and the folder holding pawsDir is really inside it,
-// else that folder itself (outside a repo, or a folder of the repo that is a symlink to elsewhere). It is a real path,
-// so a symlink or another spelling of the folder is the same repo. skip is set for a .paws whose folder's real path
-// runs through a .git or node_modules folder (a dependency's rules, even one with its own .git): RootRules never
-// lists those, so they never load, whatever path reaches them.
-func TrustRoot(pawsDir, gitRoot string) (root string, skip bool) {
+// TrustRoot decides, for one .paws folder however a path reaches it, whose trust turns its rules on. Collect asks it
+// of every .paws in scope, and RootRules of every .paws it finds, so the rules a trust lists and the rules it turns on
+// are the same set by construction.
+//
+// The holder is the real path of the folder the .paws entry sits in (a symlinked folder on the way resolves to where
+// it really is). The root is the nearest git repo at or above the holder (a submodule or nested clone is its own
+// repo; $HOME or above is no repo, see isRepo), else the holder itself. A .paws entry may itself be a symlink to a
+// rules folder elsewhere: it belongs to the holder's root, and RootRules lists it there. skip is set when the holder
+// or the .paws target really sits in a .git or node_modules folder: those never load and are never listed.
+func TrustRoot(pawsDir string) (root string, skip bool) {
 	holder := RealPath(filepath.Dir(pawsDir))
-	if excluded(holder) {
+	if excluded(holder) || excluded(RealPath(pawsDir)) {
 		return holder, true
 	}
-	if gitRoot != "" {
-		root := RealPath(gitRoot)
-		if holder == root || strings.HasPrefix(holder, root+string(filepath.Separator)) {
-			return root, false
-		}
+	if r := ownerRepo(holder); r != "" {
+		return r, false
 	}
 	return holder, false
 }
@@ -95,35 +95,47 @@ func excluded(p string) bool {
 	return slices.ContainsFunc(strings.Split(filepath.ToSlash(p), "/"), unlisted)
 }
 
-// repoRootAt is the git repo whose trust covers the .paws folders in scope at cwd: the repo root, "" outside one. A
-// home folder that is itself a git repo (dotfiles), or a repo above it, is no repo here: each folder with a .paws
-// under it is then its own trust root, and trust never walks the whole home folder.
-func repoRootAt(cwd string) string {
-	if b := scopeBoundary(cwd); isRepo(b) {
-		return b
+// ownerRepo is the nearest git repo at or above the real folder dir (see isRepo), "" when there is none.
+func ownerRepo(dir string) string {
+	home := realHome()
+	for cur := dir; ; cur = filepath.Dir(cur) {
+		if isRepoBelow(cur, home) {
+			return cur
+		}
+		if filepath.Dir(cur) == cur {
+			return ""
+		}
 	}
-	return ""
 }
 
-// isRepo reports whether dir is a git repo root below the home folder (or outside it).
-func isRepo(dir string) bool {
+// isRepo reports whether dir is a git repo root below the home folder (or outside it). A home folder that is itself a
+// git repo (dotfiles), or a repo above it, is no repo here: each folder with a .paws under it is then its own trust
+// root, and trust never walks the whole home folder.
+func isRepo(dir string) bool { return isRepoBelow(RealPath(dir), realHome()) }
+
+func isRepoBelow(dir, home string) bool {
 	if !hasGit(dir) {
 		return false
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	if home == "" {
 		return true
 	}
-	d, h := RealPath(dir), RealPath(home)
-	return d != h && !strings.HasPrefix(h, strings.TrimSuffix(d, string(filepath.Separator))+string(filepath.Separator))
+	return dir != home && !strings.HasPrefix(home, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// TrustRootAt is the trust root of cwd's own repo, a real path: its repo root (see repoRootAt), else cwd itself.
-func TrustRootAt(cwd string) string {
-	if r := repoRootAt(cwd); r != "" {
-		return RealPath(r)
+// realHome is the home folder's real path, "" when unknown.
+func realHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
 	}
-	return RealPath(cwd)
+	return RealPath(home)
+}
+
+// TrustRootAt is the trust root of cwd's own .paws (see TrustRoot), whether or not it exists yet.
+func TrustRootAt(cwd string) string {
+	root, _ := TrustRoot(filepath.Join(cwd, ".paws"))
+	return root
 }
 
 // unlisted reports whether RootRules skips a folder of this name: its .paws folders are never listed, nor loaded.
@@ -144,8 +156,11 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		return o, true // nothing there ever loads
 	}
 	if !isRepo(root) {
-		if st, err := os.Stat(filepath.Join(root, ".paws")); err == nil && st.IsDir() {
-			loadDir(filepath.Join(root, ".paws"), &res)
+		p := filepath.Join(root, ".paws")
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			if r, skip := TrustRoot(p); !skip && r == root {
+				loadDir(p, &res)
+			}
 		}
 		o.Rules, o.Errs = res.Rules, res.Errs
 		return o, true
@@ -159,7 +174,9 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		if name == ".paws" && path != user {
 			// A .paws folder, or a symlink to one (a team-shared rules folder), loads as Collect loads it.
 			if st, err := os.Stat(path); err == nil && st.IsDir() {
-				loadDir(path, &res)
+				if r, skip := TrustRoot(path); !skip && r == root { // the very test Collect makes
+					loadDir(path, &res)
+				}
 			}
 			return skipDir(d)
 		}
@@ -169,7 +186,7 @@ func RootRules(root string) (o OffRepo, ok bool) {
 		if unlisted(name) {
 			return filepath.SkipDir
 		}
-		if hasGit(path) { // a nested repo: Collect makes it its own trust root (see repoRootAt)
+		if hasGit(path) { // a nested repo: its own trust root (see TrustRoot)
 			o.Nested = append(o.Nested, path)
 			return filepath.SkipDir
 		}

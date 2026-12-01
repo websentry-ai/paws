@@ -71,8 +71,6 @@ type portalConfig struct {
 type portalSkill struct {
 	Name        string         `json:"name"`
 	Kind        string         `json:"kind"`
-	Load        string         `json:"load"` // full | rule
-	RuleText    string         `json:"rule_text"`
 	Version     string         `json:"version"`
 	ContentHash string         `json:"content_hash"`
 	Upstream    *rule.Upstream `json:"upstream"`
@@ -306,9 +304,6 @@ func portalDrifted(st *portalState, cwd string) bool {
 		if rules, _ := filepath.Glob(filepath.Join(dir, name+"--*.md")); len(rules) == 0 {
 			return true
 		}
-		if _, err := os.Stat(filepath.Join(dir, "digests", name+".md")); err == nil {
-			continue // load=rule: nothing to install
-		}
 		if !hasSkill(name, append([]string{skillsDir, projectSkills}, harnessSkillDirs(cwd)...)...) {
 			return true
 		}
@@ -333,7 +328,7 @@ func portalGet(creds *credentials, path string, v any) error {
 }
 
 // applyConfig makes $PAWS_HOME/portal/ hold exactly the config's rule files: one per skill
-// and action, plus a digest per load=rule skill. Skills install first, and a full skill's rules
+// and action. Skills install first, and a skill's rules
 // are written only once its SKILL.md is in place (user skills, or cwd's project), so a rule is
 // never live before the skill it requires can load.
 func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, error) {
@@ -368,7 +363,7 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 		if err != nil {
 			errs = append(errs, fmt.Errorf("skill %s: %w", s.Name, err))
 		}
-		if len(files) > 0 && s.Load != "rule" && !hasSkill(s.Name, append([]string{skillsDir, projectSkills}, harnessSkillDirs(cwd)...)...) {
+		if len(files) > 0 && !hasSkill(s.Name, append([]string{skillsDir, projectSkills}, harnessSkillDirs(cwd)...)...) {
 			files, skip = nil, "skill not installed"
 			res.Pending = true
 		}
@@ -400,9 +395,6 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 func expectHashes(dir string, want map[string][]byte) map[string]string {
 	out := map[string]string{}
 	for p, data := range want {
-		if strings.HasPrefix(p, "digests/") {
-			continue
-		}
 		if r, err := rule.Parse(data, filepath.Join(dir, filepath.FromSlash(p))); err == nil {
 			out[r.Name] = expectHash(r)
 		}
@@ -418,24 +410,11 @@ func skillFiles(s portalSkill, stores []string, dir string, kept *[]string) (map
 		return nil, "invalid skill name", nil
 	}
 	files := map[string][]byte{}
-	digest := ""
-	var installErr error
-	if s.Load == "rule" {
-		text := strings.TrimSpace(s.RuleText) + "\n"
-		if text == "\n" {
-			return nil, "load=rule with no rule text", nil
-		}
-		if len(text) > rule.MaxDigest {
-			return nil, fmt.Sprintf("rule text is %d bytes, over the %d-byte limit", len(text), rule.MaxDigest), nil
-		}
-		digest = "digests/" + s.Name + ".md"
-		files[digest] = []byte(text)
-	} else if skip, err := prepareSkill(s, stores, kept); skip != "" {
-		return nil, skip, err
-	} else {
-		installErr = err
+	skip, installErr := prepareSkill(s, stores, kept)
+	if skip != "" {
+		return nil, skip, installErr
 	}
-	rules, skips := actionFiles(s, digest, dir)
+	rules, skips := actionFiles(s, dir)
 	if len(rules) == 0 {
 		return nil, strings.Join(append(skips, "no usable actions"), "; "), installErr
 	}
@@ -505,12 +484,12 @@ func prepareSkill(s portalSkill, stores []string, kept *[]string) (string, error
 }
 
 // actionFiles renders each of a skill's actions as a rule file; skips name the ones that don't parse.
-func actionFiles(s portalSkill, digest, dir string) (map[string][]byte, []string) {
+func actionFiles(s portalSkill, dir string) (map[string][]byte, []string) {
 	files := map[string][]byte{}
 	var skips []string
 	for i, a := range s.Actions {
 		name := ruleFileName(s.Name, a.ID, i)
-		data, err := managedRuleFile(s.Name, name, a, digest, dir)
+		data, err := managedRuleFile(s.Name, name, a, dir)
 		if err != nil {
 			skips = append(skips, fmt.Sprintf("action %q: %v", a.Label, err))
 			continue
@@ -524,9 +503,9 @@ func actionFiles(s portalSkill, digest, dir string) (map[string][]byte, []string
 const badPin = "bad-pin"
 
 // pawsInstalls reports whether paws installs s's files (a catalog skill, pinned by hash): a custom skill is the user's
-// own to provide, and a load=rule skill installs nothing.
+// own to provide.
 func pawsInstalls(s portalSkill) bool {
-	return s.Load != "rule" && (s.ContentHash != "" || s.Upstream != nil && s.Upstream.Repo != "")
+	return s.ContentHash != "" || s.Upstream != nil && s.Upstream.Repo != ""
 }
 
 // installPortalSkill installs a catalog skill from the paws backend: the files the config's content hash names,
@@ -599,7 +578,7 @@ type managedRule struct {
 
 // managedRuleFile renders one action as a require-skill rule, the label as its body, and checks
 // it parses as the gate will parse it.
-func managedRuleFile(skill, name string, a portalAction, digest, dir string) ([]byte, error) {
+func managedRuleFile(skill, name string, a portalAction, dir string) ([]byte, error) {
 	var m managedRule
 	m.Name, m.Event = name, a.Event
 	if m.Event == "" {
@@ -608,9 +587,6 @@ func managedRuleFile(skill, name string, a portalAction, digest, dir string) ([]
 	m.Matcher.Tool, m.Matcher.CommandRegex, m.Matcher.FileGlob, m.Matcher.MCPAction = a.Tool, a.CommandRegex, a.FileGlob, a.MCPAction
 	m.Action.Type, m.Action.Skill = rule.ActionRequireSkill, skill
 	m.Expect = []rule.Expect(a.Expect)
-	if digest != "" {
-		m.Action.OnMiss, m.Action.Digest = rule.OnMissDigest, digest
-	}
 	render := func() ([]byte, *rule.Rule, error) {
 		fm, err := yaml.Marshal(m)
 		if err != nil {
@@ -638,14 +614,10 @@ func managedRuleFile(skill, name string, a portalAction, digest, dir string) ([]
 	return data, nil
 }
 
-// writeManaged writes want into dir (digests before the rules that point at them) and then
-// removes rule and digest files the config no longer has, rules before their digests.
+// writeManaged writes want into dir and then removes the rule files the config no longer has. It also removes
+// digests/*.md, which older builds wrote for load=rule skills.
 func writeManaged(dir string, want map[string][]byte) error {
-	paths := sortedKeys(want)
-	sort.SliceStable(paths, func(i, j int) bool {
-		return strings.HasPrefix(paths[i], "digests/") && !strings.HasPrefix(paths[j], "digests/")
-	})
-	for _, p := range paths {
+	for _, p := range sortedKeys(want) {
 		full := filepath.Join(dir, filepath.FromSlash(p))
 		if old, err := os.ReadFile(full); err == nil && bytes.Equal(old, want[p]) {
 			continue

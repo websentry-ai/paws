@@ -283,8 +283,9 @@ func gradePortalBlock(t *testing.T, edit func(path string)) map[string]any {
 	}
 	t.Setenv("PAWS_HOME", link)
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", map[string]any{"name": "cleanup", "kind": "rule", "load": "rule", "status": "on",
-		"rule_text": "List what you delete first.", "actions": []map[string]any{{"id": "rm", "label": "rm -r", "event": "pre-tool",
+	userSkill(t, "cleanup", "List what you delete first.\n")
+	srv.config = configJSON(t, "h1", map[string]any{"name": "cleanup", "kind": "rule", "load": "full", "status": "on",
+		"actions": []map[string]any{{"id": "rm", "label": "rm -r", "event": "pre-tool",
 			"tool": "Bash", "command_regex": `\brm\s+-\S*r`, "expect": []map[string]any{portalRmCheck}}}})
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "Config: 1 skill (cleanup) applied.") {
 		t.Fatalf("sync exit %d, output %q", code, out)
@@ -382,17 +383,17 @@ func TestAnOutcomeWithoutCheckDefsStillSyncs(t *testing.T) {
 func TestManagedRuleKeepsEnforcingWithoutABadCheck(t *testing.T) {
 	a := portalAction{Label: "rm", Event: "pre-tool", Tool: "Bash", CommandRegex: `\brm\b`,
 		Expect: []rule.Expect{{ID: "x", When: "retry", If: "call.text matches"}}}
-	data, err := managedRuleFile("coreutils", "coreutils--rm", a, "", t.TempDir())
+	data, err := managedRuleFile("coreutils", "coreutils--rm", a, t.TempDir())
 	if err != nil || strings.Contains(string(data), "expect") || !strings.Contains(string(data), "command_regex") {
 		t.Fatalf("rule file %q, %v; want the rule without the bad check", data, err)
 	}
 	a.Expect = append(a.Expect, rule.Expect{ID: "good", When: "retry", If: "true"})
-	data, err = managedRuleFile("coreutils", "coreutils--rm", a, "", t.TempDir())
+	data, err = managedRuleFile("coreutils", "coreutils--rm", a, t.TempDir())
 	if err != nil || !strings.Contains(string(data), "id: good") || strings.Contains(string(data), "id: x") {
 		t.Fatalf("rule file %q, %v; want the good check kept and the bad one dropped", data, err)
 	}
 	a.Expect = []rule.Expect{{ID: "listed", When: "before", If: `call.text matches "^ls"`}}
-	data, err = managedRuleFile("coreutils", "coreutils--rm", a, "", t.TempDir())
+	data, err = managedRuleFile("coreutils", "coreutils--rm", a, t.TempDir())
 	if err != nil || !strings.Contains(string(data), "listed") {
 		t.Fatalf("rule file %q, %v; want the good check kept", data, err)
 	}

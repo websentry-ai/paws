@@ -10,7 +10,8 @@ Tell us what you found, the paws version (`unbound-paws --version`), and the ste
 
 ## Supported versions
 
-Only the latest release gets security fixes. Update with `npm i -g unbound-paws@latest` or
+Only the latest release gets security fixes. Update the way you installed: run
+`curl -fsSL https://paws.getunbound.ai/install.sh | bash` again, `npm i -g unbound-paws@latest`, or
 `brew upgrade --cask unbound-paws`.
 
 ## Scope

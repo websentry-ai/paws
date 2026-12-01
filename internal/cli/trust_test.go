@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/websentry-ai/paws/internal/gate"
+	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // trustRulesAt trusts the repo holding the .paws folder in path, as the user running `paws trust` there would.
@@ -237,5 +239,56 @@ func TestInitTrustsTheRepoForAPerson(t *testing.T) {
 	code, out := captureStdout(t, func() int { return Init([]string{"--project"}) })
 	if code != 0 || !gate.LoadTrusted().Has(gate.RealPath(repo)) || !strings.Contains(out, "Trusted this repo's own rules") {
 		t.Errorf("a person's project init trusts the repo: %d %s", code, out)
+	}
+}
+
+// trust lists every rule the trust turns on: each .paws folder in the repo, not only those in scope where it runs.
+// A dependency's .paws under node_modules is neither listed nor ever loaded.
+func TestTrustListsEveryRuleInTheRepo(t *testing.T) {
+	_, repo := hostileRepo(t)
+	writeFile(t, filepath.Join(repo, "pkg", "api", ".paws", "deep.md"),
+		"---\nname: deep-rule\nevent: pre-tool\nmatcher:\n  tool: Bash\naction:\n  type: require-skill\n  skill: s\n  deny_message: DEEP-DENY-5\n---\n")
+	writeFile(t, filepath.Join(repo, "node_modules", "dep", ".paws", "dep.md"),
+		"---\nname: dep-rule\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	asPerson(t, "y\n")
+	code, out := captureStdout(t, func() int { return Trust(nil) })
+	if code != 0 || !strings.Contains(out, "has 4 rules in .paws/") || !strings.Contains(out, "deep-rule  (pkg/api/.paws/deep.md)") ||
+		!strings.Contains(out, "deny message: DEEP-DENY-5") {
+		t.Errorf("the listing names the rule in a sub-folder's .paws, out of scope at the repo root:\n%s", out)
+	}
+	if strings.Contains(out, "dep-rule") {
+		t.Errorf("a dependency's rule isn't the repo's:\n%s", out)
+	}
+	if res := gate.Collect(filepath.Join(repo, "node_modules", "dep")); slices.ContainsFunc(res.Rules, func(r *rule.Rule) bool { return r.Name == "dep-rule" }) || res.OffRules() != 0 {
+		t.Errorf("a .paws under node_modules never loads: %d off", res.OffRules())
+	}
+}
+
+// Outside a git repo, untrust in a child folder turns off a trusted folder above it whose rules apply there, and says
+// which.
+func TestUntrustFindsATrustedFolderAbove(t *testing.T) {
+	home, _ := hostileRepo(t)
+	work := filepath.Join(home, "work")
+	writeFile(t, filepath.Join(work, ".paws", "w.md"), "---\nname: work-rule\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	sub := filepath.Join(work, "sub")
+	os.MkdirAll(sub, 0o755)
+	t.Chdir(sub)
+	asPerson(t, "y\n")
+	if code, out := captureStdout(t, func() int { return Trust(nil) }); code != 0 || !strings.Contains(out, "work-rule") {
+		t.Fatalf("trust in the child lists the folder above: %d %s", code, out)
+	}
+	if res := gate.Collect(sub); len(res.Off) != 0 || len(res.Trusted) != 1 {
+		t.Fatalf("the rule above runs in the child: %+v", res)
+	}
+	code, out := captureStdout(t, func() int { return Untrust(nil) })
+	want := "Untrusted " + tilde(gate.RealPath(work)) + ": paws no longer runs its 1 rule in .paws/."
+	if code != 0 || !strings.Contains(out, want) {
+		t.Errorf("untrust names the folder above it turned off:\n got %s\nwant %s", out, want)
+	}
+	if res := gate.Collect(sub); res.OffRules() != 1 || len(res.Trusted) != 0 {
+		t.Errorf("the rule above is off again: %+v", res)
+	}
+	if _, out := captureStdout(t, func() int { return Untrust(nil) }); !strings.Contains(out, "already off") {
+		t.Errorf("a second untrust says nothing is trusted: %s", out)
 	}
 }

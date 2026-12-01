@@ -116,3 +116,22 @@ func TestTrustRootOutsideARepo(t *testing.T) {
 		t.Errorf("trusted folder's rule runs: %+v", res)
 	}
 }
+
+// A folder of the repo that is a symlink to elsewhere is not the repo: its .paws has its own trust root.
+func TestTrustRootOfASymlinkedFolder(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	mustMkdir(t, filepath.Join(elsewhere, ".paws"))
+	mustWrite(t, filepath.Join(elsewhere, ".paws", "x.md"), "---\nname: x\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if err := os.Symlink(elsewhere, filepath.Join(repo, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	res := Collect(filepath.Join(repo, "linked"))
+	if len(res.Off) != 1 || res.Off[0].Root != RealPath(elsewhere) {
+		t.Errorf("the linked folder's rules are off under their own root: %+v", res.Off)
+	}
+	if o, ok := RootRules(RealPath(repo)); !ok || o.Files() != 3 {
+		t.Errorf("the repo's rules are its own 3 files, not the linked folder's: %d %v", o.Files(), ok)
+	}
+}

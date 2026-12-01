@@ -20,6 +20,8 @@ type Result struct {
 	Warns []FileError
 	Dirs  []string
 	Off   []OffRepo
+	// Trusted are the trust roots of the repo .paws dirs in scope whose rules loaded, nearest-first.
+	Trusted []string
 }
 
 type FileError struct {
@@ -56,6 +58,9 @@ func Collect(cwd string) Result {
 			loadDir(dir, &res)
 			continue
 		}
+		if gitRoot != "" && inNodeModules(dir, gitRoot) {
+			continue // a dependency's rules, not the repo's
+		}
 		if trusted == nil {
 			t := LoadTrusted()
 			trusted = &t
@@ -63,6 +68,9 @@ func Collect(cwd string) Result {
 		root := TrustRoot(dir, gitRoot)
 		if trusted.Has(root) {
 			loadDir(dir, &res)
+			if !slices.Contains(res.Trusted, root) {
+				res.Trusted = append(res.Trusted, root)
+			}
 			continue
 		}
 		var off Result

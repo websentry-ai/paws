@@ -45,16 +45,32 @@ func Trust(args []string) int {
 		fmt.Fprintf(os.Stderr, "paws: `%s trust` asks you to confirm: run it in a terminal.\n", cliName)
 		return 1
 	}
-	res := gate.Collect(path)
-	roots := trustRoots(path, res)
-	if len(res.Off) == 0 && gate.LoadTrusted().Has(roots[0]) {
-		fmt.Printf("%s is already trusted: its rules in .paws/ run.\n", printable(tilde(roots[0])))
+	t := gate.LoadTrusted()
+	var roots []string // the roots this trust turns on
+	for _, r := range trustRoots(path, gate.Collect(path)) {
+		if !t.Has(r) {
+			roots = append(roots, r)
+		}
+	}
+	if len(roots) == 0 {
+		fmt.Printf("%s is already trusted: its rules in .paws/ run.\n", printable(tilde(gate.RealPath(projectRoot(path)))))
 		return 0
 	}
-	if len(res.Off) == 0 {
-		fmt.Printf("%s has no rules in .paws/ yet.\n", printable(tilde(roots[0])))
+	// Every rule the trust turns on, in every .paws folder of the repo: not only the ones in scope here.
+	var repos []gate.OffRepo
+	for _, r := range roots {
+		o, ok := gate.RootRules(r)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "paws: %s has more than %d folders, too many to list every rule in its .paws folders; nothing trusted.\n", printable(tilde(r)), gate.MaxTrustDirs)
+			return 1
+		}
+		repos = append(repos, o)
 	}
-	for _, o := range res.Off {
+	for _, o := range repos {
+		if o.Files() == 0 {
+			fmt.Printf("%s has no rules in .paws/ yet.\n\n", printable(tilde(o.Root)))
+			continue
+		}
 		fmt.Printf("%s has %s in .paws/ that paws runs only once you trust this repo:\n", printable(tilde(o.Root)), count(o.Files(), "rule"))
 		for _, r := range o.Rules {
 			fmt.Println()
@@ -97,10 +113,11 @@ func Untrust(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: unbound-paws untrust [path]")
 		return 2
 	}
-	t := gate.LoadTrusted()
+	// Every trusted root whose rules apply here: the repo's, and outside a repo each folder above with a trusted .paws.
+	t, res := gate.LoadTrusted(), gate.Collect(path)
 	var had []string
-	for _, r := range trustRoots(path, gate.Collect(path)) {
-		if t.Has(r) {
+	for _, r := range append(trustRoots(path, res), res.Trusted...) {
+		if t.Has(r) && !slices.Contains(had, r) {
 			had = append(had, r)
 		}
 	}
@@ -113,7 +130,8 @@ func Untrust(args []string) int {
 		return 1
 	}
 	for _, r := range had {
-		fmt.Printf("Untrusted %s: its rules in .paws/ are off.\n", printable(tilde(r)))
+		o, _ := gate.RootRules(r)
+		fmt.Printf("Untrusted %s: paws no longer runs its %s in .paws/.\n", printable(tilde(r)), count(o.Files(), "rule"))
 	}
 	return 0
 }
@@ -134,8 +152,8 @@ func trustPath(args []string) (string, bool) {
 	return cwd, true
 }
 
-// trustRoots are the trust roots of every repo .paws folder in scope at path, the repo's own first: trusting a repo
-// with no rules yet trusts the rules it gets later.
+// trustRoots are the repo's own trust root, then those of the untrusted .paws folders in scope at path: trusting a
+// repo with no rules yet trusts the rules it gets later.
 func trustRoots(path string, res gate.Result) []string {
 	roots := []string{gate.RealPath(projectRoot(path))}
 	for _, o := range res.Off {

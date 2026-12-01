@@ -547,8 +547,9 @@ func TestLoginRecordsWhereSyncStood(t *testing.T) {
 	}
 }
 
-// Logging in again on a laptop sends the token it held, so the portal retires the old device; logging out tells the
-// portal too. A token for another portal is never sent.
+// Logging in again on a laptop retires its old device once the new login is saved: the new device takes over with
+// /device/replace (the token request carries no `replaces`); logging out tells the portal too. A token for another
+// portal is never sent to this one.
 func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
 	srv := &fakePortal{t: t, loginEmail: "alice@example.com"}
 	home := portalEnv(t, srv)
@@ -557,8 +558,8 @@ func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
 	if code, out := captureStdout(t, func() int { return Login(loginArgs()) }); code != 0 {
 		t.Fatalf("login exit %d: %s", code, out)
 	}
-	if srv.loginBody["replaces"] != "tok-old" {
-		t.Errorf("POST /device/token replaces = %q, want tok-old", srv.loginBody["replaces"])
+	if _, sent := srv.loginBody["replaces"]; sent || !slices.Equal(srv.replaced, []string{"tok-old Bearer tok-login"}) {
+		t.Errorf("token request %v, /device/replace %v; want only the replace, with the new token", srv.loginBody, srv.replaced)
 	}
 	elsewhere := &fakePortal{t: t}
 	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: srvURL(t, elsewhere), Token: "tok-elsewhere"})
@@ -655,8 +656,8 @@ func TestLoginSameAccountDoesNotAsk(t *testing.T) {
 	if code, out, errOut := loginSwitch(t, false, ""); code != 0 || strings.Contains(out, "[y/N]") {
 		t.Errorf("exit %d, out %q, stderr %q", code, out, errOut)
 	}
-	if srv.loginBody["replaces"] != "tok-old" || srv.count("POST /paws/v1/device/logout") != 0 {
-		t.Errorf("replaces %q, requests %v", srv.loginBody["replaces"], srv.requests)
+	if _, sent := srv.loginBody["replaces"]; sent || len(srv.replaced) != 1 || srv.count("POST /paws/v1/device/logout") != 0 {
+		t.Errorf("token request %v, replaced %v, requests %v", srv.loginBody, srv.replaced, srv.requests)
 	}
 }
 
@@ -677,8 +678,8 @@ func TestLoginUnknownAccountCountsAsASwitch(t *testing.T) {
 			if cred, _ := loadCredentials(); cred == nil || cred.Token != "tok-old" {
 				t.Errorf("credentials %+v, want the old login kept", cred)
 			}
-			if _, sent := srv.loginBody["replaces"]; sent == (c.oldEmail == "") {
-				t.Errorf("replaces sent %v with old email %q: %v", sent, c.oldEmail, srv.loginBody)
+			if _, sent := srv.loginBody["replaces"]; sent || len(srv.replaced) != 0 {
+				t.Errorf("nothing may be replaced before the user agrees: %v %v", srv.loginBody, srv.replaced)
 			}
 			if !slices.Contains(srv.auths, "Bearer tok-login") || slices.Contains(srv.auths, "Bearer tok-old") {
 				t.Errorf("only the new device may be logged out: %v", srv.auths)
@@ -696,9 +697,10 @@ func TestLoginKeepsTheOldLoginWhenSavingFails(t *testing.T) {
 	home, srv := switchEnv(t, "")
 	path := filepath.Join(home, "credentials.json")
 	before, _ := os.ReadFile(path)
-	if err := os.Chmod(path, 0o400); err != nil {
+	if err := os.Chmod(home, 0o500); err != nil { // no new file can be made next to it
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.Chmod(home, 0o700) })
 	code, _, errOut := loginSwitch(t, true, "y\n")
 	if code != 1 || !strings.Contains(errOut, "saving credentials") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
@@ -767,4 +769,77 @@ func TestCatalogAPIFollowsTheLogin(t *testing.T) {
 	if api, err := catalogAPI(); err != nil || api != "https://login.example" {
 		t.Errorf("logged in: %q %v, want the login's portal", api, err)
 	}
+}
+
+// Old portal (no /device/replace): the same account's old device is logged out instead.
+func TestLoginOnAPortalWithoutReplaceLogsTheOldDeviceOut(t *testing.T) {
+	_, srv := switchEnv(t, "")
+	srv.loginEmail = "alice@example.com"
+	srv.failReplace = true
+	if code, _, errOut := loginSwitch(t, false, ""); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !slices.Contains(srv.auths, "Bearer tok-old") {
+		t.Errorf("the old device must be logged out: %v", srv.auths)
+	}
+}
+
+// A credentials.json paws can't read may hold a login: replacing it is asked about, and refused without a terminal.
+func TestLoginAsksBeforeReplacingAnUnreadableLogin(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	path := filepath.Join(home, "credentials.json")
+	os.WriteFile(path, []byte("{not json"), 0o600)
+	code, _, errOut := loginSwitch(t, false, "")
+	if code != 1 || !strings.Contains(errOut, "can't read the current login") || !strings.Contains(errOut, "not replacing a login paws can't read without a terminal to confirm. To replace it, run `unbound-paws logout`, then `unbound-paws login` again.") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if srv.count("") != 0 {
+		t.Errorf("the portal was contacted: %v", srv.requests)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{not json" {
+		t.Errorf("the file changed: %q", data)
+	}
+	if code, out, _ := loginSwitch(t, true, "y\n"); code != 0 || !strings.Contains(out, "Replace it with a login on ") || !strings.Contains(out, "Logged in as bob@example.com.") {
+		t.Errorf("yes: exit %d, out %q", code, out)
+	}
+}
+
+// A pasted `login --api https://evil.example` asks first, even on a laptop that never logged in, and without a
+// terminal is refused before anything is sent. A portal on this machine isn't asked about.
+func TestLoginAsksBeforeANonDefaultPortal(t *testing.T) {
+	srv := &fakePortal{t: t}
+	portalEnv(t, srv)
+	rec := &hostRecorder{}
+	oldTransport := http.DefaultTransport
+	http.DefaultTransport = rec
+	defer func() { http.DefaultTransport = oldTransport }()
+	oldInteractive := interactive
+	defer func() { interactive = oldInteractive }()
+	run := func(terminal bool, answer string) (int, string, string) {
+		interactive = func() bool { return terminal }
+		withStdin(t, answer)
+		var out string
+		code, errOut := capture(t, &os.Stderr, func() int {
+			var code int
+			code, out = captureStdout(t, func() int { return Login([]string{"--api", "https://evil.example"}) })
+			return code
+		})
+		return code, out, errOut
+	}
+	if code, _, errOut := run(false, ""); code != 1 || !strings.Contains(errOut, "not logging in to the non-default portal evil.example without a terminal to confirm.") {
+		t.Errorf("no terminal: exit %d, stderr %q", code, errOut)
+	}
+	if code, out, _ := run(true, "n\n"); code != 1 || !strings.Contains(out, "Log in to a non-default portal evil.example? [y/N] ") || !strings.Contains(out, "Not logged in.") {
+		t.Errorf("no: exit %d, out %q", code, out)
+	}
+	if len(rec.hosts) != 0 {
+		t.Errorf("contacted %v before the user agreed", rec.hosts)
+	}
+	if code, _, _ := run(true, "y\n"); code != 1 || len(rec.hosts) != 1 || rec.hosts[0] != "evil.example" {
+		t.Errorf("yes: exit %d, hosts %v; want the login to go to evil.example", code, rec.hosts)
+	}
+	if _, err := loadCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	// The test portal is on this machine: no question, as every other login test shows.
 }

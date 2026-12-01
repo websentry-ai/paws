@@ -16,19 +16,21 @@ import (
 // reports configHash; /config/hash and /config serve configHash and config. failWith, when set,
 // answers every request with that status. Every request is listed in requests.
 type fakePortal struct {
-	t          *testing.T
-	mu         sync.Mutex
-	statuses   []int
-	failWith   int
-	configHash string
-	config     string
-	bodies     []string // /sync bodies
-	auths      []string
-	requests   []string
-	loginBody  map[string]string // the /device/token request
-	loginEmail string            // account_email in the /device/token reply; "" leaves it out, like an older portal
-	triggers   string            // the /catalog/triggers reply
-	histories  []string
+	t           *testing.T
+	mu          sync.Mutex
+	statuses    []int
+	failWith    int
+	configHash  string
+	config      string
+	bodies      []string // /sync bodies
+	auths       []string
+	requests    []string
+	loginBody   map[string]string // the /device/token request
+	loginEmail  string            // account_email in the /device/token reply; "" leaves it out, like an older portal
+	replaced    []string          // `replaces` of each /device/replace request, with its Authorization after a space
+	failReplace bool              // answer /device/replace 404, like a portal from before it
+	triggers    string            // the /catalog/triggers reply
+	histories   []string
 }
 
 func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +77,15 @@ func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.histories = append(s.histories, string(b))
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"saved":true}`)
+	case "POST /paws/v1/device/replace":
+		if s.failReplace {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		s.replaced = append(s.replaced, body["replaces"]+" "+r.Header.Get("Authorization"))
+		io.WriteString(w, `{"replaced":true}`)
 	case "POST /paws/v1/device/logout":
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"logged_out":true}`)

@@ -114,19 +114,14 @@ func loadCredentials() (*credentials, error) {
 	return &c, nil
 }
 
-// writePrivate writes a 0600 file in a 0700 directory: the token is a secret.
+// writePrivate writes a 0600 file in a 0700 directory (the token is a secret), atomically: a failed write leaves the
+// old file whole.
 func writePrivate(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600) // WriteFile keeps the mode of an existing, looser file
+	return writeAtomic(path, append(data, '\n'), 0o600)
 }
 
 // postJSON posts body to url and returns the status and response body.
@@ -213,8 +208,9 @@ func printable(s string) string {
 // Login links this machine to a portal account: `paws login` shows a code that the user confirms on the paws site,
 // signed in to their own account. Then it syncs once, so the portal sees this machine's skills right away.
 // The portal is the default one unless --api names another: PAWS_PORTAL_API is ignored here, so a pasted variable
-// can't send the login to a server that approves anything. Moving a logged-in laptop to another account or portal
-// asks first on the terminal, and without one it is refused.
+// can't send the login to a server that approves anything. Logging in to a portal other than the default (a pasted
+// `--api`), or moving a logged-in laptop to another account or portal, asks first on the terminal, and without one it
+// is refused.
 func Login(args []string) int {
 	args, scan, days, ok := loginScanFlags(args)
 	api, apiOK := loginAPI(args)
@@ -238,24 +234,34 @@ func Login(args []string) int {
 	if loopback {
 		fmt.Fprintf(os.Stderr, "paws: warning: %s is plain http; use it only for a local portal\n", api)
 	}
-	// Logging in again on this laptop (step 2 run twice) replaces its device: the portal retires the old one of the
-	// same account, so its history scan and laptop slot stop counting. Another portal is asked about before it is
-	// contacted at all. A login whose account isn't known (an older portal) sends no token to replace: it might be
-	// another account's, and the user hasn't been asked yet.
-	old, _ := loadCredentials()
-	replaces, switched := "", false
-	if old != nil {
-		switch {
-		case strings.TrimSuffix(old.API, "/") != api:
-			if !confirmSwitch(old, "", api) {
-				return 1
-			}
-			switched = true
-		case old.AccountEmail != "":
-			replaces = old.Token
-		}
+	// Questions come before the portal is contacted where they can: a portal other than the default, and a login this
+	// laptop already holds elsewhere or can't read. A loopback portal is this machine, so it isn't asked about.
+	in := bufio.NewReader(os.Stdin)
+	old, oldErr := loadCredentials()
+	host := portalHost(api)
+	if api != defaultPortalAPI && !loopbackHost(api) && (old == nil || strings.TrimSuffix(old.API, "/") != api) &&
+		!ask(in, fmt.Sprintf("Log in to a non-default portal %s?", host),
+			fmt.Sprintf("not logging in to the non-default portal %s without a terminal to confirm.", host), "Not logged in.") {
+		return 1
 	}
-	tok, err := deviceLogin(api, replaces)
+	switched := false
+	switch {
+	case oldErr != nil:
+		fmt.Fprintf(os.Stderr, "paws: can't read the current login: %v\n", oldErr)
+		if !ask(in, fmt.Sprintf("Replace it with a login on %s?", host),
+			fmt.Sprintf("not replacing a login paws can't read without a terminal to confirm. To replace it, run `%s logout`, then `%s login` again.", cliName, cliName),
+			"Kept the current login.") {
+			return 1
+		}
+	case old != nil && strings.TrimSuffix(old.API, "/") != api:
+		if !confirmSwitch(in, old, "", api) {
+			return 1
+		}
+		switched = true
+	}
+	// No token to replace goes with the login: the old device is retired only once the new login is saved, so a
+	// refused switch or a failed save never leaves the laptop with neither.
+	tok, err := deviceLogin(api)
 	if errors.Is(err, errAccountDeleted) {
 		fmt.Fprintln(os.Stderr, accountDeletedMessage)
 		return 1
@@ -266,10 +272,10 @@ func Login(args []string) int {
 	}
 	c := credentials{API: api, Token: tok.Token, DeviceID: tok.DeviceID, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		AccountEmail: strings.TrimSpace(printable(tok.AccountEmail))}
-	// The account is known only once the code is confirmed; an unknown one on either side counts as another. The
-	// portal leaves another account's laptop alone, so a "no" keeps the old login working and gives the new one back.
+	// The account is known only once the code is confirmed; an unknown one on either side counts as another. A "no"
+	// keeps the old login and gives the new device back.
 	if old != nil && !switched && (old.AccountEmail == "" || !strings.EqualFold(old.AccountEmail, c.AccountEmail)) {
-		if !confirmSwitch(old, c.AccountEmail, api) {
+		if !confirmSwitch(in, old, c.AccountEmail, api) {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 			return 1
 		}
@@ -279,14 +285,18 @@ func Login(args []string) int {
 	cur := accountSyncFrom(api, c.AccountEmail)
 	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 	if err := writePrivate(path, c); err != nil {
-		// The old credentials stay; give the new device back so it doesn't linger in the portal.
+		// The old credentials stay (the write is atomic); give the new device back so it doesn't linger in the portal.
 		postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 		fmt.Fprintf(os.Stderr, "paws: saving credentials: %v\n", err)
 		return 1
 	}
-	// Only once the new login is saved: the old device is logged out where it lives, as `paws logout` does.
-	if switched {
+	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
+	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
+	switch {
+	case switched:
 		retireOld(old)
+	case old != nil:
+		replaceOld(&c, old)
 	}
 	if st := loadPortalState(); st.Revoked {
 		st.Revoked, st.AccountDeleted = false, false
@@ -330,7 +340,7 @@ func loginAPI(args []string) (string, bool) {
 // confirmSwitch asks before this laptop leaves the login in old for another account (newEmail) or another portal
 // (newEmail is "" when only the portal changed, since the account is known only after the browser step). Without a
 // terminal it refuses and says how to switch on purpose.
-func confirmSwitch(old *credentials, newEmail, api string) bool {
+func confirmSwitch(in *bufio.Reader, old *credentials, newEmail, api string) bool {
 	from, to := "an account", "an account"
 	if old.AccountEmail != "" {
 		from = old.AccountEmail
@@ -342,20 +352,48 @@ func confirmSwitch(old *credentials, newEmail, api string) bool {
 	if oldHost := portalHost(old.API); oldHost != host {
 		from += " on " + oldHost
 	}
+	return ask(in, fmt.Sprintf("This laptop is linked to %s. Link it to %s on %s instead?", from, to, host),
+		fmt.Sprintf("this laptop is linked to %s; not linking it to %s on %s without a terminal to confirm. To switch, run `%s logout`, then `%s login` again.", from, to, host, cliName, cliName),
+		"Kept the current login.")
+}
+
+// ask puts a yes/no question to the person at the terminal (no is the default). Without a terminal it prints refusal
+// and answers no: an agent or a pasted script can't say yes.
+func ask(in *bufio.Reader, question, refusal, no string) bool {
 	if !interactive() {
-		fmt.Fprintf(os.Stderr, "paws: this laptop is linked to %s; not linking it to %s on %s without a terminal to confirm. To switch, run `%s logout`, then `%s login` again.\n", from, to, host, cliName, cliName)
+		fmt.Fprintln(os.Stderr, "paws: "+refusal)
 		return false
 	}
-	fmt.Printf("This laptop is linked to %s. Link it to %s on %s instead? [y/N] ", from, to, host)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	fmt.Print(question + " [y/N] ")
+	line, err := in.ReadString('\n')
 	if err != nil {
 		fmt.Println()
 	}
 	if a := strings.ToLower(strings.TrimSpace(line)); a == "y" || a == "yes" {
 		return true
 	}
-	fmt.Println("Kept the current login.")
+	fmt.Println(no)
 	return false
+}
+
+// loopbackHost reports whether a portal address is this machine.
+func loopbackHost(api string) bool {
+	u, err := url.Parse(api)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+// replaceOld has the new device of the same account take over from the laptop's old one (its scan and inventory)
+// with POST /device/replace. A portal from before that endpoint gets the old device logged out instead.
+func replaceOld(c, old *credentials) {
+	status, _, err := postJSON(c.API+"/paws/v1/device/replace", c.Token, map[string]string{"replaces": old.Token})
+	if err == nil && status/100 == 2 {
+		return
+	}
+	retireOld(old)
 }
 
 // retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.
@@ -402,7 +440,7 @@ func loginScanFlags(args []string) (rest []string, scan bool, days int, ok bool)
 }
 
 // deviceLogin shows a code to confirm in the browser and waits for the confirmation.
-func deviceLogin(api, replaces string) (deviceToken, error) {
+func deviceLogin(api string) (deviceToken, error) {
 	dc, err := requestDeviceCode(api)
 	if err != nil {
 		return deviceToken{}, err
@@ -412,7 +450,7 @@ func deviceLogin(api, replaces string) (deviceToken, error) {
 		openURL(dc.VerificationURI)
 	}
 	fmt.Println("Waiting for confirmation (Ctrl-C to cancel)...")
-	return pollDeviceToken(api, dc, replaces)
+	return pollDeviceToken(api, dc)
 }
 
 // deviceInfo names this machine to the portal.
@@ -441,11 +479,8 @@ const maxDeviceWait = 15 * time.Minute
 
 // pollDeviceToken asks every interval seconds (default 5, at most 60) until the code is
 // confirmed, denied or expired, giving up once expires_in (at most 15 minutes) has passed.
-func pollDeviceToken(api string, dc deviceCode, replaces string) (deviceToken, error) {
+func pollDeviceToken(api string, dc deviceCode) (deviceToken, error) {
 	body := map[string]string{"device_code": dc.DeviceCode}
-	if replaces != "" {
-		body["replaces"] = replaces
-	}
 	interval := time.Duration(min(dc.Interval, 60)) * time.Second
 	if interval <= 0 {
 		interval = 5 * time.Second

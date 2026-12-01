@@ -83,6 +83,7 @@ func TestRedact(t *testing.T) {
 		{"sh -c, escaped-quoted env value", `bash -c "export DB_PASSWORD=\"correct horse\""`, "horse", "DB_PASSWORD=***"},
 		{"ssh, escaped-quoted flag value", `ssh host "mysql --password \"two words\""`, "words", "--password ***"},
 		{"sh -c, escaped-quoted curl -u", `sh -c "curl -u \"admin:first second\" https://x"`, "second", "curl -u "},
+		{"sh -c, escaped-quoted header", `sh -c "curl -H \"Cookie: session=abc def\" https://x"`, "def", `-H \"Cookie: ***\"`},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

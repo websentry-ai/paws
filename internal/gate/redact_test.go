@@ -1,9 +1,12 @@
 package gate
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestRedact(t *testing.T) {
@@ -40,6 +43,54 @@ func TestRedact(t *testing.T) {
 		{"generic key=value", `./deploy.sh db_password=hunter2 api-key=abc123`, "hunter2", "db_password="},
 		{"generic api_key", `./run api_key=abc123`, "abc123", "api_key="},
 		{"no secret, unchanged", `git push origin main`, "", "git push origin main"},
+
+		// Leaks a security review found. Tokens are split so secret scanners don't flag this file.
+		{"curl -u user:pass", `curl -u admin:hunter2 https://internal.example/api`, "hunter2", "-u admin:***"},
+		{"curl --user=user:pass", `curl --user=admin:hunter2 https://x`, "hunter2", "--user=admin:"},
+		{"docker login -p", `docker login -u ci -p S3cretPass registry.example`, "S3cretPass", "-u ci -p *** registry.example"},
+		{"helm registry login -p", `helm registry login r.example -u ci -p S3cretPass`, "S3cretPass", "helm registry login"},
+		{"sshpass -p", `sshpass -p pw ssh h`, " pw ", "ssh h"},
+		{"az login -p", `az login -u me -p pw`, "-p pw", "az login -u me -p ***"},
+		{"openssl -k", `openssl enc -aes-256-cbc -k passphrase -in a -out b`, "passphrase", "-in a -out b"},
+		{"openssl -pass pass:", `openssl pkcs12 -export -passout pass:hunter2 -out c.p12`, "hunter2", "-passout pass:***"},
+		{"docker run -p is a port", `docker run -p 8080:80 nginx`, "", "-p 8080:80 nginx"},
+		{"aws configure set", `aws configure set aws_secret_access_key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`, "wJalrXUtnFEMI", "aws_secret_access_key ***"},
+		{"quoted conninfo password", `psql "host=db password='my secret pw'"`, "secret pw", "host=db password="},
+		{"quoted env value", `export GH_TOKEN="ghp_x y"`, "y\"", "GH_TOKEN=***"},
+		{"quoted flag value", `./deploy --password "two words"`, "words", "--password ***"},
+		{"x-auth-token header", `curl -H "X-Auth-Token: abc123def" https://x`, "abc123def", "X-Auth-Token: "},
+		{"cookie header", `curl -H 'Cookie: session=abc123; csrftoken=zz9' https://x`, "abc123", "Cookie: "},
+		{"apikey header", `curl --header "apikey: abc123def" https://x`, "abc123def", "apikey: "},
+		{"unquoted header", `http -H X-Secret-Key:abc123def https://x`, "abc123def", "X-Secret-Key:"},
+		{"header with scheme", `curl -H "Proxy-Authorization: Basic dXNlcjpwYXNz" https://x`, "dXNlcjpwYXNz", "Basic"},
+		{"json body", `curl -d '{"password":"hunter2","token":"abc"}' https://x`, "hunter2", `"password":`},
+		{"json body, second key", `curl -d '{"password":"hunter2","token":"abc"}' https://x`, `"abc"`, `"token":`},
+		{"escaped json body", `curl -d "{\"password\": \"hunter2\"}" https://x`, "hunter2", `password`},
+		{"yaml key", `printf 'password: hunter2\n' > c.yml`, "hunter2", "password: ***"},
+		{"slack webhook", `curl -X POST https://hooks.slack` + `.com/services/T` + `fZ8UzDzV8/BfUkkibjL5/DZPjN0MEQ7wjJJibaZUPgHV7 -d '{}'`, "DZPjN0MEQ7wjJJibaZUPgHV7", "curl -X POST"},
+		{"?key= query", `curl "https://maps.example/api?key=abc123&q=x"`, "abc123", "?key=***&q=x"},
+		{"&token= query", `curl "https://x.example/a?q=1&token=abc123"`, "abc123", "&token="},
+		{"google api key", `curl "https://x?k=AIza` + `PtYgjmUhBel31iEl2hpChYgCfrL1spNxnyV"`, "PtYgjmUhBel31iEl2hpChYgCfrL1spNxnyV", "curl"},
+		{"npm token", `npm config set //registry.npmjs.org/:_authToken npm_` + `g9edn581u33xtplpft75v2seh60kvj50ce9u`, "g9edn581u33xtplpft75v2seh60kvj50ce9u", "npm config set"},
+		{"hugging face token", `huggingface-cli login --token hf_` + `vSwMFLZDefrESQedUStPKRCsTyQwbDwkNh`, "vSwMFLZDefrESQedUStPKRCsTyQwbDwkNh", "huggingface-cli login"},
+		{"stripe restricted key", `stripe listen --api-key rk_live_` + `FdnXsiVpzz63FfkCzJr4i0B3`, "FdnXsiVpzz63FfkCzJr4i0B3", "stripe listen"},
+		{"aws temporary key id", `echo ASIA` + `R2WYOJFLJOOA7LQS`, "R2WYOJFLJOOA7LQS", "echo"},
+		{"vault s. token", `vault login s.` + `ajAIxNKu8iS2G8NPRVdD53X8`, "ajAIxNKu8iS2G8NPRVdD53X8", "vault login"},
+		{"vault hvs. token", `vault login hvs.` + `YYZYn9ZhyiA4uoRgnatmUdjAWtGSU8po_799NksnRH9ucAUsdMlHUvTCQCyEZDz-TddJ8HyS5SUkCnD8zRA9a9SkpXz9w3Q`, "YYZYn9ZhyiA4uoRgnatmUdjAWtGSU8po", "vault login"},
+		{"private key block", "printf '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAx\n-----END RSA PRIVATE KEY-----\n' > k", "MIIEowIBAAKCAQEAx", "-----END RSA PRIVATE KEY-----"},
+		{"private key block, cut", "echo '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA", "b3BlbnNzaC1rZXktdjEAAAAA", "-----BEGIN OPENSSH PRIVATE KEY-----"},
+		{"credentials variable", `CREDENTIALS=abc123 ./run`, "abc123", "CREDENTIALS=***"},
+		{"_PASS variable", `DB_PASS=abc123 ./run`, "abc123", "DB_PASS=***"},
+		{"paws key flag", `unbound-paws login --key pk_` + `T3stOnlyNotARealKey0123456789`, "T3stOnlyNotARealKey", "unbound-paws login --key ***"},
+		{"paws key flag equals", `unbound-paws login --key=pk_` + `T3stOnlyNotARealKey0123456789`, "T3stOnlyNotARealKey", "--key=***"},
+		{"paws key prefix", `echo pk_` + `T3stOnlyNotARealKey0123456789 | unbound-paws login`, "T3stOnlyNotARealKey", "| unbound-paws login"},
+		{"openai key in env", `export OPENAI_API_KEY=sk-` + `proj-ABCDEFGHIJKLMNOPQR`, "ABCDEFGHIJKLMNOPQR", "OPENAI_API_KEY=***"},
+		{"generic high-entropy value (gitleaks)", `./run --config client_auth=iB3m03nbqnsGpWLuqIA1id6Vw5DQL05H`, "iB3m03nbqnsGpWLuqIA1id6Vw5DQL05H", "client_auth="},
+
+		// Everyday commands stay readable.
+		{"plain test run", `cd web && npm test -- --watch=false 2>&1 | tail -20`, "", "cd web && npm test -- --watch=false 2>&1 | tail -20"},
+		{"git push -u", `git push -u origin feat/auth-token-refresh`, "", "git push -u origin feat/auth-token-refresh"},
+		{"kubectl", `kubectl get secret app-tls -n prod -o yaml`, "", "kubectl get secret app-tls -n prod -o yaml"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,5 +127,121 @@ func TestDescribeCall(t *testing.T) {
 	}
 	if got := DescribeCall(Event{Tool: "Bash", Target: long}); len(got) > 4096 || !utf8.ValidString(got) {
 		t.Errorf("long command: %d bytes, valid %v; want at most 4096 and valid UTF-8", len(got), utf8.ValidString(got))
+	}
+}
+
+// TestGitleaksRulesCompile pins how many gitleaks rules load and compile in Go's RE2: an update of
+// gitleaks/gitleaks.toml that adds, drops or breaks a rule changes these numbers.
+func TestGitleaksRulesCompile(t *testing.T) {
+	rules := gitleaksRules()
+	compiled := 0
+	for _, r := range rules {
+		if r.compiled() != nil {
+			compiled++
+		} else {
+			t.Logf("does not compile: %s", r.id)
+		}
+	}
+	if len(rules) != 221 || compiled != 221 {
+		t.Errorf("gitleaks rules: %d loaded, %d compile; want 221 and 221", len(rules), compiled)
+	}
+}
+
+// TestRedactStable: redacting twice gives what redacting once does. Sync redacts an already-redacted command again,
+// and outcome grading compares redacted targets.
+func TestRedactStable(t *testing.T) {
+	for _, in := range []string{
+		`curl -H "Authorization: Bearer abc.def-123" -u admin:hunter2 https://x`,
+		`psql "host=db password='my secret pw'"`,
+		`curl -d '{"password":"hunter2","token":"abc"}' https://x`,
+		`docker login -u ci -p S3cretPass registry.example`,
+	} {
+		once := redact(in)
+		if twice := redact(once); twice != once {
+			t.Errorf("redact(%q) = %q, but redacting again gives %q", in, once, twice)
+		}
+	}
+}
+
+func BenchmarkRedact(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		redact(`cd web && npm test -- --watch=false 2>&1 | tail -20`)
+	}
+}
+
+// TestGitleaksRules: the gitleaks rules alone mask the provider tokens the paws patterns don't cover.
+func TestGitleaksRules(t *testing.T) {
+	for _, secret := range []string{
+		"AIza" + "PtYgjmUhBel31iEl2hpChYgCfrL1spNxnyV",
+		"npm_" + "g9edn581u33xtplpft75v2seh60kvj50ce9u",
+		"hf_" + "vSwMFLZDefrESQedUStPKRCsTyQwbDwkNh",
+		"rk_live_" + "FdnXsiVpzz63FfkCzJr4i0B3",
+		"ASIA" + "R2WYOJFLJOOA7LQS",
+		"s." + "ajAIxNKu8iS2G8NPRVdD53X8",
+		"hooks.slack" + ".com/services/T" + "fZ8UzDzV8/BfUkkibjL5/DZPjN0MEQ7wjJJibaZUPgHV7",
+	} {
+		in := "echo " + secret + " | ./use"
+		if got := redactGitleaks(in); got != "echo *** | ./use" {
+			t.Errorf("redactGitleaks(%q) = %q, want the token masked", in, got)
+		}
+	}
+	// generic-api-key masks its value group only, and only above its entropy.
+	if got := redactGitleaks(`./run app.client_auth = "iB3m03nbqnsGpWLuqIA1id6Vw5DQL05H"`); got != `./run app.client_auth = "***"` {
+		t.Errorf("generic-api-key: got %q", got)
+	}
+	if got := redactGitleaks(`./run app.client_auth = "aaaaaaaaaaaa"`); strings.Contains(got, "***") {
+		t.Errorf("generic-api-key masked a low-entropy value: %q", got)
+	}
+}
+
+// TestParseGitleaks: the line scanner reads the same rules a full TOML decode does.
+func TestParseGitleaks(t *testing.T) {
+	var cfg struct {
+		Rules []struct {
+			ID          string
+			Regex       string
+			SecretGroup int
+			Entropy     float64
+			Keywords    []string
+		}
+	}
+	if _, err := toml.Decode(gitleaksTOML, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	type rule struct {
+		id, regex   string
+		secretGroup int
+		entropy     float64
+		keywords    []string
+	}
+	var want, got []rule
+	for _, r := range cfg.Rules {
+		if r.Regex == "" {
+			continue
+		}
+		var kws []string
+		for _, k := range r.Keywords {
+			kws = append(kws, strings.ToLower(k))
+		}
+		want = append(want, rule{r.ID, r.Regex, r.SecretGroup, r.Entropy, kws})
+	}
+	for _, r := range parseGitleaks(gitleaksTOML) {
+		got = append(got, rule{r.id, r.regex, r.secretGroup, r.entropy, r.keywords})
+	}
+	for i := range min(len(got), len(want)) {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Fatalf("rule %d: scanner read %+v, TOML decode %+v", i, got[i], want[i])
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("scanner read %d rules, TOML decode %d", len(got), len(want))
+	}
+}
+
+// TestRedactBounded: a huge heredoc is cut before the patterns run, on a rune boundary.
+func TestRedactBounded(t *testing.T) {
+	got := redact("TOKEN=abc123 cat <<EOF\n" + strings.Repeat("é", 1<<20))
+	if len(got) > maxRedact || !utf8.ValidString(got) || !strings.HasPrefix(got, "TOKEN=***") {
+		t.Errorf("redact of a 2 MB command: %d bytes, valid %v, prefix %q", len(got), utf8.ValidString(got), got[:12])
 	}
 }

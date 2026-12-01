@@ -1,25 +1,58 @@
 package gate
 
-import "regexp"
+import (
+	"regexp"
+	"unicode/utf8"
+)
 
-// redactPatterns catch common shapes credentials take in a shell command or prompt: flag/env-var
-// assignments whose name signals a secret, connection-string passwords, auth headers, JWTs and
-// known provider token prefixes. Heuristic, not a guarantee — a secret in an unrecognized shape
-// still gets logged raw. Where a pattern has a group, the name before the value stays visible.
+// A value as a shell command spells it: a quoted string up to its closing quote, or a run of characters up to a
+// space or quote (the quote may close an outer string). An already masked value stays as it is.
+const val = `(?:\*\*\*|'[^']*'|"[^"]*"|[^\s'"]+)`
+
+// Names that mark a header, YAML or JSON key as holding a secret.
+const (
+	headerName = `[\w-]*(?:auth|token|key|cookie|secret|passw|credential)[\w-]*`
+	keyName    = `[\w.-]*(?:passw|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|credential|cookie)[\w.-]*`
+	jsonName   = `[\w.-]*(?:passw|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|credential|cookie|auth)[\w.-]*`
+)
+
+// redactPatterns catch the shapes credentials take in a shell command that the gitleaks rules (gitleaks.go) do not:
+// flag/env-var assignments whose name signals a secret, passwords given to CLI flags, connection-string passwords,
+// auth headers, JSON and YAML keys, query parameters and private key blocks. They run before the gitleaks rules.
+// Heuristic, not a guarantee: a secret in an unrecognized shape still gets logged raw. Where a pattern has a group,
+// the name before the value stays visible.
 var redactPatterns = []struct {
 	re   *regexp.Regexp
 	repl string
 }{
-	{regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|access[-_]?key)[= ])\S+`), "${1}***"},
-	{regexp.MustCompile(`(?i)\b([A-Z_]*(?:PASSWORD|SECRET|TOKEN|API_KEY|ACCESS_KEY)[A-Z_]*=)\S+`), "${1}***"},
-	{regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key)=)\S+`), "${1}***"},
+	{regexp.MustCompile(`(-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----|\z)`), "${1}***${2}"},
+	{regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|access[-_]?key)[= ])` + val), "${1}***"},
+	{regexp.MustCompile(`(\s--key[= ])` + val), "${1}***"},
+	{regexp.MustCompile(`(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|CREDS)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD|KEY|AUTH))=)` + val), "${1}***"},
+	{regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|credentials?)=)` + val), "${1}***"},
+	{regexp.MustCompile(`(?i)([?&][\w.-]*(?:key|token|secret|sig|passw|auth|credential)[\w.-]*=)[^&\s'"#]+`), "${1}***"},
 	{regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+(@)`), "${1}***${2}"},
+	// curl -u user:pass, --user=user:pass: the user stays.
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)['"]?[^\s:'"]+:)[^\s'"]+`), "${1}***"},
+	// Passwords given to -p or -k, only for the commands where that flag takes one: elsewhere -p means a port.
+	{regexp.MustCompile(`(?i)(\b(?:docker|podman|buildah|nerdctl|helm|skopeo|oras|crane|az|oc|cf)\s+(?:[\w-]+\s+)?login\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
+	{regexp.MustCompile(`(\bsshpass\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
+	{regexp.MustCompile(`(\bopenssl\b[^|;&\n]*?\s-k\s+)` + val), "${1}***"},
+	{regexp.MustCompile(`(\s-pass(?:in|out)?\s+pass:)` + val), "${1}***"},
+	{regexp.MustCompile(`(?i)(\bconfigure\s+set\s+[\w.-]*(?:secret|token|password|key)[\w.-]*\s+)` + val), "${1}***"},
 	// "Authorization: Bearer x" keeps the scheme; "Authorization: x" (no scheme) loses x.
 	{regexp.MustCompile(`(?i)(authorization:\s*(?:\w+\s+)?)[^\s"']+`), "${1}***"},
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+`), "${1}***"},
 	{regexp.MustCompile(`(?i)(x-api-key:\s*)[^\s"']+`), "${1}***"},
+	// Any header named for a secret (X-Auth-Token, Cookie, apikey): a quoted one to its closing quote.
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*["']` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^"'\n]+`), "${1}***"},
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
+	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)[^\s'",}]+`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"[^"]*"|'[^']*'|[^\s,}\]]+)`), "${1}***"},
 	{regexp.MustCompile(`\b(?:sk_live_|sk_test_|ghp_|gho_|ghs_|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}`), "***"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-
+	{regexp.MustCompile(`\bpk_[\w-]{8,}`), "***"},          // a paws login key
 	{regexp.MustCompile(`\bgithub_pat_\w+`), "***"},
 	{regexp.MustCompile(`\bglpat-[\w-]{16,}`), "***"},
 	{regexp.MustCompile(`\beyJ[\w-]+\.[\w-]+\.[\w-]+`), "***"}, // a bare JWT
@@ -32,14 +65,25 @@ var (
 	mysqlPassword = regexp.MustCompile(`(\s-p)\S+`)
 )
 
-// redact masks values matched by redactPatterns, keeping the flag/key name visible so the log
-// stays readable — only the value is replaced.
+// maxRedact bounds the text redact reads. Every caller keeps far less (maxCommand, maxTarget), and the patterns take
+// about 1 ms per 20 KB each, so a heredoc megabytes long would otherwise hold up the gate for seconds.
+const maxRedact = 4 * maxTarget
+
+// redact masks values matched by redactPatterns, then by the gitleaks rules, keeping the flag/key name visible so
+// the log stays readable: only the value is replaced. Text past maxRedact bytes is dropped.
 func redact(s string) string {
+	if len(s) > maxRedact {
+		cut := maxRedact
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
+	}
 	for _, p := range redactPatterns {
 		s = p.re.ReplaceAllString(s, p.repl)
 	}
 	if mysqlCommand.MatchString(s) {
 		s = mysqlPassword.ReplaceAllString(s, "${1}***")
 	}
-	return s
+	return redactGitleaks(s)
 }

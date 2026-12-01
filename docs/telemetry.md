@@ -103,22 +103,42 @@ the prompt; it only runs the portal round below. Matched targets are capped at 2
 
 Commands and targets are redacted before they are written to the audit log,
 and again before upload. The value is replaced by `***`; the name in front of
-it stays, so the log still reads:
+it stays, so the log still reads. Two sets of patterns run, paws's own first:
 
-- secret-named flags and assignments: `--password=`, `--token`, `-api-key`,
-  `--access-key`, `*_SECRET=`, `*_TOKEN=`, `*PASSWORD*=`, and any
-  `password=`, `passwd=`, `secret=`, `token=`, `api_key=` / `api-key=`;
-- the password in a connection string (`postgres://user:***@host`);
-- `Authorization:` header values (the scheme, such as `Bearer`, stays),
-  `Bearer <token>` anywhere, and `x-api-key:` headers;
-- provider tokens: `sk-...` (OpenAI, Anthropic `sk-ant-`, `sk-proj-`),
-  `sk_live_`/`sk_test_` (Stripe), `ghp_`/`gho_`/`ghs_`/`github_pat_`
-  (GitHub), `glpat-` (GitLab), `xox?-` (Slack), `AKIA...` (AWS key ids);
-- bare JWTs (`eyJ...`.`...`.`...`);
-- `-p<password>` when the command is `mysql` or `mariadb` (and their
-  `mysqldump`/`mariadb-dump` tools). Elsewhere `-p` means too many things.
+1. **paws's patterns**, for shapes a secret takes in a shell command:
+   - secret-named flags and assignments: `--password=`, `--token`, `-api-key`,
+     `--access-key`, `--key` (as in `unbound-paws login --key`), any variable
+     whose name holds `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`,
+     `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL(S)` or `CREDS` or ends in `_PASS`,
+     `_PWD`, `_KEY` or `_AUTH`, and any `password=`, `passwd=`, `secret=`,
+     `token=`, `api_key=`, `credentials=`. A quoted value is masked up to its
+     closing quote (`GH_TOKEN="a b"`, `password='my pw'`);
+   - passwords given to CLI flags: `curl -u user:***`, `-p` after
+     `docker`/`podman`/`helm`/`az`/... `login` and in `sshpass`, `openssl -k`,
+     `-pass pass:`, `aws configure set <secret-named key>`, and `-p<password>`
+     when the command is `mysql` or `mariadb` (elsewhere `-p` means a port);
+   - the password in a connection string (`postgres://user:***@host`);
+   - headers: `Authorization:` (the scheme, such as `Bearer`, stays),
+     `Bearer <token>` anywhere, and any `-H`/`--header` whose name contains
+     `auth`, `token`, `key`, `cookie`, `secret`, `passw` or `credential`
+     (`X-Auth-Token:`, `Cookie:`, `apikey:`);
+   - JSON and YAML keys named for a secret: `{"password":***}`, `password: ***`;
+   - query parameters named for a secret: `?key=***`, `&token=***`;
+   - private key blocks (`-----BEGIN ... PRIVATE KEY-----`), to the matching
+     `-----END` line or the end of the command;
+   - provider tokens: `sk-...` (OpenAI, Anthropic), `sk_live_`/`sk_test_`,
+     `ghp_`/`gho_`/`ghs_`/`github_pat_`, `glpat-`, `xox?-`, `AKIA...`, `pk_...`
+     (a paws login key), and bare JWTs.
+2. **The [gitleaks](https://github.com/gitleaks/gitleaks) default ruleset**
+   (v8.30.1, MIT licence; a pinned copy is in `internal/gate/gitleaks/`): 221
+   rules for provider keys and tokens such as Google `AIza...`, `npm_`, `hf_`,
+   Stripe `rk_live_`, AWS `ASIA...`, Vault `s.`/`hvs.`, Slack webhook URLs, and
+   a generic `<secret-named key> = <high-entropy value>` rule. As in gitleaks,
+   a rule runs only when one of its keywords is in the command, only its secret
+   is masked, and a value below the rule's entropy threshold is left alone. Its
+   allowlists are not used, so a known example key is masked too.
 
-It is a heuristic: a secret in a shape not listed here is written as it is.
+It is a heuristic: a secret in a shape neither set knows is written as it is.
 
 ## Portal upload
 

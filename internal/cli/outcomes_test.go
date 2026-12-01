@@ -665,7 +665,7 @@ type liveTurn struct {
 func (l *liveTurn) log(typ, body string) {
 	l.t.Helper()
 	time.Sleep(2 * time.Millisecond) // strictly increasing times, as in a real log
-	appendLines(l.t, l.path, `{"type":"`+typ+`","timestamp":"`+time.Now().UTC().Format(time.RFC3339Nano)+`",`+body+`}`)
+	appendLines(l.t, l.path, `{"type":"`+typ+`","timestamp":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","cwd":`+jsonString(l.cwd)+`,`+body+`}`)
 }
 
 func (l *liveTurn) prompt(text string) {

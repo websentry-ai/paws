@@ -108,15 +108,16 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 	if len(denies) == 0 {
 		return
 	}
-	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
+	if _, complete := gradeCalls(cwd, ev, calls, denies, allows, graded); !complete {
 		settle = false
 	}
 }
 
-// gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
-// deny's call isn't in the calls (another agent's turn, or the log isn't flushed): that deny is left ungraded.
-func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
-	complete := true
+// gradeCalls grades each deny against the calls of its turn and appends the outcome records; n is how many. complete
+// is false when a deny's call isn't in the calls (another agent's turn, or the log isn't flushed): that deny is left
+// ungraded.
+func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows []auditRecord, graded map[string]int) (n int, complete bool) {
+	complete = true
 	rules := map[string]*rule.Rule{}
 	for _, r := range gate.Collect(cwd).Rules {
 		rules[r.SourcePath+"|"+r.Name] = r
@@ -183,8 +184,9 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 			rec["blocked_exact"] = d.At // local, like the deny's at: "graded already" tells same-second denies apart
 		}
 		gate.LogOutcome(rec)
+		n++
 	}
-	return complete
+	return n, complete
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

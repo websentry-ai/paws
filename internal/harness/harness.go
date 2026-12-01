@@ -81,6 +81,25 @@ type TurnLog interface {
 	TurnCalls(until time.Time) ([]outcome.Call, time.Time, error)
 }
 
+// PastSessions is an Adapter that can read a finished session's log by the session's id alone, so blocks no Stop
+// graded (an older paws's, before outcome grading) can be graded later: see the outcome backfill in package cli.
+// Codex has none: its turns are in paws's own ledger, kept a week, and every paws that hooks Codex grades at Stop.
+type PastSessions interface {
+	// PastTurns are the session's turns, oldest first; nil when its log is gone.
+	PastTurns(session string) ([]PastTurn, error)
+}
+
+// PastTurn is one turn of a past session.
+type PastTurn struct {
+	Start time.Time // the prompt that began it
+	End   time.Time // just before the next prompt; for the log's last turn, its last record
+	Cwd   string    // where the agent worked, from the turn's records ("" when they don't say)
+	// Interrupted: the user stopped the turn, so no Stop ran for it, and nothing grades it.
+	Interrupted bool
+	// Calls reads the turn's calls, as TurnLog.TurnCalls does: on demand, since most turns have no block to grade.
+	Calls func() ([]outcome.Call, error)
+}
+
 // Pick is the adapter for a hook call: the one named (by `paws gate --agent`), else the first that claims stdin,
 // else the last, the fallback.
 func Pick(adapters []Adapter, name string, stdin []byte) Adapter {

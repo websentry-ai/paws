@@ -100,7 +100,8 @@ Usage:
                                                          Link this machine to the paws portal (opt-in); --key for no browser (- reads stdin).
                                                          --scan also runs scan once logged in.
   unbound-paws logout                                    Forget the portal login and remove its rules.
-  unbound-paws sync [--dry-run]                          Upload new records and pull portal settings now; --dry-run prints the upload.
+  unbound-paws sync [--dry-run | --backfill]             Upload new records and pull portal settings now; --dry-run prints the upload.
+                                                         --backfill first grades every past block that has no outcome yet.
   unbound-paws scan [--days 30|90] [--dry-run]           Count the tool calls of past Claude Code sessions against the catalog and send
                                                          the counts (never prompts, output, arguments or paths) so the portal can pick
                                                          skills; --dry-run prints exactly what would be sent.

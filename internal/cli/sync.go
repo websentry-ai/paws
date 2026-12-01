@@ -140,21 +140,28 @@ func loggedOutNotice(deleted bool) string {
 	return fmt.Sprintf("Your login was revoked and its portal rules were removed. Run `%s login`.\n", cliName)
 }
 
-// Sync uploads new records and pulls the portal config now: `paws sync [--dry-run]`.
+// Sync uploads new records and pulls the portal config now: `paws sync [--dry-run | --backfill]`.
 func Sync(args []string) int {
 	if len(args) == 1 && args[0] == "--background" {
 		// Internal: the SessionStart hook's detached round. Silent and throttled like a prompt or Stop hook's.
 		cwd, _ := os.Getwd()
+		if creds, _ := loadCredentials(); creds != nil {
+			backfillOutcomes(backfillPerRun) // a few sessions' past blocks, before the round uploads
+		}
 		syncRound(cwd, sessionStartFloor)
 		return 0
 	}
-	dry := false
+	dry, backfill := false, false
 	for _, a := range args {
-		if a != "--dry-run" {
-			fmt.Fprintf(os.Stderr, "paws: unknown flag %q\nusage: unbound-paws sync [--dry-run]\n", a)
+		switch {
+		case a == "--dry-run" && !backfill:
+			dry = true
+		case a == "--backfill" && !dry:
+			backfill = true
+		default:
+			fmt.Fprintf(os.Stderr, "paws: unknown flag %q\nusage: unbound-paws sync [--dry-run | --backfill]\n", a)
 			return 2
 		}
-		dry = true
 	}
 	creds, err := loadCredentials()
 	if err != nil {
@@ -179,6 +186,9 @@ func Sync(args []string) int {
 	}
 	if creds.AccountEmail != "" {
 		fmt.Printf("Account: %s\n", printable(creds.AccountEmail))
+	}
+	if backfill {
+		fmt.Printf("Backfill: graded %s.\n", count(backfillOutcomes(0), "past block"))
 	}
 	rep, err := syncNow(creds, cwd)
 	if errors.Is(err, errRevoked) {

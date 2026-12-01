@@ -78,6 +78,22 @@ turn's calls.
 
 A deny with no outcome record (you interrupted, or the turn never ended) counts as unknown.
 
+**Past blocks.** A paws before 0.5.0 logged denies but graded none. Once you are logged in, paws grades those
+past blocks the same way: each session start's background sync reads up to 20 sessions with an ungraded deny,
+and the next sync uploads the outcomes. Run `unbound-paws sync --backfill` to grade the rest at once. paws reads
+the session's log by its id, under Claude Code's `projects` folder, and grades each block with the rule as it is
+now. Some blocks stay unknown:
+
+- the session's log is gone: Claude Code deletes it after `cleanupPeriodDays`, 30 by default;
+- you interrupted the turn;
+- the rule is gone, or now binds another skill;
+- the deny is from Codex: Codex was never hooked by a paws that didn't grade.
+
+A block in a session's last turn waits until the log has been idle for an hour, because that turn may still be
+running and its Stop grades it. Each block is graded at most once, whether by its Stop or here.
+`~/.paws/backfill.json` keeps the progress: when the backfill began, the sessions read through, and whether it
+has finished. Once it has, the backfill doesn't run again.
+
 **Telemetry records** carry no command or file text:
 
 | `event` | Written on | Extra fields |

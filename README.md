@@ -148,6 +148,7 @@ unbound-paws login --key pk_... # a machine with no browser: a one-time key made
 unbound-paws login --key -      # the same, reading the key from stdin
 unbound-paws sync --dry-run     # print exactly what the next upload holds, send nothing
 unbound-paws sync               # upload and pull settings now
+unbound-paws sync --backfill    # first grade past blocks that have no outcome yet (paws does this on its own, a few sessions at a time)
 unbound-paws scan --dry-run     # count past Claude Code sessions' tool calls against the catalog; print, send nothing
 unbound-paws login --scan       # log in, then send those counts so the portal picks skills on day one
 unbound-paws logout             # forget the token and remove the portal's rules

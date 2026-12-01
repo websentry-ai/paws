@@ -2,11 +2,14 @@
 package gate
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -71,17 +74,76 @@ func Collect(cwd string) Result {
 			}
 			continue
 		}
-		var off Result
-		loadDir(dir, &off)
+		// An untrusted repo's rule files are counted by name, never opened: this runs on every tool call, and a file
+		// there could be anything (a symlink to /dev/zero, a FIFO). RootRules reads them when the user asks to trust.
 		i := slices.IndexFunc(res.Off, func(o OffRepo) bool { return o.Root == root })
 		if i < 0 {
 			res.Off = append(res.Off, OffRepo{Root: root})
 			i = len(res.Off) - 1
 		}
-		res.Off[i].Rules = append(res.Off[i].Rules, off.Rules...)
-		res.Off[i].Errs = append(res.Off[i].Errs, off.Errs...)
+		res.Off[i].Found += countRuleFiles(dir)
 	}
 	return res
+}
+
+// countRuleFiles is how many rule files the .paws folder dir holds, from its listing alone.
+func countRuleFiles(dir string) int {
+	root := dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		root = resolved
+	}
+	n := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if rel, _ := filepath.Rel(root, path); rule.IsRuleFile(rel) {
+				n++
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// MaxRuleFile is the largest rule file paws reads; a bigger one is skipped and reported.
+const MaxRuleFile = 256 << 10
+
+// readRuleFile reads a rule file only if it is a regular file of at most MaxRuleFile bytes.
+func readRuleFile(path string) ([]byte, error) {
+	data, err := readRegular(path, MaxRuleFile)
+	if errors.Is(err, errTooBig) {
+		err = fmt.Errorf("over the %d KB limit for a rule file; skipped", MaxRuleFile>>10)
+	}
+	return data, err
+}
+
+var errTooBig = errors.New("too big")
+
+// readRegular reads path only if it is a regular file of at most max bytes (errTooBig past it). It opens without
+// blocking and checks what it opened, so a FIFO, a device (a symlink to /dev/zero) or a file swapped in meanwhile is
+// refused, never read, and never more than max+1 bytes are read.
+func readRegular(path string, max int64) ([]byte, error) {
+	if st, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (%s); skipped", st.Mode().Type())
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (%s); skipped", st.Mode().Type())
+	} else if st.Size() > max {
+		return nil, errTooBig
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err == nil && int64(len(data)) > max {
+		err = errTooBig
+	}
+	return data, err
 }
 
 // OffRules is how many rule files are off in res.Off.
@@ -170,7 +232,7 @@ func loadDir(dir string, res *Result) {
 		if rel, _ := filepath.Rel(root, path); !rule.IsRuleFile(rel) {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := readRuleFile(path)
 		if err != nil {
 			res.Errs = append(res.Errs, FileError{path, err})
 			return nil

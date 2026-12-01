@@ -631,6 +631,7 @@ func requiredSkills() map[string]bool {
 		res := gate.Collect(dir)
 		rules := res.Rules
 		for _, o := range res.Off { // a repo's rules that are off until it is trusted still need their skills then
+			o, _ = gate.RootRules(o.Root)
 			rules = append(rules, o.Rules...)
 		}
 		for _, r := range rules {

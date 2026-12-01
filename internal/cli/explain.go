@@ -121,11 +121,12 @@ func Explain(args []string) int {
 	}
 	for _, o := range res.Off {
 		fmt.Printf("\noff until you trust %s (run `%s trust`):\n", printable(tilde(o.Root)), cliName)
+		o, _ = gate.RootRules(o.Root) // the gate never reads an untrusted repo's files; explain reads them, safely
 		for _, r := range o.Rules {
 			fmt.Printf("    %-24s event=%-12s action=%-14s %s\n", printable(r.Name), printable(r.Event), printable(r.Action.Type), printable(tilde(r.SourcePath)))
 		}
 		for _, fe := range o.Errs {
-			fmt.Printf("    ! %s doesn't parse\n", printable(tilde(fe.Path)))
+			fmt.Printf("    ! %s doesn't load: %s\n", printable(tilde(fe.Path)), printable(oneLine(fe.Err)))
 		}
 	}
 	if ev.Tool != "" {

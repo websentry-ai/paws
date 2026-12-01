@@ -267,41 +267,6 @@ func uploadedOutcomes(srv *fakePortal) []map[string]any {
 var portalRmCheck = map[string]any{"id": "listed-first", "label": "Listed what it would delete first", "when": "before",
 	"if": `call.tool == "Bash" && call.text matches "^ls\\b"`}
 
-// cleanupConfig is a portal config, hash h1, with one rule-only skill whose rm action has portalRmCheck.
-func cleanupConfig(t *testing.T) string {
-	return configJSON(t, "h1", map[string]any{"name": "cleanup", "kind": "rule", "load": "rule", "status": "on",
-		"rule_text": "List what you delete first.", "actions": []map[string]any{{"id": "rm", "label": "rm -r", "event": "pre-tool",
-			"tool": "Bash", "command_regex": `\brm\s+-\S*r`, "expect": []map[string]any{portalRmCheck}}}})
-}
-
-// A state file a paws before expect hashes wrote: the next check re-applies the same config once, to record its rules'
-// checks (until then no outcome could send their definitions), and the check after that changes nothing.
-func TestAStateFileWithoutExpectHashesReappliesOnce(t *testing.T) {
-	_, srv := syncEnv(t)
-	srv.configHash, srv.config = "h1", cleanupConfig(t)
-	if out := mustRun(t, Sync); !strings.Contains(out, "Config: 1 skill (cleanup) applied.") {
-		t.Fatalf("first sync output:\n%s", out)
-	}
-	recorded := loadPortalState().ExpectHashes
-	if len(recorded) != 1 || recorded["cleanup--rm"] == "" {
-		t.Fatalf("expect hashes %v; want one for cleanup--rm", recorded)
-	}
-	st := loadPortalState()
-	st.ExpectHashes = nil
-	if err := savePortalState(st); err != nil {
-		t.Fatal(err)
-	}
-	if out := mustRun(t, Sync); !strings.Contains(out, "Config: 1 skill (cleanup) applied.") {
-		t.Errorf("the same config wasn't re-applied for a state file without expect hashes; sync output:\n%s", out)
-	}
-	if got := loadPortalState().ExpectHashes; !reflect.DeepEqual(got, recorded) {
-		t.Errorf("expect hashes after the re-apply %v; want %v", got, recorded)
-	}
-	if out := mustRun(t, Sync); strings.Contains(out, "applied") {
-		t.Errorf("a third sync re-applied again; want once only. Output:\n%s", out)
-	}
-}
-
 // gradePortalBlock applies a portal config whose rule has portalRmCheck, lets edit change the rule file paws wrote,
 // then has the rule deny a delete, grades the turn at Stop and syncs: it returns the uploaded outcome. PAWS_HOME is a
 // symlink, and the gate names rule files by their resolved path.
@@ -317,7 +282,10 @@ func gradePortalBlock(t *testing.T, edit func(path string)) map[string]any {
 		t.Fatal(err)
 	}
 	t.Setenv("PAWS_HOME", link)
-	srv.configHash, srv.config = "h1", cleanupConfig(t)
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", map[string]any{"name": "cleanup", "kind": "rule", "load": "rule", "status": "on",
+		"rule_text": "List what you delete first.", "actions": []map[string]any{{"id": "rm", "label": "rm -r", "event": "pre-tool",
+			"tool": "Bash", "command_regex": `\brm\s+-\S*r`, "expect": []map[string]any{portalRmCheck}}}})
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "Config: 1 skill (cleanup) applied.") {
 		t.Fatalf("sync exit %d, output %q", code, out)
 	}

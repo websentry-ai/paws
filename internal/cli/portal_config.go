@@ -58,7 +58,7 @@ type portalState struct {
 	ClashChecked bool `json:"clash_checked,omitempty"`
 	// ExpectHashes are, by rule name, a hash of each portal rule's expect checks as the last applied config wrote
 	// them. An outcome sends its checks' definitions only while its rule still has these (see gradeCalls): a check
-	// the user edited in a portal rule file stays on the laptop. A state file with skills and none re-applies once.
+	// the user edited in a portal rule file stays on the laptop.
 	ExpectHashes map[string]string `json:"expect_hashes,omitempty"`
 }
 
@@ -291,9 +291,6 @@ func portalDrifted(st *portalState, cwd string) bool {
 	loaded := loadedSkillDirs(true, projectRoot(cwd), st.Agents)
 	if !st.ClashChecked && len(st.Skills) > 0 {
 		return true // applied by an older paws, which kept a skill's rules on for a user's own copy of it
-	}
-	if len(st.Skills) > 0 && st.ExpectHashes == nil {
-		return true // applied by a paws that didn't record its rules' checks: until it does, no outcome sends their definitions
 	}
 	for _, name := range st.Clashed {
 		if !samePaths(pack.OwnCopies(loaded, name), st.ClashDirs[name]) {

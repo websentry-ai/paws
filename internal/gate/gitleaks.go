@@ -119,12 +119,13 @@ func redactGitleaks(s string) string {
 // matchView is s with each URL query separator (& and ?) as a space, the same length, so a rule that wants a delimiter
 // after its token also finds one before the next query parameter. Matches index into s unchanged.
 func matchView(s string) string {
-	return strings.Map(func(c rune) rune {
+	b := []byte(s) // bytes, not runes: strings.Map would turn an invalid byte into a 3-byte U+FFFD
+	for i, c := range b {
 		if c == '&' || c == '?' {
-			return ' '
+			b[i] = ' '
 		}
-		return c
-	}, s)
+	}
+	return string(b)
 }
 
 func (r *gitleaksRule) mask(re *regexp.Regexp, s, view string) string {

@@ -96,6 +96,8 @@ func TestRedact(t *testing.T) {
 		{"yaml block scalar in printf with a blank line", `printf 'password: |\n  first-part\n\n  hunter2-after-blank\nother: 1\n' > c.yml`, "hunter2-after-blank", "other: 1"},
 		{"yaml block scalar with a comment on the indicator", "cat > c.yml <<EOF\npassword: | # db\n  hunter2-commented\nother: 1\nEOF", "hunter2-commented", "other: 1"},
 		{"yaml block scalar in printf with a comment", `printf 'password: >- # db\n  hunter2-commented\nother: 1\n' > c.yml`, "hunter2-commented", "other: 1"},
+		{"yaml block scalar with a quoted key", "cat > c.yml <<EOF\n\"password\": |\n  hunter2-quoted-key\nother: 1\nEOF", "hunter2-quoted-key", "other: 1"},
+		{"invalid utf-8 before a token in a query", "curl 'https://x/?a=\xff\xfe&t=dop_v1_" + strings.Repeat("a1b2c3d4", 8) + "&x=1' # api key", "a1b2c3d4a1b2", "&x=1"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

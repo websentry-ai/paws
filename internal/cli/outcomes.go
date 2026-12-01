@@ -3,6 +3,8 @@ package cli
 import (
 	"bufio"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -119,6 +121,7 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 	for _, r := range gate.Collect(cwd).Rules {
 		rules[r.SourcePath+"|"+r.Name] = r
 	}
+	portal := loadPortalState()
 	// One call can be denied by several rules (one deny names every skill): each rule claims its own blocked calls.
 	used := map[string]map[int]bool{}
 	seen := map[string]int{}
@@ -160,6 +163,12 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		res := outcome.GradeWhere(r, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
+		if len(res.Checks) > 0 {
+			rec["check_defs"] = checkDefs(r, res.Checks) // r as it graded them: a later sync may change its checks
+			if portalSent(r, portal) {
+				rec["checks_from_portal"] = true // local only: sync uploads check_defs only with this
+			}
+		}
 		if ran := cmp.Or(res.Retry, res.Other); ran != nil {
 			rec["retry_command"] = gate.DescribeCall(gate.Event{Tool: ran.Tool, Target: ran.Target, Cwd: cwd})
 		}
@@ -176,6 +185,45 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		gate.LogOutcome(rec)
 	}
 	return complete
+}
+
+// checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The
+// portal labels and counts the check's results by it, whichever version of the skill's checks it has. Every outcome
+// record in the audit log keeps it; sync uploads it only from a record marked checks_from_portal (see portalSent).
+type checkDef struct {
+	Label string            `json:"label"`
+	When  string            `json:"when"`
+	If    string            `json:"if,omitempty"`
+	Cases []rule.ExpectCase `json:"cases,omitempty"`
+}
+
+// checkDefs is the definition in r of each check in checks, and of no other.
+func checkDefs(r *rule.Rule, checks map[string]bool) map[string]checkDef {
+	defs := map[string]checkDef{}
+	for _, e := range r.Expect {
+		if _, ok := checks[e.ID]; ok {
+			defs[e.ID] = checkDef{Label: e.Label, When: e.When, If: e.If, Cases: e.Cases}
+		}
+	}
+	return defs
+}
+
+// expectHash fingerprints all of a rule's expect checks: their ids and definitions.
+func expectHash(r *rule.Rule) string {
+	all := map[string]bool{}
+	for _, e := range r.Expect {
+		all[e.ID] = true
+	}
+	b, _ := json.Marshal(checkDefs(r, all)) // a map: its keys marshal sorted
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// portalSent reports whether r is a portal rule whose checks are exactly the ones paws wrote from the portal config,
+// not ones the user edited in its file since: their definitions came from the portal, and may go back to it.
+func portalSent(r *rule.Rule, st portalState) bool {
+	h, ok := st.ExpectHashes[r.Name]
+	return ok && managed(r.SourcePath) && h == expectHash(r)
 }
 
 // gradeLockStale is when a grader's lock is taken over: past the Stop hook's 15 s timeout its holder is gone.

@@ -340,11 +340,39 @@ func TestLoginReadsKeyFromStdin(t *testing.T) {
 	}
 }
 
-// Logging out removes every rule and digest the portal config wrote, and its state.
+// Older builds wrote a digest per load=rule skill. A sync removes it, even when the config hash is the one already
+// applied: the hash did not change on upgrade.
+func TestSyncRemovesAnOldDigest(t *testing.T) {
+	home, srv := syncEnv(t)
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", backupRule(t))
+	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatal("setup sync failed")
+	}
+	old := filepath.Join(home, "portal", "digests", "backup-first.md")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("Make a backup before a big delete.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setState(t, func(st *portalState) { st.LastCheck = time.Time{} })
+	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatal("sync failed")
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the old digest is still there: %v", err)
+	}
+	if got := portalFiles(t, home); len(got) != 1 || got[0] != "backup-first--2.md" {
+		t.Errorf("portal files %v", got)
+	}
+}
+
+// Logging out removes every rule the portal config wrote, and its state.
 func TestLogoutRemovesPortalRules(t *testing.T) {
 	home, srv := syncEnv(t)
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", backupRule())
+	srv.config = configJSON(t, "h1", backupRule(t))
 	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 || len(portalFiles(t, home)) == 0 {
 		t.Fatal("setup: sync wrote no portal rules")
 	}

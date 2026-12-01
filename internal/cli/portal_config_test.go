@@ -14,7 +14,6 @@ import (
 	"testing/fstest"
 
 	"github.com/websentry-ai/paws/internal/pack"
-	"github.com/websentry-ai/paws/internal/rule"
 )
 
 const humanizerRef = "0123456789abcdef0123456789abcdef01234567"
@@ -80,13 +79,14 @@ func humanizerSkill(hash string) map[string]any {
 			"command_regex": `(^|[;&|\n])\s*gh\s+pr\s+create\b`}}}
 }
 
-func backupRule() map[string]any {
-	return map[string]any{"name": "backup-first", "kind": "rule", "load": "rule", "status": "on",
-		"rule_text": "Make a backup before a big delete.",
-		"actions":   []map[string]any{{"id": 2, "label": "DELETE", "event": "pre-tool", "tool": "Bash", "command_regex": `(?i)\bdelete\s+from\b`}}}
+// backupRule is a custom skill: the user's own copy is in place, so its rule goes live.
+func backupRule(t *testing.T) map[string]any {
+	userSkill(t, "backup-first", "Make a backup before a big delete.\n")
+	return map[string]any{"name": "backup-first", "kind": "rule", "load": "full", "status": "on",
+		"actions": []map[string]any{{"id": 2, "label": "DELETE", "event": "pre-tool", "tool": "Bash", "command_regex": `(?i)\bdelete\s+from\b`}}}
 }
 
-// portalFiles lists the rule and digest files under $PAWS_HOME/portal.
+// portalFiles lists the rule files under $PAWS_HOME/portal, and any digest an older build left.
 func portalFiles(t *testing.T, home string) []string {
 	t.Helper()
 	var out []string
@@ -128,13 +128,13 @@ func TestSyncAppliesRemovesAndTurnsOffConfig(t *testing.T) {
 	off := map[string]any{"name": "tdd", "kind": "skill", "load": "full", "status": "off",
 		"actions": []map[string]any{{"id": "t", "label": "x", "event": "pre-tool", "tool": "Bash", "command_regex": "x"}}}
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", humanizerSkill(hash), backupRule(), custom, off)
+	srv.config = configJSON(t, "h1", humanizerSkill(hash), backupRule(t), custom, off)
 
 	code, out := captureStdout(t, func() int { return Sync(nil) })
 	if code != 0 || !strings.Contains(out, "Nothing new to upload.\nConfig: 3 skills (backup-first, house-style, humanizer) applied.\n") {
 		t.Fatalf("sync exit %d, output %q", code, out)
 	}
-	want := "[backup-first--2.md digests/backup-first.md house-style--x----y-fec01a9e.md humanizer--a1.md]"
+	want := "[backup-first--2.md house-style--x----y-fec01a9e.md humanizer--a1.md]"
 	if got := fmt.Sprint(portalFiles(t, home)); got != want {
 		t.Fatalf("portal files %s, want %s", got, want)
 	}
@@ -154,21 +154,21 @@ func TestSyncAppliesRemovesAndTurnsOffConfig(t *testing.T) {
 		t.Errorf("last /sync did not report the applied hash: %s", srv.bodies[len(srv.bodies)-1])
 	}
 
-	// The gate enforces the files at once: a full skill by name, a load=rule skill by its text.
+	// The gate enforces the files at once.
 	if r := deny(t, "gh pr create --title x"); !strings.Contains(r, `"humanizer"`) {
 		t.Errorf("gh pr create should require humanizer, got %q", r)
 	}
-	if r := deny(t, `psql -c "delete from users"`); !strings.Contains(r, "Make a backup before a big delete.") || !strings.Contains(r, "paws digest (backup-first--2)") {
-		t.Errorf("DELETE should deny with the rule text as digest, got %q", r)
+	if r := deny(t, `psql -c "delete from users"`); !strings.Contains(r, `"backup-first"`) {
+		t.Errorf("DELETE should require backup-first, got %q", r)
 	}
 
 	// humanizer and house-style leave the config: their rule files go, backup-first stays.
 	srv.configHash = "h2"
-	srv.config = configJSON(t, "h2", backupRule())
+	srv.config = configJSON(t, "h2", backupRule(t))
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "Config: 1 skill (backup-first) applied.") {
 		t.Fatalf("second sync exit %d, output %q", code, out)
 	}
-	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md digests/backup-first.md]" {
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md]" {
 		t.Errorf("after removal: %s", got)
 	}
 	if deny(t, "gh pr create --title x") != "" {
@@ -240,7 +240,7 @@ func TestSyncRetriesASkillThatWasSkipped(t *testing.T) {
 		return fstest.MapFS{"SKILL.md": {Data: []byte("# humanizer, cut short"), Mode: 0o644}}, nil
 	})
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", humanizerSkill(want), backupRule())
+	srv.config = configJSON(t, "h1", humanizerSkill(want), backupRule(t))
 
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "skipped humanizer") {
 		t.Fatalf("first sync exit %d, output %q", code, out)
@@ -259,7 +259,7 @@ func TestSyncRetriesASkillThatWasSkipped(t *testing.T) {
 	if st := loadPortalState(); st.AppliedHash != "h1" {
 		t.Errorf("applied hash %q, want h1 once every skill is in", st.AppliedHash)
 	}
-	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md digests/backup-first.md humanizer--a1.md]" {
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md humanizer--a1.md]" {
 		t.Errorf("portal files %s", got)
 	}
 	if deny(t, "gh pr create") == "" {
@@ -318,7 +318,7 @@ func TestSyncRepairsSkillsAndRulesDeletedByHand(t *testing.T) {
 	home, srv := syncEnv(t)
 	v1 := fakeUpstream(t, "# humanizer\n")
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", humanizerSkill(v1), backupRule())
+	srv.config = configJSON(t, "h1", humanizerSkill(v1), backupRule(t))
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("first sync exit %d, output %q", code, out)
 	}
@@ -343,7 +343,7 @@ func TestSyncRepairsSkillsAndRulesDeletedByHand(t *testing.T) {
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "applied") {
 		t.Fatalf("sync after deleting a rule file: exit %d, output %q", code, out)
 	}
-	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md digests/backup-first.md humanizer--a1.md]" {
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md humanizer--a1.md]" {
 		t.Errorf("portal files %s", got)
 	}
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 || !strings.Contains(out, "Config: up to date") {
@@ -420,7 +420,7 @@ func TestSyncRetriesAfterAFetchFailure(t *testing.T) {
 	home, srv := syncEnv(t)
 	serveSkills(t, func(context.Context, string) (fs.FS, error) { return nil, errors.New("network down") })
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", humanizerSkill("sha256:"+strings.Repeat("a", 64)), backupRule())
+	srv.config = configJSON(t, "h1", humanizerSkill("sha256:"+strings.Repeat("a", 64)), backupRule(t))
 
 	code, errOut := capture(t, &os.Stderr, func() int {
 		code, _ := captureStdout(t, func() int { return Sync(nil) })
@@ -429,7 +429,7 @@ func TestSyncRetriesAfterAFetchFailure(t *testing.T) {
 	if code != 1 || !strings.Contains(errOut, "network down") {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
-	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md digests/backup-first.md]" {
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[backup-first--2.md]" {
 		t.Errorf("the skills that could apply should: %s", got)
 	}
 	if st := loadPortalState(); st.AppliedHash != "" {
@@ -559,28 +559,12 @@ func TestSyncKeepsActionIDsThatCollideApart(t *testing.T) {
 	}
 }
 
-// A load=rule skill whose text wouldn't fit in a deny is skipped, not written to be cut off.
-func TestSyncSkipsOversizedRuleText(t *testing.T) {
-	home, srv := syncEnv(t)
-	big := backupRule()
-	big["rule_text"] = strings.Repeat("x", rule.MaxDigest)
-	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", big)
-	code, out := captureStdout(t, func() int { return Sync(nil) })
-	if code != 0 || !strings.Contains(out, fmt.Sprintf("skipped backup-first: rule text is %d bytes, over the %d-byte limit", rule.MaxDigest+1, rule.MaxDigest)) {
-		t.Fatalf("sync exit %d, output %q", code, out)
-	}
-	if got := portalFiles(t, home); len(got) != 0 {
-		t.Errorf("portal files %v", got)
-	}
-}
-
 // Skip reasons carry server text (here a bad regex, echoed raw by the regexp error): control
 // characters are dropped before printing.
 func TestSyncStripsControlCharactersFromSkipReasons(t *testing.T) {
 	_, srv := syncEnv(t)
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", map[string]any{"name": "deployer", "kind": "rule", "load": "rule", "status": "on", "rule_text": "r",
+	srv.config = configJSON(t, "h1", map[string]any{"name": "deployer", "kind": "rule", "load": "full", "status": "on",
 		"actions": []map[string]any{{"id": "d", "label": "x", "event": "pre-tool", "tool": "Bash", "command_regex": "(\x1b[2J\nforged line"}}})
 	_, out := captureStdout(t, func() int { return Sync(nil) })
 	if !strings.Contains(out, "skipped deployer: ") || !strings.Contains(out, "forged line") {

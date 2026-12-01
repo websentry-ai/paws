@@ -143,6 +143,7 @@ jobs:
         if: inputs.publish_npm
         working-directory: npm
         # Trusted publishing needs npm 11.5.1 or newer; it also attaches provenance on its own.
+        # Exact version: this step runs with the OIDC token that can publish the package.
         run: |
-          npm install -g npm@^11.5.1
+          npm install -g npm@11.21.2
           npm publish --access public --tag "$NPM_TAG"

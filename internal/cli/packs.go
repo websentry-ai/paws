@@ -245,6 +245,7 @@ func Add(args []string) int {
 		useSkillFiles(api)
 	}
 	t := target(f.project)
+	var wrote []string // the folders add wrote the rules into: the person chose these
 	for _, name := range f.args {
 		packName, bindings, picks, err := pack.Resolve(c, name, f.picks, askPick)
 		if err != nil {
@@ -260,6 +261,7 @@ func Add(args []string) int {
 			fmt.Fprintf(os.Stderr, "paws: %s\n", clashNote(c.Skill, c.Dirs, "install it or turn on its "+count(len(c.Bindings), "rule"),
 				fmt.Sprintf("run `%s add %s%s` again", cliName, map[bool]string{true: "--project ", false: ""}[f.project], name)))
 		}
+		wrote = append(wrote, gate.RealPath(pack.InstallDir(t, res.Pack)))
 		fmt.Printf("Added %s: %s\n", bold(res.Pack), count(len(res.Bindings), "rule"))
 		fmt.Printf("  %-12s %s\n", "rules", tilde(pack.InstallDir(t, res.Pack)))
 		for _, s := range res.Installed {
@@ -280,7 +282,10 @@ func Add(args []string) int {
 		root := gate.TrustRootAt(cwd)
 		switch {
 		case byPerson():
-			trustHere(root)
+			// The rules add wrote need no question; any others the repo has are listed and asked about.
+			trustOnSetup(root, func(p string) bool {
+				return slices.ContainsFunc(wrote, func(d string) bool { return strings.HasPrefix(gate.RealPath(p), d+string(filepath.Separator)) })
+			})
 		case !gate.LoadTrusted().Has(root):
 			fmt.Printf("\nThis repo's rules, these included, are off until you trust it: run `%s trust` in your terminal.\n", cliName)
 		}

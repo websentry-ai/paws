@@ -57,20 +57,50 @@ func Trust(args []string) int {
 		return 0
 	}
 	// Every rule the trust turns on, in every .paws folder of the repo: not only the ones in scope here.
-	var repos []gate.OffRepo
-	for _, r := range roots {
-		o, ok := gate.RootRules(r)
-		if !ok {
-			fmt.Fprintf(os.Stderr, "paws: %s has more than %d folders, too many to list every rule in its .paws folders; nothing trusted.\n", printable(tilde(r)), gate.MaxTrustDirs)
-			return 1
-		}
-		repos = append(repos, o)
+	n, err := trustListing(roots, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "paws: %v; nothing trusted.\n", err)
+		return 1
 	}
-	for _, o := range repos {
+	if n == 0 {
+		fmt.Printf("%s has no rules in .paws/ yet.\n\n", printable(tilde(roots[0])))
+	}
+	yes, err := askTrust()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "paws: no answer; nothing trusted.")
+		return 1
+	}
+	if !yes {
+		fmt.Println("Nothing trusted.")
+		return 0
+	}
+	if err := setTrust(roots, true); err != nil {
+		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
+		return 1
+	}
+	for _, r := range roots {
+		fmt.Printf("Trusted %s: its rules in .paws/ run from the next tool call.\n", printable(tilde(r)))
+	}
+	return 0
+}
+
+// trustListing prints every rule that trusting roots turns on, but those chosen says the person just chose, and
+// returns how many rule files it printed. It fails when a repo has too many folders to list every rule.
+func trustListing(roots []string, chosen func(path string) bool) (int, error) {
+	total := 0
+	for _, root := range roots {
+		o, ok := gate.RootRules(root)
+		if !ok {
+			return total, fmt.Errorf("%s has more than %d folders, too many to list every rule in its .paws folders", printable(tilde(root)), gate.MaxTrustDirs)
+		}
+		if chosen != nil {
+			o.Rules = slices.DeleteFunc(o.Rules, func(r *rule.Rule) bool { return chosen(r.SourcePath) })
+			o.Errs = slices.DeleteFunc(o.Errs, func(fe gate.FileError) bool { return chosen(fe.Path) })
+		}
 		if o.Files() == 0 {
-			fmt.Printf("%s has no rules in .paws/ yet.\n\n", printable(tilde(o.Root)))
 			continue
 		}
+		total += o.Files()
 		fmt.Printf("%s has %s in .paws/ that paws runs only once you trust this repo:\n", printable(tilde(o.Root)), count(o.Files(), "rule"))
 		for _, r := range o.Rules {
 			fmt.Println()
@@ -83,27 +113,51 @@ func Trust(args []string) int {
 		}
 		fmt.Println()
 	}
+	return total, nil
+}
+
+// askTrust says what trust does and asks y/N on stdin; err when no answer comes.
+func askTrust() (bool, error) {
 	fmt.Println("A trusted repo's rules can block the agent's tool calls and add text to its context. Later changes to")
 	fmt.Println("them run without asking again; `" + cliName + " untrust` turns them off.")
 	fmt.Print("\nTrust this repo's rules? [y/N] ")
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && line == "" {
 		fmt.Println()
-		fmt.Fprintln(os.Stderr, "paws: no answer; nothing trusted.")
-		return 1
+		return false, err
 	}
-	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-		fmt.Println("Nothing trusted.")
-		return 0
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes", nil
+}
+
+// trustOnSetup trusts root for a person setting paws up in it (init, add --project): at once when the repo has no
+// rules but those the person just chose (chosen, may be nil), else after the same listing and y/N as trust. On no,
+// or a repo too big to list, the rules stay off and it says how to trust them later.
+func trustOnSetup(root string, chosen func(path string) bool) {
+	if gate.LoadTrusted().Has(root) {
+		return
 	}
-	if err := setTrust(roots, true); err != nil {
+	fmt.Println()
+	n, err := trustListing([]string{root}, chosen)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
-		return 1
 	}
-	for _, r := range roots {
-		fmt.Printf("Trusted %s: its rules in .paws/ run from the next tool call.\n", printable(tilde(r)))
+	if n > 0 && err == nil {
+		yes, aerr := askTrust()
+		err = aerr
+		if aerr == nil && !yes {
+			err = errCancelled
+		}
 	}
-	return 0
+	if err != nil {
+		fmt.Printf("This repo's rules stay off until you trust it: run `%s trust` in your terminal.\n", cliName)
+		return
+	}
+	if err := setTrust([]string{root}, true); err != nil {
+		fmt.Fprintf(os.Stderr, "paws: trust %s: %v\n", tilde(root), err)
+		return
+	}
+	fmt.Printf("Trusted this repo's own rules (.paws/ in %s). `%s untrust` turns them off.\n", printable(tilde(root)), cliName)
 }
 
 // Untrust is `paws untrust [path]`: turn the repo's own rules off again.
@@ -208,9 +262,34 @@ func describeRule(r *rule.Rule, root string) []string {
 		lines = append(lines, "  message: "+printable(strings.ReplaceAll(r.Action.Message, "\n", " ")))
 	}
 	if r.Action.OnMiss == rule.OnMissDigest {
-		lines = append(lines, "  digest:  "+printable(r.Action.Digest)+" (its text rides in the deny)")
+		lines = append(lines, "  digest:  "+printable(r.Action.Digest)+" (a deny hands the agent this text in place of the deny message):")
+		text, problem := gate.Digest(r)
+		switch {
+		case problem != "":
+			lines = append(lines, "    ! can't be used now ("+printable(problem)+"); the deny names the skill until it can")
+		default:
+			shown, cut := capRunes(text, maxDigestShown)
+			for _, l := range strings.Split(shown, "\n") {
+				lines = append(lines, "    | "+printable(l))
+			}
+			if cut > 0 {
+				lines = append(lines, fmt.Sprintf("    ... %d more characters not shown; the agent gets them all (%s)", cut, printable(relTo(filepath.Dir(r.SourcePath), filepath.Join(filepath.Dir(r.SourcePath), r.Action.Digest)))))
+			}
+		}
 	}
 	return lines
+}
+
+// maxDigestShown is how much of a digest trust prints.
+const maxDigestShown = 2000
+
+// capRunes is s cut to max runes, and how many runes were cut.
+func capRunes(s string, max int) (string, int) {
+	r := []rune(s)
+	if len(r) <= max {
+		return s, 0
+	}
+	return string(r[:max]), len(r) - max
 }
 
 // relTo is p relative to root when it is inside it, else p with ~.

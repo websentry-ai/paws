@@ -235,6 +235,10 @@ func loadDigest(r *rule.Rule) (string, string) {
 	return strings.TrimSpace(string(data)), ""
 }
 
+// Digest is r's on_miss digest as a deny hands it to the agent, or "" and why it can't be used ("" and "" when r has
+// none).
+func Digest(r *rule.Rule) (text, problem string) { return loadDigest(r) }
+
 // DigestProblem says why r's on_miss digest can't be used, or "" when it can (or r has none).
 // The gate then falls back to naming the skill; explain shows this so the fallback isn't silent.
 func DigestProblem(r *rule.Rule) string {

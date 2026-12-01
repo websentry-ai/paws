@@ -135,7 +135,7 @@ paws: this repo has 3 rules that are off until you trust it. Run `unbound-paws t
 ```
 
 ```bash
-unbound-paws trust            # list this repo's rules (name, event, matcher, action, messages), then ask y/N
+unbound-paws trust            # list this repo's rules (name, event, matcher, action, messages, digest text), ask y/N
 unbound-paws trust ../other   # another repo
 unbound-paws untrust          # turn them off again
 unbound-paws explain ls       # lists rules that are off under "off until you trust"
@@ -146,7 +146,8 @@ home folder that is itself a git repo), kept in
 `~/.paws/trusted.json` (0600). `trust` lists the rules of every `.paws/` folder in the repo, since trusting the repo
 turns them all on. paws never loads a `.paws/` whose real path is in `.git` or under `node_modules`. Once you trust a repo, later edits to its rules run without asking again, as with
 Claude Code's folder trust: review rule changes like any other code you pull. `unbound-paws init` and
-`unbound-paws add --project` in a terminal trust the repo you run them in, since you are setting paws up there;
+`unbound-paws add --project` in a terminal trust the repo you run them in, since you are setting paws up there.
+When the repo already has rules (other than the ones `add` just wrote), they list them and ask first, as `trust` does;
 `init --global` trusts nothing. Without a terminal, `add --project` says the rules it added are off until you trust.
 
 The limits: `trust` refuses to run without a terminal or inside an agent's command (`CLAUDECODE`, or Codex's

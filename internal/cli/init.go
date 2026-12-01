@@ -52,28 +52,16 @@ func Init(args []string) int {
 }
 
 // initTrust trusts the repo's own rules when a person sets paws up for this repo in a terminal: they chose to gate
-// it here. A global init, or one an agent runs, trusts nothing.
+// it here. Rules the repo already has are listed first, and trusted only on a yes. A global init, or one an agent
+// runs, trusts nothing.
 func initTrust(targets []initTarget) {
 	cwd, _ := os.Getwd()
 	root := projectRoot(cwd)
 	if byPerson() && slices.ContainsFunc(targets, func(t initTarget) bool {
 		return filepath.Clean(t.path) == filepath.Clean(t.a.HookFile(false, root))
 	}) {
-		trustHere(gate.TrustRootAt(cwd))
+		trustOnSetup(gate.TrustRootAt(cwd), nil)
 	}
-}
-
-// trustHere trusts the repo at root (a trust root, see gate.TrustRootAt) for the person who set paws up in it, and
-// says so; nothing when it is trusted.
-func trustHere(real string) {
-	if gate.LoadTrusted().Has(real) {
-		return
-	}
-	if err := setTrust([]string{real}, true); err != nil {
-		fmt.Fprintf(os.Stderr, "paws: trust %s: %v\n", tilde(real), err)
-		return
-	}
-	fmt.Printf("\nTrusted this repo's own rules (.paws/ in %s). `%s untrust` turns them off.\n", printable(tilde(real)), cliName)
 }
 
 // initDone is what one harness's init did, for the notes Init prints once at the end.

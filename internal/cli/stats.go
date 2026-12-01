@@ -64,6 +64,8 @@ type auditRecord struct {
 	RetryCommand string `json:"retry_command"`
 	// The blocked deny's at, to the nanosecond (local only).
 	BlockedExact string `json:"blocked_exact"`
+	// Each graded check's definition, by id, as the rule that graded it had it; older records have none.
+	CheckDefs map[string]checkDef `json:"check_defs"`
 }
 
 // summarize reads audit records in order (rotated file first) and counts them.

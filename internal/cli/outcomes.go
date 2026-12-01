@@ -160,6 +160,9 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		res := outcome.GradeWhere(r, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
+		if len(res.Checks) > 0 {
+			rec["check_defs"] = checkDefs(r, res.Checks) // r as it graded them: a later sync may change its checks
+		}
 		if ran := cmp.Or(res.Retry, res.Other); ran != nil {
 			rec["retry_command"] = gate.DescribeCall(gate.Event{Tool: ran.Tool, Target: ran.Target, Cwd: cwd})
 		}
@@ -176,6 +179,26 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		gate.LogOutcome(rec)
 	}
 	return complete
+}
+
+// checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The
+// portal labels and counts the check's results by it, whichever version of the skill's checks it has.
+type checkDef struct {
+	Label string            `json:"label"`
+	When  string            `json:"when"`
+	If    string            `json:"if,omitempty"`
+	Cases []rule.ExpectCase `json:"cases,omitempty"`
+}
+
+// checkDefs is the definition in r of each check in checks, and of no other.
+func checkDefs(r *rule.Rule, checks map[string]bool) map[string]checkDef {
+	defs := map[string]checkDef{}
+	for _, e := range r.Expect {
+		if _, ok := checks[e.ID]; ok {
+			defs[e.ID] = checkDef{Label: e.Label, When: e.When, If: e.If, Cases: e.Cases}
+		}
+	}
+	return defs
 }
 
 // gradeLockStale is when a grader's lock is taken over: past the Stop hook's 15 s timeout its holder is gone.

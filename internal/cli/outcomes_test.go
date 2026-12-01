@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,20 @@ func denyAt(t *testing.T, home string, at time.Time) {
 func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 	home, srv := syncEnv(t)
 	cwd, _ := os.Getwd()
-	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	// Two checks with cases: one whose case fits the retry, and one none of whose cases does (left out of the grade).
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule+`  - id: scoped
+    label: Deleted only the build folder
+    when: retry
+    cases:
+      - match: call.tool == "Bash"
+        if: call.text matches "build"
+  - id: by-mcp
+    label: Deleted through the files server
+    when: retry
+    cases:
+      - match: call.tool startsWith "mcp__files__"
+        if: "true"
+`)
 	// A second rule on the same call: one deny names both skills, and each rule's block is graded.
 	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-audit.md"), "name: rm-audit\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: '\\brm\\s'\naction:\n  type: require-skill\n  skill: audit-trail\n")
 	transcript := filepath.Join(t.TempDir(), "sess-o.jsonl")
@@ -143,6 +157,19 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 	if o["retry_command"] != "rm -rf build" {
 		t.Errorf("retry_command %v; want the command Claude ran after the block", o["retry_command"])
 	}
+	// The definitions of exactly the graded checks, as the rule had them: no id, and no empty if or cases.
+	wantDefs := map[string]any{
+		"listed-first": map[string]any{"label": "Listed what it would delete first", "when": "before",
+			"if": `call.tool == "Bash" && call.text matches "^(ls|du|stat)\\b"`},
+		"scoped": map[string]any{"label": "Deleted only the build folder", "when": "retry",
+			"cases": []any{map[string]any{"match": `call.tool == "Bash"`, "if": `call.text matches "build"`}}},
+	}
+	if !reflect.DeepEqual(o["check_defs"], wantDefs) {
+		t.Errorf("check_defs %v; want %v", o["check_defs"], wantDefs)
+	}
+	if _, ok := byRule["rm-audit"]["check_defs"]; ok {
+		t.Errorf("the block graded by no check has check_defs: %v", byRule["rm-audit"])
+	}
 
 	// Sync uploads it (the Stop hook may already have): the outcome, the checks and the retry command.
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
@@ -167,6 +194,34 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 		if r["retry_command"] != "rm -rf build" {
 			t.Errorf("uploaded outcome %v; want retry_command %q", r, "rm -rf build")
 		}
+		_, hasDefs := r["check_defs"]
+		if r["skill"] == "coreutils" && !reflect.DeepEqual(r["check_defs"], wantDefs) || r["skill"] == "audit-trail" && hasDefs {
+			t.Errorf("uploaded outcome %v; want the check_defs of its checks, and none without checks", r)
+		}
+	}
+}
+
+// An outcome graded by an older paws has no check_defs: it still uploads, with its checks and without the field.
+func TestAnOutcomeWithoutCheckDefsStillSyncs(t *testing.T) {
+	home, srv := syncEnv(t)
+	appendLines(t, filepath.Join(home, "audit.log"),
+		`{"v":2,"ts":"2026-11-20T10:00:09Z","event":"outcome","rule":"rm-gate","outcome":"fixed","checks":{"listed-first":true},"session":"s","skill":"coreutils","tool":"Bash","blocked_at":"2026-11-20T10:00:00Z"}`)
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync exit %d: %s", code, out)
+	}
+	var sent []map[string]any
+	for _, body := range srv.bodies {
+		var b struct {
+			Records []map[string]any `json:"records"`
+		}
+		json.Unmarshal([]byte(body), &b)
+		sent = append(sent, b.Records...)
+	}
+	if len(sent) != 1 || sent[0]["outcome"] != "fixed" || !reflect.DeepEqual(sent[0]["checks"], map[string]any{"listed-first": true}) {
+		t.Fatalf("uploaded %v; want the old outcome with its checks", sent)
+	}
+	if _, ok := sent[0]["check_defs"]; ok {
+		t.Errorf("uploaded %v; want no check_defs for a record that has none", sent[0])
 	}
 }
 

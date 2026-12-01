@@ -6,17 +6,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // Result is the rules in scope, plus per-file parse errors, per-file warnings (rules that loaded but
-// carry unknown keys) and the .paws dirs consulted (nearest-first).
+// carry unknown keys) and the .paws dirs consulted (nearest-first). Off are the repos in scope whose own rules are
+// off until the user trusts them: their rules, errors and warnings are in none of the other fields.
 type Result struct {
 	Rules []*rule.Rule
 	Errs  []FileError
 	Warns []FileError
 	Dirs  []string
+	Off   []OffRepo
 }
 
 type FileError struct {
@@ -37,14 +40,51 @@ func UserDir() string {
 	return filepath.Join(home, ".paws")
 }
 
-// Collect gathers rules from every .paws dir in scope for cwd, up to the repo root (or $HOME), plus UserDir.
+// Collect gathers rules from every .paws dir in scope for cwd, up to the repo root (or $HOME), plus UserDir. A repo's
+// own .paws dirs load only when the user trusts the repo (see TrustRoot); the rest go to Off.
 func Collect(cwd string) Result {
 	var res Result
+	user := UserDir()
+	gitRoot := ""
+	if b := scopeBoundary(cwd); hasGit(b) {
+		gitRoot = b
+	}
+	var trusted *Trusted
 	for _, dir := range pawsDirs(cwd) {
 		res.Dirs = append(res.Dirs, dir)
-		loadDir(dir, &res)
+		if dir == user {
+			loadDir(dir, &res)
+			continue
+		}
+		if trusted == nil {
+			t := LoadTrusted()
+			trusted = &t
+		}
+		root := TrustRoot(dir, gitRoot)
+		if trusted.Has(root) {
+			loadDir(dir, &res)
+			continue
+		}
+		var off Result
+		loadDir(dir, &off)
+		i := slices.IndexFunc(res.Off, func(o OffRepo) bool { return o.Root == root })
+		if i < 0 {
+			res.Off = append(res.Off, OffRepo{Root: root})
+			i = len(res.Off) - 1
+		}
+		res.Off[i].Rules = append(res.Off[i].Rules, off.Rules...)
+		res.Off[i].Errs = append(res.Off[i].Errs, off.Errs...)
 	}
 	return res
+}
+
+// OffRules is how many rule files are off in res.Off.
+func (res Result) OffRules() int {
+	n := 0
+	for _, o := range res.Off {
+		n += o.Files()
+	}
+	return n
 }
 
 func pawsDirs(cwd string) []string {
@@ -71,20 +111,7 @@ func pawsDirs(cwd string) []string {
 		addDir(p)
 	}
 
-	// Without a repo root or $HOME as an ancestor, trust only cwd itself —
-	// never shared parents like /tmp or /.
-	boundary := cwd
-	for cur := cwd; ; {
-		if hasGit(cur) || cur == home {
-			boundary = cur
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
+	boundary := scopeBoundary(cwd)
 	for cur := cwd; ; {
 		add(cur)
 		if cur == boundary {
@@ -100,6 +127,22 @@ func pawsDirs(cwd string) []string {
 		addDir(user)
 	}
 	return dirs
+}
+
+// scopeBoundary is the farthest folder whose .paws applies at cwd: the repo root, else $HOME. Without a repo root or
+// $HOME as an ancestor, only cwd itself — never shared parents like /tmp or /.
+func scopeBoundary(cwd string) string {
+	home, _ := os.UserHomeDir()
+	for cur := cwd; ; {
+		if hasGit(cur) || cur == home {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cwd
+		}
+		cur = parent
+	}
 }
 
 func hasGit(dir string) bool {

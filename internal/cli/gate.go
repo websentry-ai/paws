@@ -99,6 +99,9 @@ func GateFor(args []string) (code int) {
 	}
 	res := gate.Collect(h.Cwd)
 	d := gate.DecideAll(h.Calls, res.Rules)
+	if h.Event == "PreToolUse" && slices.ContainsFunc(h.Calls, func(c gate.Event) bool { return c.Tool == "Bash" && runsTrust(c.Target) }) {
+		d = gate.Decision{Verdict: gate.Deny, Reason: trustReason} // only the user turns a repo's rules on
+	}
 	var problems []string
 	if n := len(res.Errs); n > 0 {
 		problems = append(problems, fmt.Sprintf("%d rule file(s) failed to parse", n))
@@ -111,6 +114,10 @@ func GateFor(args []string) (code int) {
 		notice = "paws: " + strings.Join(problems, ", ") + " (run `unbound-paws explain` for details)"
 	}
 	if h.Event == "SessionStart" {
+		// A repo's own rules that are off until the user trusts it: once a session, never per tool call.
+		if off := offNotice(res); off != "" {
+			notice = strings.TrimPrefix(notice+"\n", "\n") + off
+		}
 		// A portal skill paws left out because the user has their own: say so where the user looks, once a session.
 		for _, c := range loadPortalState().Clashes {
 			notice = strings.TrimPrefix(notice+"\n", "\n") + "paws: " + c

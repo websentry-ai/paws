@@ -32,6 +32,10 @@ func run(args []string) int {
 		return cli.Skill(args[1:])
 	case "explain":
 		return cli.Explain(args[1:])
+	case "trust":
+		return cli.Trust(args[1:])
+	case "untrust":
+		return cli.Untrust(args[1:])
 	case "validate":
 		return cli.Validate(args[1:])
 	case "add":
@@ -84,6 +88,9 @@ Usage:
                                                          Remove only the hook from that file (--agent codex implies it).
   unbound-paws skill [--agent codex] [--global | --settings <path>]
                                                          Install or reinstall the paws skill (the agent writes rules with it).
+  unbound-paws trust [path]                              Show this repo's own .paws rules and turn them on once you
+                                                         confirm (in a terminal only). Until then they don't run.
+  unbound-paws untrust [path]                            Turn this repo's own .paws rules off again.
   unbound-paws explain [--tool T] [--event E] <command>  Dry-run: show matching rules and the decision.
   echo '<event json>' | unbound-paws explain -           Dry-run a full event JSON.
   unbound-paws add [--project] [--pick g=o] <pack|cat/binding>...
@@ -107,7 +114,8 @@ Usage:
   unbound-paws version                                   Print version.
 
 Rules are .paws/**/*.md files; paws reads every .paws/ from the working
-directory up to the repo root (or $HOME if no repo), plus ~/.paws.
+directory up to the repo root (or $HOME if no repo), plus ~/.paws. A repo's
+own .paws/ rules run only after you trust the repo (unbound-paws trust).
 
 The catalog is on the paws server: add and search ask it, and every skill is
 downloaded from it and checked against its content hash. Nothing about your

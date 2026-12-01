@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +27,7 @@ func TestGateFailsOpen(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			cmd := exec.Command(bin, "gate")
-			cmd.Env = append(os.Environ(), "HOME="+home)
+			cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
 			cmd.Stdin = bytes.NewReader([]byte(c.stdin))
 			var stdout bytes.Buffer
 			cmd.Stdout = &stdout
@@ -46,11 +47,12 @@ func TestGateDeniesAnUnloadedSkill(t *testing.T) {
 	repo := t.TempDir()
 	mustMkdirAll(t, filepath.Join(repo, ".git"))
 	mustMkdirAll(t, filepath.Join(repo, ".paws"))
+	trustRepo(t, home, repo)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "rm.md"),
 		"---\nname: rm-skill\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: require-skill\n  skill: s\n---\n")
 
 	cmd := exec.Command(bin, "gate")
-	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
 	cmd.Stdin = bytes.NewReader([]byte(`{"cwd":"` + repo + `","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`))
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -70,6 +72,7 @@ func TestGateSkipsRemovedActionRules(t *testing.T) {
 	repo := t.TempDir()
 	mustMkdirAll(t, filepath.Join(repo, ".git"))
 	mustMkdirAll(t, filepath.Join(repo, ".paws"))
+	trustRepo(t, home, repo)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "old-block.md"),
 		"---\nname: old-block\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: block\n---\n")
 	mustWriteFile(t, filepath.Join(repo, ".paws", "old-prompt.md"),
@@ -78,7 +81,7 @@ func TestGateSkipsRemovedActionRules(t *testing.T) {
 	run := func(stdin string) string {
 		t.Helper()
 		cmd := exec.Command(bin, "gate")
-		cmd.Env = append(os.Environ(), "HOME="+home)
+		cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
 		cmd.Stdin = bytes.NewReader([]byte(stdin))
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
@@ -112,6 +115,7 @@ func TestGateSkillUnlockOverTheWire(t *testing.T) {
 	repo := t.TempDir()
 	mustMkdirAll(t, filepath.Join(repo, ".git"))
 	mustMkdirAll(t, filepath.Join(repo, ".paws"))
+	trustRepo(t, home, repo)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "release.md"),
 		"---\nname: release-gate\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^echo release-\naction:\n  type: require-skill\n  skill: release-checklist\n---\n")
 
@@ -137,7 +141,7 @@ func TestGateSkillUnlockOverTheWire(t *testing.T) {
 			in := `{"cwd":"` + repo + `","transcript_path":"` + c.transcript +
 				`","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo release-1.2.0"}}`
 			cmd := exec.Command(bin, "gate")
-			cmd.Env = append(os.Environ(), "HOME="+home)
+			cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
 			cmd.Stdin = bytes.NewReader([]byte(in))
 			var stdout bytes.Buffer
 			cmd.Stdout = &stdout
@@ -150,6 +154,18 @@ func TestGateSkillUnlockOverTheWire(t *testing.T) {
 			}
 		})
 	}
+}
+
+// trustRepo trusts repo's own rules for the user at home, as `paws trust` run there would.
+func trustRepo(t *testing.T, home, repo string) {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(map[string][]string{"repos": {real}})
+	mustMkdirAll(t, filepath.Join(home, ".paws"))
+	mustWriteFile(t, filepath.Join(home, ".paws", "trusted.json"), string(data))
 }
 
 func buildPaws(t *testing.T) string {

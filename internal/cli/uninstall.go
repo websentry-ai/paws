@@ -628,7 +628,12 @@ func requiredSkills() map[string]bool {
 	cwd, _ := os.Getwd()
 	need := map[string]bool{}
 	collect := func(dir string) {
-		for _, r := range gate.Collect(dir).Rules {
+		res := gate.Collect(dir)
+		rules := res.Rules
+		for _, o := range res.Off { // a repo's rules that are off until it is trusted still need their skills then
+			rules = append(rules, o.Rules...)
+		}
+		for _, r := range rules {
 			if r.Action.Skill != "" {
 				need[r.Action.Skill] = true
 			}

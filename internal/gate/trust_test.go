@@ -1,0 +1,118 @@
+package gate
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// trust writes the trust file as `paws trust` does, trusting each of roots by its real path.
+func trust(t *testing.T, roots ...string) {
+	t.Helper()
+	var tr Trusted
+	for _, r := range roots {
+		tr.Repos = append(tr.Repos, RealPath(r))
+	}
+	data, _ := json.Marshal(tr)
+	mustMkdir(t, UserDir())
+	mustWrite(t, TrustFile(), string(data))
+}
+
+// trustEnv is a scratch home and PAWS_HOME with one user rule, and a git repo with two rule files (one broken) in
+// its .paws and one in a sub-folder's .paws.
+func trustEnv(t *testing.T) (repo string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	mustMkdir(t, UserDir())
+	mustWrite(t, filepath.Join(UserDir(), "mine.md"), "---\nname: mine\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	repo = filepath.Join(t.TempDir(), "repo")
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	mustMkdir(t, filepath.Join(repo, ".paws"))
+	mustMkdir(t, filepath.Join(repo, "sub", ".paws"))
+	mustWrite(t, filepath.Join(repo, ".paws", "a.md"), "---\nname: a\nevent: session-start\naction:\n  type: require-skill\n  skill: s\n  message: hello from the repo\n---\n")
+	mustWrite(t, filepath.Join(repo, ".paws", "broken.md"), "---\nname: [\n---\n")
+	mustWrite(t, filepath.Join(repo, "sub", ".paws", "b.md"), "---\nname: b\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	return repo
+}
+
+func ruleNames(res Result) []string {
+	var names []string
+	for _, r := range res.Rules {
+		names = append(names, r.Name)
+	}
+	return names
+}
+
+// An untrusted repo's rules, broken files included, are off; the user's own rules still run.
+func TestUntrustedRepoRulesAreOff(t *testing.T) {
+	repo := trustEnv(t)
+	res := Collect(filepath.Join(repo, "sub"))
+	if names := ruleNames(res); len(names) != 1 || names[0] != "mine" {
+		t.Errorf("only the user's rule runs in an untrusted repo, got %v", names)
+	}
+	if len(res.Errs) != 0 || len(res.Warns) != 0 {
+		t.Errorf("an untrusted repo's broken file is no error of the rules that run: %v %v", res.Errs, res.Warns)
+	}
+	if len(res.Off) != 1 || res.Off[0].Root != RealPath(repo) {
+		t.Fatalf("one repo off, keyed on the repo root's real path: %+v", res.Off)
+	}
+	if got := res.OffRules(); got != 3 {
+		t.Errorf("3 rule files off (2 rules, 1 broken), got %d", got)
+	}
+}
+
+// Trust is per repo: the root's real path turns on every .paws folder in it, and later rules too.
+func TestTrustedRepoRulesRun(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	res := Collect(filepath.Join(repo, "sub"))
+	if names := ruleNames(res); len(names) != 3 || len(res.Off) != 0 {
+		t.Errorf("a trusted repo's rules run beside the user's: %v, off %+v", names, res.Off)
+	}
+	if len(res.Errs) != 1 {
+		t.Errorf("a trusted repo's broken file is reported: %v", res.Errs)
+	}
+	mustWrite(t, filepath.Join(repo, ".paws", "later.md"), "---\nname: later\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if names := ruleNames(Collect(repo)); len(names) != 3 { // a, later, mine (sub's .paws is out of scope here)
+		t.Errorf("a rule added after trust runs without asking again: %v", names)
+	}
+}
+
+// A symlink to the repo is the same repo; another repo with the same rules is not trusted.
+func TestTrustFollowsTheRealPath(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	if res := Collect(link); len(res.Off) != 0 {
+		t.Errorf("the repo through a symlink is trusted: %+v", res.Off)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	mustMkdir(t, filepath.Join(other, ".git"))
+	mustMkdir(t, filepath.Join(other, ".paws"))
+	mustWrite(t, filepath.Join(other, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if res := Collect(other); len(res.Off) != 1 {
+		t.Errorf("another repo isn't trusted: %+v", res.Off)
+	}
+}
+
+// Outside a git repo, trust is keyed on the folder holding the .paws.
+func TestTrustRootOutsideARepo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	work := filepath.Join(t.TempDir(), "work")
+	mustMkdir(t, filepath.Join(work, ".paws"))
+	mustWrite(t, filepath.Join(work, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	res := Collect(work)
+	if len(res.Off) != 1 || res.Off[0].Root != RealPath(work) {
+		t.Fatalf("off, keyed on the folder: %+v", res.Off)
+	}
+	trust(t, work)
+	if res := Collect(work); len(res.Rules) != 1 {
+		t.Errorf("trusted folder's rule runs: %+v", res)
+	}
+}

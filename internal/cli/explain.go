@@ -78,20 +78,20 @@ func Explain(args []string) int {
 	ev := hook.ToEvent(in)
 
 	fmt.Printf("event : %s\ntool  : %s\ninput : %s\n.paws : %s\n",
-		in.HookEventName, in.ToolName, ev.Target, strings.Join(tildeAll(res.Dirs), ", "))
+		in.HookEventName, printable(in.ToolName), printable(ev.Target), printable(strings.Join(tildeAll(res.Dirs), ", ")))
 	if len(res.Dirs) == 0 {
 		fmt.Println("        (none found — no .paws directory in scope)")
 	}
 	for _, fe := range res.Errs {
-		fmt.Printf("  ! skipped %s: %v\n", fe.Path, fe.Err)
+		fmt.Printf("  ! skipped %s: %s\n", printable(fe.Path), printableLines(fe.Err.Error()))
 	}
 	for _, fe := range res.Warns {
-		fmt.Printf("  ! problem in %s (ignored): %s\n", fe.Path, oneLine(fe.Err))
+		fmt.Printf("  ! problem in %s (ignored): %s\n", printable(fe.Path), printable(oneLine(fe.Err)))
 	}
 	seen := map[string]string{}
 	for _, r := range res.Rules {
 		if first, ok := seen[r.Name]; ok {
-			fmt.Printf("  ! two rules named %q (%s, %s): both apply, but the audit log and fire counts can't tell them apart\n", r.Name, first, r.SourcePath)
+			fmt.Printf("  ! two rules named %q (%s, %s): both apply, but the audit log and fire counts can't tell them apart\n", r.Name, printable(first), printable(r.SourcePath))
 		} else {
 			seen[r.Name] = r.SourcePath
 		}
@@ -103,10 +103,10 @@ func Explain(args []string) int {
 		if gate.Applies(r, ev) {
 			mark = "→ "
 		}
-		fmt.Printf("  %s%-24s event=%-12s action=%-14s %s\n", mark, r.Name, r.Event, r.Action.Type, tilde(r.SourcePath))
+		fmt.Printf("  %s%-24s event=%-12s action=%-14s %s\n", mark, printable(r.Name), printable(r.Event), printable(r.Action.Type), printable(tilde(r.SourcePath)))
 		if mark == "→ " {
 			if p := gate.DigestProblem(r); p != "" {
-				fmt.Printf("      ! digest not used, the deny names the skill instead: %s\n", p)
+				fmt.Printf("      ! digest not used, the deny names the skill instead: %s\n", printable(p))
 			}
 			if ev.Tool != "" && len(r.Expect) > 0 {
 				printChecks(r.Expect, hook.CallOf(in.ToolName, in.ToolInput).Env())
@@ -115,6 +115,15 @@ func Explain(args []string) int {
 	}
 	if len(res.Rules) == 0 {
 		fmt.Println("  (no rules loaded)")
+	}
+	for _, o := range res.Off {
+		fmt.Printf("\noff until you trust %s (run `%s trust`):\n", printable(tilde(o.Root)), cliName)
+		for _, r := range o.Rules {
+			fmt.Printf("    %-24s event=%-12s action=%-14s %s\n", printable(r.Name), printable(r.Event), printable(r.Action.Type), printable(tilde(r.SourcePath)))
+		}
+		for _, fe := range o.Errs {
+			fmt.Printf("    ! %s doesn't parse\n", printable(tilde(fe.Path)))
+		}
 	}
 	if ev.Tool != "" {
 		printCountsToward(res.Rules, ev, hook.CallOf(in.ToolName, in.ToolInput).Env())
@@ -153,7 +162,7 @@ func printChecks(checks []rule.Expect, call map[string]any) {
 		default:
 			got = "this call doesn't count (before)"
 		}
-		fmt.Printf("        %-20s %s\n", checks[i].ID, got)
+		fmt.Printf("        %-20s %s\n", printable(checks[i].ID), got)
 	}
 }
 
@@ -173,7 +182,7 @@ func printCountsToward(rules []*rule.Rule, ev gate.Event, call map[string]any) {
 					if len(r.Expect[i].Cases) > 1 {
 						which = fmt.Sprintf(", when the retry is case %d", n+1)
 					}
-					lines = append(lines, fmt.Sprintf("  %s / %s (%s%s)", r.Name, e.ID, e.When, which))
+					lines = append(lines, fmt.Sprintf("  %s / %s (%s%s)", printable(r.Name), printable(e.ID), e.When, which))
 					break
 				}
 			}
@@ -185,6 +194,15 @@ func printCountsToward(rules []*rule.Rule, ev gate.Event, call map[string]any) {
 	}
 }
 
+// printableLines is s with each line printable: a rule's message keeps its lines, not its escape sequences.
+func printableLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = printable(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // oneLine flattens a multi-line YAML error ("unmarshal errors:\n  line 6: field x not found").
 func oneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
@@ -194,15 +212,15 @@ func printDecision(d gate.Decision) {
 	fmt.Println("\ndecision:")
 	switch d.Verdict {
 	case gate.Deny:
-		fmt.Printf("  DENY — %s\n", d.Reason)
+		fmt.Printf("  DENY — %s\n", printableLines(d.Reason))
 	default:
 		if d.Context != "" {
-			fmt.Printf("  allow + context: %s\n", d.Context)
+			fmt.Printf("  allow + context: %s\n", printableLines(d.Context))
 			return
 		}
 		fmt.Println("  allow (no matching gate)")
 	}
 	if d.Context != "" && d.Verdict > gate.Allow {
-		fmt.Printf("  context: %s\n", d.Context)
+		fmt.Printf("  context: %s\n", printableLines(d.Context))
 	}
 }

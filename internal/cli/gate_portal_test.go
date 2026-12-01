@@ -501,7 +501,7 @@ func TestGateNeverDeniesTheSkillTool(t *testing.T) {
 func TestStopHookForgetsARevokedLogin(t *testing.T) {
 	home, srv := syncEnv(t)
 	srv.configHash = "h1"
-	srv.config = configJSON(t, "h1", backupRule())
+	srv.config = configJSON(t, "h1", backupRule(t))
 	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatal("setup sync failed")
 	}

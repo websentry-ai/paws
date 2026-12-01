@@ -265,9 +265,6 @@ config and applies it:
   `Skill`) is skipped and reported: it would deny the call that loads the
   skill. The gate never gates a skill load in any case: the Skill tool, or a
   plain read of the skill's `SKILL.md`;
-- a `load: rule` skill becomes `on_miss: digest` with its rule text as the
-  digest (`~/.paws/portal/digests/<skill>.md`); no SKILL.md is installed.
-  Rule text over 7,000 bytes is skipped;
 - a catalog skill installs into `~/.claude/skills/<name>`: from upstream at
   its pinned commit, or from the catalog in the paws binary, and only when its
   content hash matches the config. An upstream skill must match a catalog pin
@@ -278,8 +275,7 @@ config and applies it:
   edited, is left as it is, as with `unbound-paws add`. Turning a skill off removes
   its rules, not its skill directory;
 - a skill's rules are written only when its `SKILL.md` is in
-  `~/.claude/skills/<name>` or the project's `.claude/skills/<name>` (or it
-  is `load: rule`); otherwise it is skipped as "skill not installed". A custom
+  `~/.claude/skills/<name>` or the project's `.claude/skills/<name>`; otherwise it is skipped as "skill not installed". A custom
   skill is yours to install: paws never downloads one;
 - the applied hash, the applied skills and the last upload and check times
   are kept in `~/.paws/portal/state.json`. A skill that failed to download

@@ -1518,3 +1518,25 @@ func TestLoginClearsTheOldRulesInTheSaveItself(t *testing.T) {
 		t.Errorf("alice's portal rule outlived the switch to bob: %v", err)
 	}
 }
+
+// The new account's scan boundary is the sync cursor at the save itself: an upload of the old login that moved the
+// cursor while login waited (here, on the question about a login that changed during the browser step) is not taken
+// for one this account got.
+func TestLoginTakesTheScanBoundaryAtTheSave(t *testing.T) {
+	path, srv, _ := raceEnv(t, "POST /paws/v1/device/token", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+	home := filepath.Dir(path)
+	srv.loginEmail = "alice@example.com"
+	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	// Another account was noted here before, and alice never was: she starts at the cursor, not at the beginning.
+	writePrivate(filepath.Join(home, "sync-from.json"), map[string]syncCursor{api + " someone@else.dev": {}})
+	writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-11-04T00:00:00Z", N: 3})
+	interactive = func() bool { // the old login uploads while the question waits
+		writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-11-09T00:00:00Z", N: 1})
+		return true
+	}
+	withStdin(t, "y\n")
+	captureStdout(t, func() int { c, _ := capture(t, &os.Stderr, func() int { return Login(loginArgs()) }); return c })
+	if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || c.SyncFrom != "2026-11-09T00:00:00Z" || c.SyncFromN != 1 {
+		t.Errorf("credentials %+v; want the boundary at the cursor as it stood at the save", c)
+	}
+}

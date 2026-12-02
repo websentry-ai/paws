@@ -290,9 +290,6 @@ func Login(args []string) int {
 		}
 		switched = true
 	}
-	// Scan needs to know which audit records this account received through sync.
-	cur := accountSyncFrom(api, c.AccountEmail)
-	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 	// Save over the login that was checked. If another paws command changed it while the browser step was pending,
 	// whatever is there now is a login this one would replace: asked about like any switch.
 	var saved credsState
@@ -302,6 +299,11 @@ func Login(args []string) int {
 		// rules and state, cleared as `paws logout` clears them. Another login can't land between the two, so a failed
 		// first sync can't leave the laptop enforcing the old account's rules under the new login.
 		changed, err := withCredentials(snap, func() error {
+			// Scan needs to know which audit records this account received through sync: the cursor as it stands at
+			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
+			// between the two (say while login waited on a question).
+			cur := accountSyncFrom(api, c.AccountEmail)
+			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 			if err := writePrivate(path, c); err != nil {
 				return err
 			}

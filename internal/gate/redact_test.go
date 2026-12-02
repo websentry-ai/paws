@@ -114,6 +114,8 @@ func TestRedact(t *testing.T) {
 		{"header joined to a quoted part", `curl -H "Cookie: session=abc"'secretvalue' https://x`, "secretvalue", `-H "Cookie: ***" https://x`},
 		{"single-quoted header joined to a part", `curl -H 'Cookie: session=abc'"secretvalue" https://x`, "secretvalue", "-H 'Cookie: ***' https://x"},
 		{"sh -c, escaped curl -u joined to a part", `sh -c "curl -u \"admin:abc\"'secret part' https://x"`, "secret part", "curl -u "},
+		{"docker global options before login", "docker --config /tmp/docker login -u ci -p hunter2 registry.example", "hunter2", "-u ci -p ***"},
+		{"helm registry login", "helm registry login reg.example -u ci -p hunter2", "hunter2", "-p ***"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

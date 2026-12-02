@@ -1182,7 +1182,8 @@ func cutOffStop(t *testing.T, stop map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate.LogTelemetry("turn_end", h.Calls[0], turnEndFields(a, h, time.Now()))
+	// A moment after the turn (blockedTurn's log ends 15 s ago), so a next turn can come after it.
+	gate.LogTelemetry("turn_end", h.Calls[0], turnEndFields(a, h, time.Now().Add(-10*time.Second)))
 }
 
 // A turn whose Stop hook was cut off is graded at the next session start, and at the next portal round (whose upload
@@ -1198,7 +1199,15 @@ func TestACutOffStopIsGradedLater(t *testing.T) {
 				t.Fatalf("graded before catch-up: %v", got)
 			}
 			if when == "session start" {
+				// The hook itself grades nothing: the background sync it spawns does (run here in its place).
+				var spawned string
+				spawnSessionSync = func(cwd string) { spawned = cwd }
+				t.Cleanup(func() { spawnSessionSync = func(string) {} })
 				runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "sess-next", "cwd": cwd})
+				if got := outcomesIn(t, home); len(got) != 0 || spawned == "" {
+					t.Fatalf("the SessionStart hook graded %v itself, spawned %q; want it left to the background sync", got, spawned)
+				}
+				syncRound(spawned, sessionStartFloor) // what `sync --background` runs
 			} else if code := Sync(nil); code != 0 {
 				t.Fatalf("sync exit %d", code)
 			}
@@ -1251,5 +1260,49 @@ func TestCatchUpIsBounded(t *testing.T) {
 	catchUpGrades()
 	if got := outcomesIn(t, home); len(got) != catchUpSessions+2 {
 		t.Errorf("two runs graded %d turns, want %d", len(got), catchUpSessions+2)
+	}
+}
+
+// A turn catch-up can't read in full yet (its transcript not flushed) isn't marked graded: it stays eligible, and the
+// session's next Stop grades it, as it would have without catch-up.
+func TestCatchUpLeavesAnUnflushedTurnForTheNextStop(t *testing.T) {
+	home, _ := syncEnv(t)
+	spawnTurnSync = func(string) {} // only the Stop below grades; portalEnv restores it
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	stop := blockedTurn(t, home, cwd, "sess-late")
+	cutOffStop(t, stop)
+	transcript := stop["transcript_path"].(string)
+	flushed, _ := os.ReadFile(transcript)
+	os.Remove(transcript) // not written yet when catch-up reads it
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("graded without the transcript: %v", got)
+	}
+	// The log lands, and the session goes on: its next turn's Stop grades the turn before.
+	next := time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339Nano)
+	later := time.Now().Add(-4 * time.Second).UTC().Format(time.RFC3339Nano)
+	os.WriteFile(transcript, append(flushed, []byte(`{"type":"user","timestamp":"`+next+`","message":{"role":"user","content":"thanks"}}`+"\n"+
+		`{"type":"assistant","timestamp":"`+later+`","message":{"content":[{"type":"text","text":"done"}]}}`+"\n")...), 0o600)
+	runGate(t, stop)
+	if got := outcomesIn(t, home); len(got) != 1 || !strings.HasPrefix(got[0], "fixed") {
+		t.Errorf("outcomes %v; want the earlier turn graded fixed by the next Stop", got)
+	}
+}
+
+// Catch-up reads the rotated audit log too: a turn whose deny is in audit.log.1 and turn_end in audit.log is graded.
+func TestCatchUpReadsTheRotatedLog(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	stop := blockedTurn(t, home, cwd, "sess-rot")
+	log := filepath.Join(home, "audit.log")
+	if err := os.Rename(log, log+".1"); err != nil { // the deny rotated out
+		t.Fatal(err)
+	}
+	cutOffStop(t, stop)
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Errorf("outcomes %v; want the turn graded across the rotation", got)
 	}
 }

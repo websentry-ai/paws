@@ -129,8 +129,7 @@ func GateFor(args []string) (code int) {
 	wrote = true
 	os.Stdout.Write(out)
 	if h.Event == "SessionStart" {
-		catchUpGrades()                     // turns whose Stop hook was cut off before it graded them
-		syncAtSessionStart(h.Cwd, h.Source) // spawns a background sync; the gate itself stays offline
+		syncAtSessionStart(h.Cwd, h.Source) // spawns a background sync, which also grades a cut-off Stop's turn
 	}
 	return 0
 }

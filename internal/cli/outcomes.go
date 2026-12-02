@@ -38,7 +38,9 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 }
 
 // gradeTurnWith is gradeTurnIn, waiting for another grader of the session at most tries times 100 ms. It reports
-// whether it graded: false when it had no turns to read or another grader kept the lock.
+// whether it settled the turn (graded, or nothing left to grade): false when it had no turns to read, another grader
+// kept the lock, or the turn couldn't be read in full (the log not flushed yet, a deny's call not found). An unsettled
+// turn's denies stay eligible for the session's next Stop.
 func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt time.Time, tries int) bool {
 	if turns == nil || ev.Session == "" {
 		return false
@@ -86,7 +88,7 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 	calls, start, err := turns.TurnCalls(stoppedAt)
 	if err != nil {
 		settle = false
-		return true
+		return false
 	}
 	// From the turn's own start: a deny from the turn before isn't this turn's.
 	var denies, earlier []auditRecord
@@ -119,7 +121,7 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
 		settle = false
 	}
-	return true
+	return settle
 }
 
 // gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
@@ -472,8 +474,9 @@ func blockedWhen(exact, ts string) string {
 
 // Catch-up grading. A Stop hook is async, and `claude -p` and `codex exec` exit without waiting for it, so a hook can
 // be cut off before it grades its turn. It logs its turn_end record first, naming the turn (see turnEndFields), and a
-// later SessionStart or portal round grades the turn from it. Bounded: the audit log's last MB, the last week, a few
-// sessions a run, and one try per turn_end, so a backlog can't slow a session start.
+// later portal round grades the turn from it: the one a session start spawns in the background, a prompt's or a Stop's,
+// or `paws sync`. Never in a hook's own path. Bounded: the audit log's last MB (and its rotated file's), the last week,
+// and a few sessions a run.
 const (
 	catchUpTail     = 1 << 20
 	catchUpWindow   = 7 * 24 * time.Hour
@@ -520,7 +523,8 @@ func catchUpGrades() {
 		return sessions[id]
 	}
 	since := time.Now().Add(-catchUpWindow)
-	tailLines(log, catchUpTail, func(line []byte) {
+	// The log may have rotated between a deny and its turn_end: the rotated file's end first, then the live one.
+	read := func(line []byte) {
 		var rec turnEndRecord
 		if json.Unmarshal(line, &rec) != nil || rec.Session == "" {
 			return
@@ -541,7 +545,10 @@ func catchUpGrades() {
 			s := get(rec.Session)
 			s.denies = append(s.denies, rec.auditRecord)
 		}
-	})
+	}
+	for _, path := range []string{log + ".1", log} {
+		tailLines(path, catchUpTail, read)
+	}
 	ids := make([]string, 0, len(sessions))
 	for id, s := range sessions {
 		if !s.at.IsZero() {
@@ -573,10 +580,12 @@ func catchUpGrades() {
 			continue
 		}
 		ev := gate.Event{Agent: a.Name(), Session: id, Cwd: s.end.Cwd}
+		// Settled: marked through the turn_end, so a deny it graded or can never grade isn't read again. Not settled (the
+		// transcript not flushed, a deny's call not found, the lock busy): left eligible, for the next catch-up or Stop.
 		if gradeTurnWith(a.TurnsAt(id, s.end.TurnRef), ev, s.end.Cwd, s.at, catchUpTries) {
-			markGraded(id, s.at) // tried once: a deny it couldn't grade isn't read again on every session start
-			done++
+			markGraded(id, s.at)
 		}
+		done++
 	}
 }
 

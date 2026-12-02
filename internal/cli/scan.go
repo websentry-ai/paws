@@ -334,6 +334,11 @@ func runScan(creds *credentials, days int, dry bool) int {
 		os.Stdout.Write(body) // exactly the bytes an upload sends
 		return 0
 	}
+	// Reading the sessions takes a while: send the counts only if this is still the laptop's login.
+	if err := whileLoggedIn(creds, func() error { return nil }); err != nil {
+		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
+		return 1
+	}
 	if err := postHistory(creds, body); err != nil {
 		if forgetIfRevoked(creds, err) {
 			fmt.Fprint(os.Stderr, loggedOutNotice(errors.Is(err, errAccountDeleted)))
@@ -344,6 +349,7 @@ func runScan(creds *credentials, days int, dry bool) int {
 	}
 	if err := whileLoggedIn(creds, func() error { return saveScanState(scanState{ScannedAt: scanNow().UTC(), Days: days}) }); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
+		return 1
 	}
 	printScan(sum)
 	return 0

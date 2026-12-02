@@ -1540,3 +1540,32 @@ func TestLoginTakesTheScanBoundaryAtTheSave(t *testing.T) {
 		t.Errorf("credentials %+v; want the boundary at the cursor as it stood at the save", c)
 	}
 }
+
+// A scan sends its counts only while its login is still the laptop's: a login that changed while the sessions were
+// read gets nothing posted, and the scan exits 1 saying so; one that changes during the post exits 1 too.
+func TestScanChecksTheLoginBeforeSending(t *testing.T) {
+	for name, during := range map[string]string{"before the post": "GET /paws/v1/catalog/triggers", "during the post": "POST /paws/v1/history"} {
+		t.Run(name, func(t *testing.T) {
+			home, srv := syncEnv(t)
+			srv.triggers = scanTriggersJSON
+			fixScanClock(t)
+			writeScanSessions(t)
+			swapLoginDuring(t, srv, home, during)
+			var errOut string
+			code, _ := captureStdout(t, func() int {
+				var code int
+				code, errOut = capture(t, &os.Stderr, func() int { return Scan(nil) })
+				return code
+			})
+			if code != 1 || !strings.Contains(errOut, "the login on this laptop changed while this ran") {
+				t.Errorf("exit %d, stderr %q", code, errOut)
+			}
+			if posted := len(srv.histories) > 0; posted != (during == "POST /paws/v1/history") {
+				t.Errorf("posted %v: %v", posted, srv.requests)
+			}
+			if st := loadScanState(); !st.ScannedAt.IsZero() {
+				t.Errorf("scan state saved: %+v", st)
+			}
+		})
+	}
+}

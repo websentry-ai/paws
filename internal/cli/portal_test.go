@@ -1822,15 +1822,16 @@ func TestLoginAgainAfterAKilledSwitchRestoresTheRules(t *testing.T) {
 	}
 }
 
-// A login from an older portal has no account email. After its switch is interrupted, a login with no email on the
-// same portal (the old credentials, or a new token) gets the rules back; one on another portal doesn't.
+// A login from an older portal has no account email, so its set-aside rules go back only to that same login (its
+// token): an interrupted switch restores them; a completed switch to another unnamed account, or any other login,
+// removes them.
 func TestGateRestoresTheOldPortalFolderOfALoginWithNoEmail(t *testing.T) {
 	for name, c := range map[string]struct {
 		now     credentials
 		restore bool
 	}{
 		"same credentials":     {credentials{API: "https://portal.example", Token: "tok-old"}, true},
-		"new token":            {credentials{API: "https://portal.example/", Token: "tok-new"}, true},
+		"new token":            {credentials{API: "https://portal.example/", Token: "tok-new"}, false},
 		"another portal":       {credentials{API: "https://other.example", Token: "tok-new"}, false},
 		"an account with mail": {credentials{API: "https://portal.example", Token: "tok-new", AccountEmail: "bob@example.com"}, false},
 	} {

@@ -193,10 +193,12 @@ const asideMarker = "login.json"
 
 // asideOwner is whose rules a set-aside portal folder holds: an account on a portal (rules belong to the account, so
 // a later login to it with a new token gets them back), or Unreadable for a login paws couldn't read. A login from a
-// portal that sends no account email has an empty Account, and matches another such login on the same portal.
+// portal that sends no account email can't be told from another account's by its account, so it is named by a hash of
+// its token instead: only that same login gets the rules back (a new login's first sync fetches its own).
 type asideOwner struct {
 	API        string `json:"api,omitempty"`
 	Account    string `json:"account,omitempty"`
+	Token      string `json:"token_sha256,omitempty"` // only when Account is empty
 	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
@@ -209,7 +211,12 @@ func ownerOf(snap credsState) (o asideOwner, ok bool) {
 	if err != nil || c == nil {
 		return asideOwner{Unreadable: true}, true
 	}
-	return asideOwner{API: strings.TrimSuffix(c.API, "/"), Account: strings.ToLower(c.AccountEmail)}, true
+	o = asideOwner{API: strings.TrimSuffix(c.API, "/"), Account: strings.ToLower(c.AccountEmail)}
+	if o.Account == "" {
+		sum := sha256.Sum256([]byte(c.Token))
+		o.Token = hex.EncodeToString(sum[:])
+	}
+	return o, true
 }
 
 // setPortalAside moves the portal folder (rules and state) of the login owner to a reserved name in PAWS_HOME, in one

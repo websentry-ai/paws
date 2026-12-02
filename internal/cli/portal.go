@@ -339,7 +339,13 @@ func Login(args []string) int {
 			// Keep the old token for `paws sync` to try again, only in the login this command saved.
 			pending := c
 			pending.Replaces = old.Token
-			changed, werr := withCredentials(saved, func() error { return writePrivate(path, pending) })
+			changed, werr := withCredentials(saved, func() error {
+				if err := writePrivate(path, pending); err != nil {
+					return err
+				}
+				saved = credsSnapshot()
+				return nil
+			})
 			switch {
 			case werr != nil || changed:
 				why := "the login changed meanwhile"
@@ -365,6 +371,12 @@ func Login(args []string) int {
 		fmt.Printf("Logged in as %s.\n", c.AccountEmail)
 	} else {
 		fmt.Println("Logged in.")
+	}
+	// The first sync uploads with this login's token and applies its account's config: only while credentials.json
+	// still holds this login. Another login saved meanwhile (the handover above waits on the network) owns the laptop now.
+	if changed, err := withCredentials(saved, func() error { return nil }); changed || err != nil {
+		fmt.Fprintf(os.Stderr, "paws: another paws command changed the login on this laptop meanwhile; skipped the first sync for this one\n")
+		return 1
 	}
 	cwd, _ := os.Getwd()
 	rep, err := syncNow(&c, cwd)

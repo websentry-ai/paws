@@ -1073,7 +1073,7 @@ func TestLoginNeverWritesAPendingHandoverOverANewerLogin(t *testing.T) {
 	srv.loginEmail = "alice@example.com"
 	srv.replaceWith = http.StatusInternalServerError
 	code, _, errOut := loginSwitch(t, false, "")
-	if got, _ := os.ReadFile(path); code != 0 || string(got) != string(want()) {
+	if got, _ := os.ReadFile(path); code != 1 || string(got) != string(want()) { // 1: the first sync is skipped too
 		t.Errorf("exit %d, file %s; want carol's login untouched", code, got)
 	}
 	if !strings.Contains(errOut, "the login changed meanwhile); it won't be retried") {
@@ -1281,4 +1281,38 @@ func TestCredentialsLockRecheckSeesADeletedFile(t *testing.T) {
 		t.Fatalf("the new file must be free: %v", err)
 	}
 	other()
+}
+
+// Another login saved while the handover waited owns the laptop: login skips its first sync, so it neither uploads
+// with its own token nor applies its account's config.
+func TestLoginSkipsTheFirstSyncWhenTheLoginChangedMeanwhile(t *testing.T) {
+	for name, failReplace := range map[string]bool{"handover ok": false, "handover failed": true} {
+		t.Run(name, func(t *testing.T) {
+			path, srv, want := raceEnv(t, "POST /paws/v1/device/replace", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+			srv.loginEmail = "alice@example.com"
+			if failReplace {
+				srv.replaceWith = http.StatusInternalServerError
+			}
+			code, _, errOut := loginSwitch(t, false, "")
+			if code != 1 || !strings.Contains(errOut, "skipped the first sync for this one") {
+				t.Errorf("exit %d, stderr %q", code, errOut)
+			}
+			if srv.count("POST /paws/v1/sync") != 0 || srv.count("GET /paws/v1/config/hash") != 0 {
+				t.Errorf("synced with a login that no longer owns the laptop: %v", srv.requests)
+			}
+			if got, _ := os.ReadFile(path); string(got) != string(want()) {
+				t.Errorf("credentials.json %s; want carol's login untouched", got)
+			}
+		})
+	}
+}
+
+// A pending handover token login itself wrote is not "another login": the first sync still runs.
+func TestLoginStillSyncsAfterSavingItsOwnPendingHandover(t *testing.T) {
+	_, srv := switchEnv(t, "")
+	srv.loginEmail = "alice@example.com"
+	srv.replaceWith = http.StatusInternalServerError
+	if code, _, errOut := loginSwitch(t, false, ""); code != 0 || srv.count("POST /paws/v1/sync") == 0 {
+		t.Errorf("exit %d, stderr %q, requests %v", code, errOut, srv.requests)
+	}
 }

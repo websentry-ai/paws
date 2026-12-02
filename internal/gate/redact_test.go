@@ -108,6 +108,8 @@ func TestRedact(t *testing.T) {
 		{"quoted yaml key, doubled single quote inside", `printf "'password': 'it''s a secret'\n" > c.yml`, "secret'", "'password': ***"},
 		{"curl -u, quoted user with a space", `curl -u 'a :correcthorsebattery' https://example.com`, "correcthorse", "curl -u "},
 		{"curl -u, double-quoted user with a space", `curl -u "a b:correcthorsebattery" https://example.com`, "correcthorse", "curl -u "},
+		{"curl -u, empty username", "curl -u :aaaaaaaa https://example.com", "aaaaaaaa", "curl -u "},
+		{"curl -u, quoted empty username", `curl -u ':aaaaaaaa' https://example.com`, "aaaaaaaa", "curl -u "},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

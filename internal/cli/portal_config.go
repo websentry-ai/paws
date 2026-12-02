@@ -354,6 +354,37 @@ func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentia
 	skillsDir := stores[0]
 	projectSkills := pack.ProjectTarget(projectRoot(cwd)).SkillsDir
 	loaded := loadedSkillDirs(true, projectRoot(cwd), agents)
+	// Downloads first, with nothing written; then every write for this config (skill installs and copies, rule files)
+	// in one check that creds is still the laptop's login (see whileLoggedIn). A stale sync installs nothing.
+	fetched := map[string]fetchResult{}
+	for _, s := range cfg.Skills {
+		if s.Status == "off" || !catalog.ValidSkillName(s.Name) || pawsInstalls(s) && len(pack.OwnCopies(loaded, s.Name)) > 0 {
+			continue
+		}
+		f, outcome, err := fetchPortalSkill(s, skillsDir)
+		fetched[s.Name] = fetchResult{f, outcome, err}
+	}
+	var errs []error
+	if err := whileLoggedIn(creds, func() error {
+		errs = append(errs, applyFetched(&res, cfg, cwd, dir, stores, projectSkills, loaded, fetched)...)
+		return nil
+	}); err != nil {
+		return res, err
+	}
+	return res, errors.Join(errs...)
+}
+
+// fetchResult is what fetchPortalSkill got for one skill.
+type fetchResult struct {
+	f       *pack.FetchedSkill
+	outcome string
+	err     error
+}
+
+// applyFetched is applyConfig's writes, all local: it installs the fetched skills and writes the rule files.
+func applyFetched(res *applyResult, cfg portalConfig, cwd, dir string, stores []string, projectSkills string,
+	loaded []string, fetched map[string]fetchResult) []error {
+	skillsDir := stores[0]
 	want := map[string][]byte{} // path under dir -> content
 	var errs []error
 	for _, s := range cfg.Skills {
@@ -372,7 +403,7 @@ func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentia
 			// Not pending: the config is applied as the user has it. portalDrifted re-applies once their copy is gone.
 			continue
 		}
-		files, skip, err := skillFiles(s, stores, dir, &res.Kept)
+		files, skip, err := skillFiles(s, stores, dir, &res.Kept, fetched[s.Name])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("skill %s: %w", s.Name, err))
 		}
@@ -398,11 +429,10 @@ func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentia
 	}
 	sort.Strings(res.Applied)
 	res.ExpectHashes = expectHashes(dir, want)
-	// The rule files go in only while this is still the laptop's login (see whileLoggedIn).
-	if err := whileLoggedIn(creds, func() error { return writeManaged(dir, want) }); err != nil {
+	if err := writeManaged(dir, want); err != nil {
 		errs = append(errs, err)
 	}
-	return res, errors.Join(errs...)
+	return errs
 }
 
 // expectHashes parses each rule file in want as the gate will, and hashes its checks (see expectHash), by rule name.
@@ -419,12 +449,12 @@ func expectHashes(dir string, want map[string][]byte) map[string]string {
 // skillFiles installs a skill when it comes from the catalog and returns its rule files.
 // skip says why some or all of it was left out; err is a failure worth retrying. kept gets the skill's folders paws
 // left as they are.
-func skillFiles(s portalSkill, stores []string, dir string, kept *[]string) (map[string][]byte, string, error) {
+func skillFiles(s portalSkill, stores []string, dir string, kept *[]string, got fetchResult) (map[string][]byte, string, error) {
 	if !catalog.ValidSkillName(s.Name) {
 		return nil, "invalid skill name", nil
 	}
 	files := map[string][]byte{}
-	skip, installErr := prepareSkill(s, stores, kept)
+	skip, installErr := prepareSkill(s, stores, kept, got)
 	if skip != "" {
 		return nil, skip, installErr
 	}
@@ -461,9 +491,12 @@ func hasSkill(name string, skillsDirs ...string) bool {
 // prepareSkill installs a full skill into the first of stores, and copies it into the rest, before its rules go
 // live. A non-empty skip means its rules must not be written; an error with no skip means an older copy serves
 // meanwhile. A catalog skill's folder that is the user's own or edited is left as is and added to kept.
-func prepareSkill(s portalSkill, stores []string, kept *[]string) (string, error) {
+func prepareSkill(s portalSkill, stores []string, kept *[]string, got fetchResult) (string, error) {
 	skillsDir := stores[0]
-	outcome, err := installPortalSkill(s, skillsDir)
+	outcome, err := got.outcome, got.err
+	if got.f != nil && err == nil {
+		outcome, err = got.f.Install()
+	}
 	_, serr := os.Stat(filepath.Join(skillsDir, s.Name))
 	switch {
 	case outcome == pack.UpstreamMismatch && serr == nil:
@@ -522,23 +555,23 @@ func pawsInstalls(s portalSkill) bool {
 	return s.ContentHash != "" || s.Upstream != nil && s.Upstream.Repo != ""
 }
 
-// installPortalSkill installs a catalog skill from the paws backend: the files the config's content hash names,
-// checked against it. An upstream skill must name a github.com repo at a commit, where the backend got the files; a
-// custom skill (no hash) is the user's to provide, "" with no error.
-func installPortalSkill(s portalSkill, skillsDir string) (string, error) {
+// fetchPortalSkill fetches a catalog skill from the paws backend (nothing written; see pack.FetchSkillByHash): the
+// files the config's content hash names, checked against it. An upstream skill must name a github.com repo at a
+// commit, where the backend got the files; a custom skill (no hash) is the user's to provide, "" with no error.
+func fetchPortalSkill(s portalSkill, skillsDir string) (*pack.FetchedSkill, string, error) {
 	want, source := s.ContentHash, "catalog:"+s.Name
 	if u := s.Upstream; u != nil && u.Repo != "" {
 		if want == "" {
 			want = u.ContentHash
 		}
 		if want == "" || !strings.HasPrefix(u.Repo, "github.com/") || !catalog.RepoRe.MatchString(u.Repo) || !catalog.RefRe.MatchString(u.Ref) {
-			return badPin, nil
+			return nil, badPin, nil
 		}
 		source = u.Repo + "@" + u.Ref
 	} else if want == "" {
-		return "", nil
+		return nil, "", nil
 	}
-	return pack.InstallSkillByHash(portalCtx, skillsDir, s.Name, source, want)
+	return pack.FetchSkillByHash(portalCtx, skillsDir, s.Name, source, want)
 }
 
 // ruleFileName is "<skill>--<action id>", the id cut to file-name characters; the action's

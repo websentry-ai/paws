@@ -616,3 +616,30 @@ func TestPortalChecksDropOnlyTheBadCheck(t *testing.T) {
 		t.Errorf("decoded %+v; want the action with only the good check", a)
 	}
 }
+
+// A sync that started under one login installs no skill once the laptop belongs to another: the download happens, but
+// the install, the copies and the rule files are written in one check of the login, which fails.
+func TestStaleSyncInstallsNoSkill(t *testing.T) {
+	home, srv := syncEnv(t)
+	files := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: git\n---\nShow real output.\n"), Mode: 0o644}}
+	hash, _ := pack.HashSkill(files)
+	serveSkills(t, func(context.Context, string) (fs.FS, error) {
+		// The download is the last network step before the writes: another login lands while it runs.
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+		return files, nil
+	})
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", map[string]any{"name": "git", "kind": "skill", "load": "full", "status": "on",
+		"content_hash": hash, "version": hash[7:14], "actions": []map[string]any{
+			{"id": "git", "label": "A commit", "event": "pre-commit", "tool": "Bash"}}})
+	code, _ := captureStdout(t, func() int { c, _ := capture(t, &os.Stderr, func() int { return Sync(nil) }); return c })
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git")); !os.IsNotExist(err) {
+		t.Errorf("the old login's skill was installed: %v", err)
+	}
+	if got := portalFiles(t, home); len(got) != 0 {
+		t.Errorf("rule files written: %v", got)
+	}
+}

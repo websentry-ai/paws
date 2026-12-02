@@ -419,3 +419,24 @@ func TestSyncRequiresLogin(t *testing.T) {
 		t.Errorf("not logged in: exit %d, stderr %q, %d requests", code, errOut, len(srv.bodies))
 	}
 }
+
+// An upload that finishes after the login changed doesn't move sync's cursor, and stops.
+func TestUploadKeepsTheCursorWhenTheLoginChanged(t *testing.T) {
+	home, srv := syncEnv(t)
+	appendLines(t, filepath.Join(home, "audit.log"), ruleRecord("2026-10-01T10:00:00Z", "r", "deny", "", "s", "", "r"))
+	srv.before = map[string]func(){"POST /paws/v1/sync": func() {
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+	}}
+	var errOut string
+	code, _ := captureStdout(t, func() int {
+		var code int
+		code, errOut = capture(t, &os.Stderr, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "the login on this laptop changed while this ran") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "sync-state.json")); !os.IsNotExist(err) {
+		t.Errorf("the cursor moved for a login that left: %v", err)
+	}
+}

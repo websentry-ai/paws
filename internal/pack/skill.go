@@ -414,28 +414,51 @@ func fetchSkill(ctx context.Context, want string) (fsys fs.FS, ok bool, err erro
 // catalog:<name>) in its marker. Same rules as `paws add`: a user's own or edited copy is kept, and a paws copy
 // already at this source and hash is not fetched again.
 func InstallSkillByHash(ctx context.Context, skillsDir, name, source, want string) (string, error) {
+	f, outcome, err := FetchSkillByHash(ctx, skillsDir, name, source, want)
+	if err != nil || f == nil {
+		return outcome, err
+	}
+	return f.Install()
+}
+
+// FetchedSkill is a skill FetchSkillByHash downloaded and checked; nothing is written until Install.
+type FetchedSkill struct {
+	fsys            fs.FS
+	skillsDir, name string
+	m               marker
+}
+
+// Install writes the fetched skill into its skills directory.
+func (f *FetchedSkill) Install() (string, error) {
+	if _, err := installSkill(f.fsys, f.skillsDir, f.name, f.m); err != nil {
+		return "", err
+	}
+	return BundledInstalled, nil
+}
+
+// FetchSkillByHash is InstallSkillByHash up to the write: its checks and the download, so a caller can check that the
+// install is still wanted before it writes anything. With nothing to install (a kept or current copy, a mismatch) it
+// returns nil and that outcome.
+func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string) (*FetchedSkill, string, error) {
 	if !catalog.ValidSkillName(name) {
-		return "", fmt.Errorf("invalid skill name %q", name)
+		return nil, "", fmt.Errorf("invalid skill name %q", name)
 	}
 	if dest := filepath.Join(skillsDir, name); exists(dest) {
 		if !replaceable(dest) {
-			return BundledKept, nil
+			return nil, BundledKept, nil
 		}
 		if m := readMarker(dest); m.Source == source && m.Hash == want {
-			return BundledCurrent, nil
+			return nil, BundledCurrent, nil
 		}
 	}
 	fsys, ok, err := fetchSkill(ctx, want)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if !ok {
-		return UpstreamMismatch, nil
+		return nil, UpstreamMismatch, nil
 	}
-	if _, err := installSkill(fsys, skillsDir, name, marker{Skill: name, Source: source, Hash: want}); err != nil {
-		return "", err
-	}
-	return BundledInstalled, nil
+	return &FetchedSkill{fsys: fsys, skillsDir: skillsDir, name: name, m: marker{Skill: name, Source: source, Hash: want}}, "", nil
 }
 
 func readMarker(dir string) marker {

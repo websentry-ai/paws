@@ -572,7 +572,12 @@ func uploadRecords(creds *credentials, applied, cwd string, recs []pendingRecord
 			continue
 		}
 		res.n += len(b)
-		if err := writePrivate(syncStatePath(), b[len(b)-1].after); err != nil {
+		// The cursor moves only while creds is still the laptop's login: an upload that finishes after a switch or a
+		// logout leaves it alone and stops (see whileLoggedIn).
+		if err := whileLoggedIn(creds, func() error { return writePrivate(syncStatePath(), b[len(b)-1].after) }); err != nil {
+			if errors.Is(err, errLoginChanged) {
+				return res, err
+			}
 			return res, fmt.Errorf("saving sync state: %v", err)
 		}
 	}

@@ -62,7 +62,7 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
 	// A YAML block scalar (password: | then indented lines), with real newlines (a heredoc) or \n inside a printf.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
-	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n'"]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
+	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
 	// A YAML line (password: x at the start of a line, in a heredoc or after \n in a printf): a plain value runs to the
 	// end of its line, spaces and punctuation included (password: correct, horse "battery").
 	{regexp.MustCompile(`(?i)((?:^|\n|\\n)[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)(?:[^\s'"|>\\]|\\[^n])(?:[^\n\\]|\\[^n])*`), "${1}***"},

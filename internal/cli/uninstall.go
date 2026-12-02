@@ -476,7 +476,7 @@ func planPortal(plan []removal) []removal {
 				}
 				if c != nil {
 					// logout removes the file under the credentials lock, only if it still holds the login it logged out.
-					if logout(true) != 0 {
+					if logoutFrom(snap, true) != 0 {
 						return errors.New("logout failed; credentials.json is still there")
 					}
 				} else {

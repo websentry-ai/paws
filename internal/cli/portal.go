@@ -303,17 +303,27 @@ func Login(args []string) int {
 			// Scan needs to know which audit records this account received through sync: the cursor as it stands at
 			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
 			// between the two (say while login waited on a question).
+			// On a switch the old login's rules go first: if they can't, the switch fails and the old login stays as it
+			// was, so the laptop never enforces the old account's rules under the new login.
+			if switched || oldErr != nil {
+				if err := clearPortal(); err != nil {
+					clearErr = err
+					return err
+				}
+			}
 			cur := accountSyncFrom(api, c.AccountEmail)
 			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 			if err := writePrivate(path, c); err != nil {
 				return err
 			}
 			saved = credsSnapshot()
-			if switched || oldErr != nil {
-				clearErr = clearPortal()
-			}
 			return nil
 		})
+		if clearErr != nil {
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			fmt.Fprintf(os.Stderr, "paws: couldn't remove the old login's portal rules in %s (%v); kept the old login. Remove that folder's rule files, then run `%s login` again\n", portalDir(), clearErr, cliName)
+			return 1
+		}
 		if err != nil {
 			// The old credentials stay (the write is atomic); give the new device back so it doesn't linger.
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
@@ -345,9 +355,6 @@ func Login(args []string) int {
 		}
 	}
 	loginSaved()
-	if clearErr != nil {
-		fmt.Fprintf(os.Stderr, "paws: removing the old login's portal rules: %v\n", clearErr)
-	}
 	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
 	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
 	switch {
@@ -718,14 +725,23 @@ func retired(status int) bool {
 // logout is Logout. With strict, a portal that can't be reached or that answers anything else keeps the credentials and the
 // rules and returns 1, so the laptop's device is never left registered with no credential to retry from.
 func logout(strict bool) int {
+	return logoutFrom(credsSnapshot(), strict)
+}
+
+// logoutFrom is logout of the login in snap, which the caller read: it logs out only that login, and removes the
+// file only while it still holds snap (uninstall passes the snapshot it checked).
+func logoutFrom(snap credsState, strict bool) int {
 	path := credentialsPath()
 	if path == "" {
 		fmt.Println("Not logged in.")
 		return 0
 	}
+	if !snap.same(credsSnapshot()) {
+		fmt.Fprintf(os.Stderr, "paws: the login changed (another paws command logged in or out); kept it. Run `%s logout` again to log it out\n", cliName)
+		return 1
+	}
 	// Best effort: the portal retires this laptop's device, so its history scan and laptop slot stop counting.
 	// Offline, or a portal from before this endpoint, logs out locally all the same.
-	snap := credsSnapshot()
 	if c, err := snap.login(path); err == nil && c != nil && c.Token != "" {
 		status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Token, map[string]string{})
 		if strict && (err != nil || !retired(status)) {

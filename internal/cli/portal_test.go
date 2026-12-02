@@ -1569,3 +1569,43 @@ func TestScanChecksTheLoginBeforeSending(t *testing.T) {
 		})
 	}
 }
+
+// A switch whose old portal rules can't be removed fails: the old login stays as it was, the new device is given
+// back, and login says where the rules are.
+func TestLoginSwitchFailsWhenTheOldRulesCannotBeRemoved(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	srv.loginEmail = "bob@example.com"
+	portal := filepath.Join(home, "portal")
+	writeFile(t, filepath.Join(portal, "git--git.md"), "---\nname: git--git\n---\n")
+	before, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
+	if err := os.Chmod(portal, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(portal, 0o700) })
+	code, _, errOut := loginSwitch(t, true, "y\n")
+	if code != 1 || !strings.Contains(errOut, "couldn't remove the old login's portal rules in "+portal) || !strings.Contains(errOut, "kept the old login") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(filepath.Join(home, "credentials.json")); string(after) != string(before) {
+		t.Errorf("credentials changed: %s", after)
+	}
+	if !slices.Contains(srv.auths, "Bearer tok-login") || slices.Contains(srv.auths, "Bearer tok-old") || srv.count("POST /paws/v1/sync") != 0 {
+		t.Errorf("want only the new device logged out and no sync: %v %v", srv.auths, srv.requests)
+	}
+}
+
+// Uninstall logs out the login it read, only while the file still holds it: one saved in between is not logged out.
+func TestLogoutFromASnapshotKeepsALoginSavedSince(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	path := filepath.Join(home, "credentials.json")
+	snap := credsSnapshot()
+	writePrivate(path, credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+	want, _ := os.ReadFile(path)
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return logoutFrom(snap, true) }); return c })
+	if code != 1 || !strings.Contains(errOut, "the login changed") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(want) || srv.count("POST /paws/v1/device/logout") != 0 {
+		t.Errorf("file %s, requests %v; want carol's login untouched and nothing logged out", got, srv.requests)
+	}
+}

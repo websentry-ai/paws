@@ -44,7 +44,7 @@ func (in *Input) MatchTarget() string {
 
 // inputField is the tool_input key holding each tool's meaningful argument, mirroring unbound.py's selection.
 var inputField = map[string]string{
-	"Bash": "command", "Read": "file_path", "Write": "file_path", "Edit": "file_path",
+	"Bash": "command", "Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
 	"NotebookEdit": "notebook_path", "Grep": "pattern", "Glob": "pattern",
 	"WebFetch": "url", "WebSearch": "query", "Task": "prompt", "Agent": "prompt",
 }

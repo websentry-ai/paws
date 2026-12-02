@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +56,21 @@ func marshalPlain(v any, indent string) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// writeSettings replaces the settings file atomically. A settings.json that is a link (to a dotfiles repo, say) stays
+// a link: the file it points to is the one replaced. A file that isn't writable is left alone, with an error.
 func writeSettings(path string, doc settingsDoc) error {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)
+		}
+		path = target
+	}
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("can't write %s (%v); paws left it as it is. Make it writable and run this again, or add the paws hook yourself", path, err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

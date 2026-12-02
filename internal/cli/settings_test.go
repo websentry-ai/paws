@@ -405,3 +405,54 @@ func TestInitGuardsOnlyTheUnboundPawsOnPathCommand(t *testing.T) {
 		t.Errorf("a copied binary can't be installed by npm; the hint would not help, so no guard: %q", got)
 	}
 }
+
+// A settings.json that is a link (a dotfiles repo) stays a link: the file it points to gets the hook.
+func TestWriteSettingsKeepsALink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "settings.json")
+	os.MkdirAll(filepath.Dir(real), 0o755)
+	os.WriteFile(real, []byte(`{"model":"haiku"}`+"\n"), 0o640)
+	link := filepath.Join(dir, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	doc := settingsDoc{"model": json.RawMessage(`"haiku"`)}
+	if _, err := ensureHooks(doc, pawsCmd, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSettings(link, doc); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link should stay a link: %v %v", fi, err)
+	}
+	data, _ := os.ReadFile(real)
+	if !strings.Contains(string(data), pawsCmd[1:10]) || !strings.Contains(string(data), `"haiku"`) {
+		t.Errorf("the linked file should hold the hook and keep its settings: %s", data)
+	}
+	if st, _ := os.Stat(real); st.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, want the file's own 0640", st.Mode().Perm())
+	}
+}
+
+// A read-only settings.json is left as it is, with an error that says so.
+func TestWriteSettingsLeavesAReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes read-only files")
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"model":"haiku"}`+"\n"), 0o444)
+	doc := settingsDoc{"model": json.RawMessage(`"haiku"`)}
+	ensureHooks(doc, pawsCmd, false)
+	err := writeSettings(path, doc)
+	if err == nil || !strings.Contains(err.Error(), "can't write "+path) || !strings.Contains(err.Error(), "left it as it is") {
+		t.Errorf("err = %v; want a refusal naming the file", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != `{"model":"haiku"}`+"\n" {
+		t.Errorf("the file changed: %s", data)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o444 {
+		t.Errorf("mode %v, want 0444 kept", st.Mode().Perm())
+	}
+}

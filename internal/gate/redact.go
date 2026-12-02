@@ -33,10 +33,11 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----|\z)`), "${1}***${2}"},
 	{regexp.MustCompile(`(?i)(--?(?:password|passwd|pwd|token|secret|api[-_]?key|access[-_]?key)(?:=|[ \t]+))` + val), "${1}***"},
 	{regexp.MustCompile(`(\s--key(?:=|[ \t]+))` + val), "${1}***"},
-	{regexp.MustCompile(`(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|CREDS)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD|KEY|AUTH))=)` + val), "${1}***"},
+	{regexp.MustCompile(`(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|CREDS)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD|KEY|AUTH)|PASS)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|credentials?)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)([?&][\w.-]*(?:key|token|secret|sig|passw|auth|credential)[\w.-]*=)[^&\s'"#]+`), "${1}***"},
-	{regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+(@)`), "${1}***${2}"},
+	// The password runs to the last @ before the host: a password may hold an @ itself (admin:p@ss@host).
+	{regexp.MustCompile(`(://[^:/@\s]+:)[^\s/]*(@)`), "${1}***${2}"},
 	// curl -u user:pass, --user=user:pass: the user stays.
 	// A quoted password runs on through any quoted or plain part the shell joins to it ('admin:abc'"def ghi").
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^:'\n]*:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},
@@ -48,6 +49,19 @@ var redactPatterns = []struct {
 	// Passwords given to -p or -k, only for the commands where that flag takes one: elsewhere -p means a port.
 	{regexp.MustCompile(`(?i)(\b(?:docker|podman|buildah|nerdctl|helm|skopeo|oras|crane|az|oc|cf)\b[^|;&\n]*?\slogin\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
 	{regexp.MustCompile(`(\bsshpass\b[^|;&\n]*?\s-p\s*)` + val), "${1}***"},
+	// Other clients' password flags: redis-cli -a or --pass, sqlcmd -P, ldapsearch (and ldapadd...) -w, zip -P.
+	{regexp.MustCompile(`(\bredis-cli\b[^|;&\n]*?\s(?:-a|--pass)\s+)` + val), "${1}***"},
+	{regexp.MustCompile(`(\bsqlcmd\b[^|;&\n]*?\s-P\s*)` + val), "${1}***"},
+	{regexp.MustCompile(`(\bldap\w*\b[^|;&\n]*?\s-w\s*)` + val), "${1}***"},
+	{regexp.MustCompile(`(\b(?:un)?zip\b[^|;&\n]*?\s-P\s*)` + val), "${1}***"},
+	// smbclient -U user%password: the user stays.
+	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])[^\s%]*%)` + val), "${1}***"},
+	// htpasswd -b takes the password as its last word: htpasswd -b file user pw, htpasswd -nb user pw.
+	{regexp.MustCompile(`(\bhtpasswd\b[^|;&\n]*?\s-[a-zA-Z]*b[a-zA-Z]*(?:\s+\S+)*?\s+)` + val + `([ \t]*(?:$|[|;&\n]))`), "${1}***${2}"},
+	// A cookie given to curl (-b or --cookie) as name=value; a cookie file's name has no =.
+	{regexp.MustCompile(`(\bcurl\b[^|;&\n]*?\s(?:-b|--cookie)(?:=|\s+))(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)`), "${1}***"},
+	// A password echoed into a --password-stdin login: echo pw | docker login --password-stdin.
+	{regexp.MustCompile(`(\b(?:echo|printf)\s+(?:-\w+\s+)*(?:'%s'\s+|"%s"\s+|%s\s+)?)` + val + `(\s*\|[^|;&\n]*--password-stdin)`), "${1}***${2}"},
 	{regexp.MustCompile(`(\bopenssl\b[^|;&\n]*?\s-k\s+)` + val), "${1}***"},
 	{regexp.MustCompile(`(\s-pass(?:in|out)?\s+pass:)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)(\bconfigure\s+set\s+[\w.-]*(?:secret|token|password|key)[\w.-]*\s+)` + val), "${1}***"},
@@ -68,12 +82,20 @@ var redactPatterns = []struct {
 	// ends only at a real newline; inside a printf, at the next \n.
 	{regexp.MustCompile(`(?i)((?:^|\n)[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)[^\s'"|>][^\n]*`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\n[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)(?:[^\s'"|>\\]|\\[^n])(?:[^\n\\]|\\[^n])*`), "${1}***"},
+	// An INI line, password = x: at the start of a line (a heredoc), after \n (a printf) or a quote (echo "x = y"). Spaces
+	// around the = tell it from a shell assignment, which the patterns above take.
+	{regexp.MustCompile(`(?i)((?:^|\n)[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))[^\s=][^\n]*`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\n[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:[^\s\\='"]|\\[^n])(?:[^\n\\'"]|\\[^n])*`), "${1}***"},
+	{regexp.MustCompile(`(?i)(["'][ \t]*` + keyName + `[ \t]+=[ \t]*)[^\s'"=][^'"\n]*`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\]+)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,}\]\\]+)`), "${1}***"},
 	{regexp.MustCompile(`\b(?:sk_live_|sk_test_|ghp_|gho_|ghs_|xox[baprs]-|AKIA)[A-Za-z0-9_\-]{8,}`), "***"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "***"}, // OpenAI, Anthropic (sk-ant-), sk-proj-
-	{regexp.MustCompile(`\bpk_[\w-]{8,}`), "***"},          // a paws login key
+	{regexp.MustCompile(`\bpk_[\w-]{8,}`), "***"},          // a paws login key, from before device login
+	// A paws device token: paws_ and token_urlsafe(32), 43 characters. 40 or more, so a name like paws_verify_login
+	// or a database paws_prodcopy_old_20261201 stays.
+	{regexp.MustCompile(`\bpaws_[A-Za-z0-9_-]{40,}`), "***"},
 	{regexp.MustCompile(`\bgithub_pat_\w+`), "***"},
 	// Provider token prefixes, masked wherever they sit: the gitleaks rules want a delimiter after the token, and a
 	// query string's & is not one of them.

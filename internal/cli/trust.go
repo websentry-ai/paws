@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,6 +190,14 @@ func Untrust(args []string) int {
 	if !ok {
 		fmt.Fprintln(os.Stderr, "usage: unbound-paws untrust [path]")
 		return 2
+	}
+	if k := agentEnv(); k != "" {
+		fmt.Fprintf(os.Stderr, "paws: %s is set, so an agent runs this. Untrusting a repo turns off its rules: run `%s untrust` yourself, in your terminal.\n", k, cliName)
+		return 1
+	}
+	if !interactive() {
+		fmt.Fprintf(os.Stderr, "paws: `%s untrust` turns a repo's rules off: run it in a terminal.\n", cliName)
+		return 1
 	}
 	// Every trusted root whose rules apply here: the repo's, and outside a repo each folder above with a trusted .paws.
 	t, err := gate.ReadTrusted()
@@ -407,17 +416,74 @@ func thousands(n int) string {
 // trustReason is the deny for an agent's command that runs paws trust or untrust.
 const trustReason = "paws: only the user turns a repo's own rules on or off. Ask them to run `" + cliName + " trust` (or untrust) in their terminal."
 
-// runsTrust reports whether a Bash command runs `paws trust` or `paws untrust`: unbound-paws, paws or a path to
-// either, run itself or by npx and the like.
+// pawsWord is paws or unbound-paws as a word of its own (not a folder in a path, not part of a longer name);
+// trustWord is trust or untrust as a word.
+var (
+	pawsWord  = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?(?:$|[^\w.-])`)
+	trustWord = regexp.MustCompile(`(?i)\b(?:un)?trust\b`)
+)
+
+// runsTrust reports whether a Bash command may run `paws trust` or `paws untrust`, however it is wrapped (env, script,
+// npx, a variable): any command with paws and trust as words, and any where trust follows a paws or unbound-paws
+// command (a path to it included). Broad on purpose: a command that only mentions both is denied too.
 func runsTrust(command string) bool {
+	if pawsWord.MatchString(command) && trustWord.MatchString(command) {
+		return true
+	}
 	for _, c := range rule.Commands(command) {
 		w := strings.Fields(c)
-		for i := 0; i+1 < len(w); i++ {
-			if b := filepath.Base(w[i]); (b == "paws" || b == cliName) && (w[i+1] == "trust" || w[i+1] == "untrust") &&
-				(i == 0 || slices.Contains([]string{"npx", "bunx", "pnpx", "pnpm", "yarn", "npm"}, filepath.Base(w[0]))) {
-				return true
+		for i, x := range w {
+			if !runsPaws(x) {
+				continue
+			}
+			for _, y := range w[i+1:] {
+				if y = strings.Trim(y, `'"`); y == "trust" || y == "untrust" {
+					return true
+				}
 			}
 		}
+	}
+	return false
+}
+
+// runsPaws reports whether a word runs paws: paws or unbound-paws, a path to either, or a versioned npx name.
+func runsPaws(word string) bool {
+	b := strings.ToLower(filepath.Base(strings.Trim(word, `'"`)))
+	b, _, _ = strings.Cut(b, "@")
+	b = strings.TrimSuffix(b, ".exe")
+	return b == "paws" || b == cliName
+}
+
+// trustFileWrite is a Bash command's way to write a file it names: a redirect, or a command that copies, moves, links
+// or edits in place.
+var trustFileWrite = regexp.MustCompile(`>|\b(?:tee|cp|mv|ln|dd|install|rsync|truncate)\b|\b(?:sed|perl)\b[^|;&\n]*\s-[a-zA-Z]*i`)
+
+// writesTrustFile reports whether a call may write the trusted-repos list (gate.TrustFile): the Write, Edit,
+// MultiEdit or NotebookEdit tool on it, or a Bash command that names trusted.json and writes.
+func writesTrustFile(c gate.Event) bool {
+	trusted := gate.TrustFile()
+	if trusted == "" {
+		return false
+	}
+	switch c.Tool {
+	case "Bash":
+		return strings.Contains(c.Target, filepath.Base(trusted)) && trustFileWrite.MatchString(c.Target)
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		path := c.Target
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(c.Cwd, path)
+		}
+		if !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
+			return false
+		}
+		dir, want := filepath.Dir(path), filepath.Dir(trusted)
+		if d, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = d
+		}
+		if w, err := filepath.EvalSymlinks(want); err == nil {
+			want = w
+		}
+		return filepath.Clean(dir) == filepath.Clean(want)
 	}
 	return false
 }

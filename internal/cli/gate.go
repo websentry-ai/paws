@@ -135,7 +135,9 @@ func GateFor(args []string) (code int) {
 // decide is the gate's decision on a hook call: the rules' decision, unless an agent's command runs paws trust or
 // untrust, which only the user may. explain shows the same.
 func decide(event string, calls []gate.Event, rules []*rule.Rule) gate.Decision {
-	if event == "PreToolUse" && slices.ContainsFunc(calls, func(c gate.Event) bool { return c.Tool == "Bash" && runsTrust(c.Target) }) {
+	if event == "PreToolUse" && slices.ContainsFunc(calls, func(c gate.Event) bool {
+		return c.Tool == "Bash" && runsTrust(c.Target) || writesTrustFile(c)
+	}) {
 		return gate.Decision{Verdict: gate.Deny, Reason: trustReason}
 	}
 	return gate.DecideAll(calls, rules)

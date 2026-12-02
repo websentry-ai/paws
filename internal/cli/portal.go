@@ -46,13 +46,6 @@ var (
 	portalCtx    = context.Background()
 )
 
-func portalAPI() string {
-	if v := os.Getenv("PAWS_PORTAL_API"); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return defaultPortalAPI
-}
-
 // checkPortalAPI allows https, and plain http only to this machine: the token and every
 // upload ride on it. loopback reports the http case, which login warns about.
 func checkPortalAPI(api string) (loopback bool, err error) {
@@ -229,6 +222,12 @@ func Login(args []string) int {
 	if !ok || !apiOK {
 		fmt.Fprintln(os.Stderr, "usage: unbound-paws login [--api <url>] [--scan [--days 30|90]]")
 		return 2
+	}
+	// An agent never logs in, first login included: the code it would print can be approved by anyone who gets it,
+	// and then this laptop syncs to their account and enforces their rules.
+	if k := agentEnv(); k != "" {
+		fmt.Fprintf(os.Stderr, "paws: %s is set, so an agent runs this. Logging in links this laptop to an account: run `%s login` yourself, in your own terminal.\n", k, cliName)
+		return 1
 	}
 	path := credentialsPath()
 	if path == "" {

@@ -179,34 +179,35 @@ func RootRules(root string) (o OffRepo, err error) {
 		return o, err
 	}
 	user, n := UserDir(), 0
+	// Each folder's .paws is found as Collect finds it, by os.Stat of <folder>/.paws (on a case-insensitive volume
+	// that is .PAWS too), never by matching names, so the two agree whatever the volume.
+	loadPawsOf := func(dir string) error {
+		p := filepath.Join(dir, ".paws")
+		st, err := os.Stat(p)
+		if err != nil {
+			return unreadable(p, err)
+		}
+		if !st.IsDir() || p == user {
+			return nil
+		}
+		if r, skip := TrustRoot(p); !skip && r == root { // the very test Collect makes
+			return loadDir(p, &res)
+		}
+		return nil
+	}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return unreadable(path, err)
 		}
 		if path == root {
-			return nil
-		}
-		name := d.Name()
-		if name == ".paws" && path != user {
-			// A .paws folder, or a symlink to one (a team-shared rules folder), loads as Collect loads it.
-			st, err := os.Stat(path)
-			if err != nil {
-				return unreadable(path, err)
-			}
-			if st.IsDir() {
-				if r, skip := TrustRoot(path); !skip && r == root { // the very test Collect makes
-					if err := loadDir(path, &res); err != nil {
-						return err
-					}
-				}
-			}
-			return skipDir(d)
+			return loadPawsOf(root)
 		}
 		if !d.IsDir() {
 			return nil
 		}
-		if unlisted(name) {
-			return filepath.SkipDir
+		name := d.Name()
+		if strings.EqualFold(name, ".paws") || unlisted(name) {
+			return filepath.SkipDir // a .paws is loaded from its folder above; .git and node_modules never are
 		}
 		if hasGit(path) { // a nested repo: its own trust root (see TrustRoot)
 			o.Nested = append(o.Nested, path)
@@ -215,7 +216,7 @@ func RootRules(root string) (o OffRepo, err error) {
 		if n++; n > MaxTrustDirs {
 			return fmt.Errorf("%s has more than %d folders, too many to list every rule in its .paws folders", root, MaxTrustDirs)
 		}
-		return nil
+		return loadPawsOf(path)
 	})
 	o.Rules, o.Errs = res.Rules, res.Errs
 	return o, err
@@ -228,14 +229,6 @@ func unreadable(path string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("can't read %s: %w", path, err)
-}
-
-// skipDir skips a folder's contents; a symlink has none to skip.
-func skipDir(d fs.DirEntry) error {
-	if d.IsDir() {
-		return filepath.SkipDir
-	}
-	return nil
 }
 
 // RealPath is p absolute with symlinks resolved; p cleaned when it doesn't resolve.

@@ -353,6 +353,14 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 			link(filepath.Join(repo, "m", ".paws", "sub"), filepath.Join(repo, "l8"))
 			return filepath.Join(repo, "l8")
 		}, false},
+		{"upper-case-paws", func() string { // .PAWS: a .paws on a case-insensitive volume, nothing on a case-sensitive one
+			ruleIn(filepath.Join(repo, "n", ".PAWS"), "upper-case-paws")
+			return filepath.Join(repo, "n")
+		}, caseInsensitive(t)},
+		{"upper-case-paws-in-paws", func() string {
+			ruleIn(filepath.Join(repo, "q", ".paws", "sub", ".PAWS"), "upper-case-paws-in-paws")
+			return filepath.Join(repo, "q", ".paws", "sub")
+		}, false},
 		{"holder-link-into-a-paws", func() string { // under skills/, which the outer .paws doesn't load either
 			ruleIn(filepath.Join(repo, "i", ".paws", "skills", "sub", ".paws"), "holder-link-into-a-paws")
 			link(filepath.Join(repo, "i", ".paws", "skills", "sub"), filepath.Join(repo, "l7"))
@@ -459,4 +467,12 @@ func TestCountSkipsAPawsInsideAPaws(t *testing.T) {
 	if n, _ := countRuleFiles(dir, &budget); n != 2 {
 		t.Errorf("a.md and sub/b.md, not sub/.paws/x.md: %d", n)
 	}
+}
+
+// caseInsensitive reports whether the temp volume finds a file by another case of its name (macOS by default).
+func caseInsensitive(t *testing.T) bool {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "Probe"), "x")
+	_, err := os.Stat(filepath.Join(dir, "probe"))
+	return err == nil
 }

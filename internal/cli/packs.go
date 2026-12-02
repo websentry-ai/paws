@@ -246,16 +246,19 @@ func Add(args []string) int {
 	}
 	t := target(f.project)
 	var wrote []string // the folders add wrote the rules into: the person chose these
+	code := 0
 	for _, name := range f.args {
 		packName, bindings, picks, err := pack.Resolve(c, name, f.picks, askPick)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "paws: %v\n", err)
-			return 1
+			code = 1
+			break // the packs added before it stay, and still get the trust step below
 		}
 		res, err := pack.Add(c, packName, bindings, picks, t)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "paws: add %s: %v\n", name, err)
-			return 1
+			code = 1
+			break
 		}
 		for _, c := range res.Clashes {
 			fmt.Fprintf(os.Stderr, "paws: %s\n", clashNote(c.Skill, c.Dirs, "install it or turn on its "+count(len(c.Bindings), "rule"),
@@ -276,7 +279,7 @@ func Add(args []string) int {
 			}
 		}
 	}
-	if f.project {
+	if f.project && len(wrote) > 0 {
 		// The rules went into the repo's .paws: a repo's own rules run only once the user trusts it.
 		cwd, _ := os.Getwd()
 		root := gate.TrustRootAt(cwd)
@@ -296,7 +299,7 @@ func Add(args []string) int {
 			fmt.Printf("  %s%s %s\n", cyan(l[0]), strings.Repeat(" ", max(0, 28-len(l[0]))), dim(l[1])) // pad the text, not the colour codes
 		}
 	}
-	return 0
+	return code
 }
 
 // keptNote says why paws left the skill folder dir as it is: the user's own, or a paws copy edited since.

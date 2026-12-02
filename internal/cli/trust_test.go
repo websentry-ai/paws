@@ -621,3 +621,41 @@ func TestUntrustRefusesABrokenTrustFile(t *testing.T) {
 		t.Errorf("the file is left as it was: %q", data)
 	}
 }
+
+// When a later pack fails to install, the packs add already installed still get the trust step: off notice without a person,
+// the trust (no question, only add's own rules) with one. add still exits 1.
+func TestAddTrustsWhatItInstalledWhenALaterPackFails(t *testing.T) {
+	b, _ := catalogEnv(t)
+	b.publish(t, writeTestCatalog(t))
+	for _, k := range agentMarkers {
+		t.Setenv(k, "")
+	}
+	for _, person := range []bool{false, true} {
+		repo := filepath.Join(t.TempDir(), "repo")
+		os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+		writeFile(t, filepath.Join(repo, ".paws", "packs", "_bindings"), "a file where git's pack folder goes: its install fails")
+		t.Chdir(repo)
+		if person {
+			asPerson(t, "")
+		} else {
+			old := interactive
+			interactive = func() bool { return false }
+			t.Cleanup(func() { interactive = old })
+		}
+		var out string
+		code, errOut := capture(t, &os.Stderr, func() int {
+			c, o := captureStdout(t, func() int { return Add([]string{"--project", "writing", "source-control/git"}) })
+			out = o
+			return c
+		})
+		if code != 1 || !strings.Contains(out, "Added writing") || !strings.Contains(errOut, "add source-control/git") {
+			t.Fatalf("writing added, git failed: %d %s %s", code, out, errOut)
+		}
+		if person && (!gate.LoadTrusted().Has(gate.RealPath(repo)) || !strings.Contains(out, "Trusted this repo's own rules")) {
+			t.Errorf("a person's add trusts the repo for the pack it installed: %s", out)
+		}
+		if !person && !strings.Contains(out, "are off until you trust it") {
+			t.Errorf("without a person, add says the installed rules are off: %s", out)
+		}
+	}
+}

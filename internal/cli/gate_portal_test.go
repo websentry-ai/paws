@@ -390,11 +390,11 @@ func TestSessionStartSpawnsABackgroundSync(t *testing.T) {
 	}
 }
 
-// Rounds in parallel processes are serialized by $PAWS_HOME/portal/sync.lock: while another round holds
+// Rounds in parallel processes are serialized by $PAWS_HOME/sync-round.lock: while another round holds
 // it, a round makes no request; a lock its round died holding is taken over once stale.
 func TestSyncRoundLock(t *testing.T) {
 	home, srv := syncEnv(t)
-	lock := filepath.Join(home, "portal", "sync.lock")
+	lock := filepath.Join(home, "sync-round.lock")
 	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
 		t.Fatal(err)
 	}

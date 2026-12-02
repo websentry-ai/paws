@@ -156,6 +156,9 @@ func Sync(args []string) int {
 		}
 		dry = true
 	}
+	if !dry {
+		recoverPortalAside()
+	}
 	creds, err := loadCredentials()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
@@ -179,6 +182,10 @@ func Sync(args []string) int {
 	}
 	if creds.AccountEmail != "" {
 		fmt.Printf("Account: %s\n", printable(creds.AccountEmail))
+	}
+	if !retryReplace(creds) {
+		fmt.Fprintf(os.Stderr, "paws: the login changed while syncing; run `%s sync` again\n", cliName)
+		return 1
 	}
 	rep, err := syncNow(creds, cwd)
 	if errors.Is(err, errRevoked) {
@@ -214,18 +221,18 @@ func syncNow(creds *credentials, cwd string) (syncReport, error) {
 	res, err := uploadRecords(creds, st.AppliedHash, cwd, recs, true)
 	rep.Uploaded = res.n
 	if err != nil {
-		forgetIfRevoked(err)
+		forgetIfRevoked(creds, err)
 		return rep, err
 	}
 	rep.Uploads = true
 	now := time.Now().UTC()
 	st.LastUpload, st.LastCheck = now, now
 	rep.Config, err = pullConfig(creds, &st, res.configHash, cwd)
-	if forgetIfRevoked(err) {
+	if forgetIfRevoked(creds, err) {
 		return rep, err
 	}
 	rep.Skills = st.Skills
-	if serr := savePortalState(st); err == nil {
+	if serr := whileLoggedIn(creds, func() error { return savePortalState(st) }); err == nil {
 		err = serr
 	}
 	if rep.Config != nil && rep.Config.Hash == st.AppliedHash {
@@ -558,6 +565,11 @@ func uploadRecords(creds *credentials, applied, cwd string, recs []pendingRecord
 		bs = [][]pendingRecord{nil}
 	}
 	for _, b := range bs {
+		// Right before each upload, under the credentials lock: still this login (token and portal)? A round that
+		// passed its check before a switch or logout stops here, and the records stay pending for the new login.
+		if err := whileLoggedIn(creds, func() error { return nil }); err != nil {
+			return res, err
+		}
 		body.Records = recordsOf(b)
 		resp, err := postSync(creds, body)
 		if err != nil {
@@ -568,7 +580,12 @@ func uploadRecords(creds *credentials, applied, cwd string, recs []pendingRecord
 			continue
 		}
 		res.n += len(b)
-		if err := writePrivate(syncStatePath(), b[len(b)-1].after); err != nil {
+		// The cursor moves only while creds is still the laptop's login: an upload that finishes after a switch or a
+		// logout leaves it alone and stops (see whileLoggedIn).
+		if err := whileLoggedIn(creds, func() error { return writePrivate(syncStatePath(), b[len(b)-1].after) }); err != nil {
+			if errors.Is(err, errLoginChanged) {
+				return res, err
+			}
 			return res, fmt.Errorf("saving sync state: %v", err)
 		}
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -29,10 +30,13 @@ const defaultPortalAPI = "https://paws-api.getunbound.ai"
 // defaultSiteURL is the paws website, where the catalog is browsed.
 const defaultSiteURL = "https://paws.getunbound.ai"
 
-// Test seams: tests replace these so polling doesn't wait and no browser opens.
+// Test seams: tests replace these so polling doesn't wait and no browser opens; loginSaved runs right after login's
+// save, where another paws command could log in next; writeCredentials is login's save.
 var (
-	sleep   = time.Sleep
-	openURL = openBrowser
+	sleep            = time.Sleep
+	openURL          = openBrowser
+	loginSaved       = func() {}
+	writeCredentials = func(path string, c credentials) error { return writePrivate(path, c) }
 )
 
 // portalClient and portalCtx carry every portal request; a hook round swaps in a shorter
@@ -77,6 +81,9 @@ type credentials struct {
 	// Empty when nothing had been synced, or for a login from before scan.
 	SyncFrom  string `json:"sync_from,omitempty"`
 	SyncFromN int    `json:"sync_from_count,omitempty"` // with SyncFrom, sync's cursor: records at that second up to here
+	// Replaces is the token of this laptop's old device of the same account when handing it over to this login
+	// (POST /device/replace) failed: `paws sync` tries once more.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 func credentialsPath() string {
@@ -100,6 +107,11 @@ func loadCredentials() (*credentials, error) {
 	if err != nil {
 		return nil, err
 	}
+	return credentialsFrom(path, data)
+}
+
+// credentialsFrom parses credentials.json's bytes as loadCredentials does.
+func credentialsFrom(path string, data []byte) (*credentials, error) {
 	var c credentials
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("%s is unreadable (%v); run `%s login` again", path, err, cliName)
@@ -113,19 +125,14 @@ func loadCredentials() (*credentials, error) {
 	return &c, nil
 }
 
-// writePrivate writes a 0600 file in a 0700 directory: the token is a secret.
+// writePrivate writes a 0600 file in a 0700 directory (the token is a secret), atomically: a failed write leaves the
+// old file whole.
 func writePrivate(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600) // WriteFile keeps the mode of an existing, looser file
+	return writeAtomic(path, append(data, '\n'), 0o600)
 }
 
 // postJSON posts body to url and returns the status and response body.
@@ -210,15 +217,17 @@ func printable(s string) string {
 	}, s)
 }
 
-// Login links this machine to a portal account: `paws login` runs the device flow in the
-// browser; `paws login --key <one-time-key>` connects a machine with no browser (`--key -`
-// reads the key from stdin, keeping it out of shell history). Then it syncs once, so the
-// portal sees this machine's skills right away.
+// Login links this machine to a portal account: `paws login` shows a code that the user confirms on the paws site,
+// signed in to their own account. Then it syncs once, so the portal sees this machine's skills right away.
+// The portal is the default one unless --api names another: PAWS_PORTAL_API is ignored here, so a pasted variable
+// can't send the login to a server that approves anything. Logging in to a portal other than the default (a pasted
+// `--api`), or moving a logged-in laptop to another account or portal, asks first on the terminal, and without one it
+// is refused.
 func Login(args []string) int {
 	args, scan, days, ok := loginScanFlags(args)
-	key, keyOK := loginKey(args)
-	if !ok || !keyOK {
-		fmt.Fprintln(os.Stderr, "usage: unbound-paws login [--key <one-time-key> | --key -] [--scan [--days 30|90]]")
+	api, apiOK := loginAPI(args)
+	if !ok || !apiOK {
+		fmt.Fprintln(os.Stderr, "usage: unbound-paws login [--api <url>] [--scan [--days 30|90]]")
 		return 2
 	}
 	path := credentialsPath()
@@ -226,7 +235,9 @@ func Login(args []string) int {
 		fmt.Fprintln(os.Stderr, "paws: no home directory for credentials.json; set PAWS_HOME")
 		return 1
 	}
-	api := portalAPI()
+	if v := strings.TrimRight(os.Getenv("PAWS_PORTAL_API"), "/"); v != "" && v != api {
+		fmt.Fprintf(os.Stderr, "paws: login ignores PAWS_PORTAL_API; to log in to %s, run `%s login --api %s`\n", printable(v), cliName, printable(v))
+	}
 	loopback, err := checkPortalAPI(api)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
@@ -235,24 +246,33 @@ func Login(args []string) int {
 	if loopback {
 		fmt.Fprintf(os.Stderr, "paws: warning: %s is plain http; use it only for a local portal\n", api)
 	}
-	if key == "-" {
-		if key, err = readKey(os.Stdin); err != nil {
-			fmt.Fprintf(os.Stderr, "paws: %v\n", err)
+	// Questions come before the portal is contacted where they can: a portal other than the default, and a login this
+	// laptop already holds elsewhere or can't read. A loopback portal is this machine, so it isn't asked about.
+	in := bufio.NewReader(os.Stdin)
+	// The login is checked against this snapshot, and the new one is saved only over it (see withCredentials).
+	snap := credsSnapshot()
+	old, oldErr := currentLogin(path, snap)
+	host := portalHost(api)
+	if api != defaultPortalAPI && !loopbackHost(api) && (old == nil || strings.TrimSuffix(old.API, "/") != api) &&
+		!ask(in, fmt.Sprintf("Log in to a non-default portal %s?", host),
+			fmt.Sprintf("not logging in to the non-default portal %s without a terminal to confirm.", host), "Not logged in.") {
+		return 1
+	}
+	switched := false
+	switch {
+	case oldErr != nil:
+		if !confirmReplaceUnreadable(in, oldErr, host) {
 			return 1
 		}
+	case old != nil && strings.TrimSuffix(old.API, "/") != api:
+		if !confirmSwitch(in, old, "", api) {
+			return 1
+		}
+		switched = true
 	}
-	// Logging in again on this laptop (step 2 run twice, or another account) replaces its device: the portal retires
-	// the old one, so its history scan and laptop slot stop counting.
-	replaces := ""
-	if old, err := loadCredentials(); err == nil && old != nil && strings.TrimSuffix(old.API, "/") == strings.TrimSuffix(api, "/") {
-		replaces = old.Token
-	}
-	var tok deviceToken
-	if key != "" {
-		tok, err = redeemKey(api, key, replaces)
-	} else {
-		tok, err = deviceLogin(api, replaces)
-	}
+	// No token to replace goes with the login: the old device is retired only once the new login is saved, so a
+	// refused switch or a failed save never leaves the laptop with neither.
+	tok, err := deviceLogin(api)
 	if errors.Is(err, errAccountDeleted) {
 		fmt.Fprintln(os.Stderr, accountDeletedMessage)
 		return 1
@@ -263,21 +283,149 @@ func Login(args []string) int {
 	}
 	c := credentials{API: api, Token: tok.Token, DeviceID: tok.DeviceID, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		AccountEmail: strings.TrimSpace(printable(tok.AccountEmail))}
-	// Scan needs to know which audit records this account received through sync.
-	cur := accountSyncFrom(api, c.AccountEmail)
-	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
-	if err := writePrivate(path, c); err != nil {
-		fmt.Fprintf(os.Stderr, "paws: saving credentials: %v\n", err)
-		return 1
+	// The account is known only once the code is confirmed; an unknown one on either side counts as another. A "no"
+	// keeps the old login and gives the new device back.
+	if old != nil && !switched && !sameAccount(old, c.AccountEmail, api) {
+		if !confirmSwitch(in, old, c.AccountEmail, api) {
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			return 1
+		}
+		switched = true
 	}
-	if st := loadPortalState(); st.Revoked {
-		st.Revoked, st.AccountDeleted = false, false
-		savePortalState(st)
+	// Save over the login that was checked. If another paws command changed it while the browser step was pending,
+	// whatever is there now is a login this one would replace: asked about like any switch.
+	var saved credsState
+	var asideErr error // the old portal folder couldn't be moved aside
+	var aside string   // where it went, to delete once the new login is saved
+	for tries := 0; ; tries++ {
+		// One critical section: on a switch (or over a login paws couldn't read) the old login's portal folder (rules
+		// and state) is swapped out with the save. It moves aside first; if the save then fails it moves back, so the
+		// old login keeps its rules; if the folder can't move, the switch fails. Another login can't land in between,
+		// and the laptop never enforces the old account's rules under the new login.
+		var restoreErr error
+		changed, err := withCredentials(snap, func() error {
+			// A switch killed before this left the laptop login's folder aside: settle it against the credentials on
+			// disk first, so it is set aside again below on a switch, or kept when this login is to the same account.
+			recoverPortalAsideLocked(snap)
+			if switched || oldErr != nil {
+				owner, _ := ownerOf(snap)
+				a, err := setPortalAside(owner)
+				if err != nil {
+					asideErr = err
+					return err
+				}
+				aside = a
+			}
+			// Scan needs to know which audit records this account received through sync: the cursor as it stands at
+			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
+			// between the two (say while login waited on a question).
+			cur, record := accountSyncFrom(api, c.AccountEmail)
+			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
+			if err := writeCredentials(path, c); err != nil {
+				if aside != "" {
+					restoreErr = putPortalBack(aside)
+				}
+				return err
+			}
+			record()
+			saved = credsSnapshot()
+			return nil
+		})
+		if asideErr != nil {
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			fmt.Fprintf(os.Stderr, "paws: couldn't move the old login's portal rules out of %s (%v); kept the old login. Remove that folder's rule files, then run `%s login` again\n", portalDir(), asideErr, cliName)
+			return 1
+		}
+		if err != nil {
+			// The old credentials stay (the write is atomic); give the new device back so it doesn't linger.
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			fmt.Fprintf(os.Stderr, "paws: saving credentials: %v; kept the old login\n", err)
+			if restoreErr != nil {
+				fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are in %s and couldn't go back (%v); move that folder to %s\n", aside, restoreErr, portalDir())
+			}
+			return 1
+		}
+		if !changed {
+			break
+		}
+		snap = credsSnapshot()
+		old, oldErr = currentLogin(path, snap)
+		// The same checks as before the browser step: the same account on the same portal is no switch.
+		switched = old != nil && !sameAccount(old, c.AccountEmail, api)
+		ok := tries < 2
+		if !ok {
+			fmt.Fprintf(os.Stderr, "paws: the login on this laptop kept changing while you were confirming the code (another paws command is logging in or out); this login wasn't saved. Run `%s login` again once that command is done\n", cliName)
+		}
+		if ok && (oldErr != nil || switched) {
+			fmt.Fprintln(os.Stderr, "paws: the login on this laptop changed while you were confirming the code")
+			if oldErr != nil {
+				ok = confirmReplaceUnreadable(in, oldErr, host)
+			} else {
+				ok = confirmSwitch(in, old, c.AccountEmail, api)
+			}
+		}
+		if !ok {
+			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			return 1
+		}
 	}
+	loginSaved()
+	if aside != "" {
+		if err := os.RemoveAll(aside); err != nil {
+			fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are set aside in %s and couldn't be removed (%v); delete that folder\n", aside, err)
+		}
+	}
+	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
+	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
+	switch {
+	case switched:
+		retireOld(old)
+	case old != nil:
+		if err := replaceOld(&c, old); err != nil {
+			// Keep the old token for `paws sync` to try again, only in the login this command saved.
+			pending := c
+			pending.Replaces = old.Token
+			changed, werr := withCredentials(saved, func() error {
+				if err := writePrivate(path, pending); err != nil {
+					return err
+				}
+				saved = credsSnapshot()
+				return nil
+			})
+			switch {
+			case werr != nil || changed:
+				why := "the login changed meanwhile"
+				if werr != nil {
+					why = werr.Error()
+				}
+				fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v), and couldn't save it to try again (%s); it won't be retried: remove the older entry for this laptop under Settings, Your laptops\n", err, why)
+			default:
+				c.Replaces = old.Token
+				fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); `%s sync` tries again\n", err, cliName)
+			}
+		}
+	}
+	// A handover an earlier login left pending is dropped with the login it belonged to: its device is logged out.
+	if old != nil {
+		logoutPending(old)
+	}
+	whileLoggedIn(&c, func() error {
+		if st := loadPortalState(); st.Revoked {
+			st.Revoked, st.AccountDeleted = false, false
+			return savePortalState(st)
+		}
+		return nil
+	})
 	if c.AccountEmail != "" {
 		fmt.Printf("Logged in as %s.\n", c.AccountEmail)
 	} else {
 		fmt.Println("Logged in.")
+	}
+	// The first sync uploads with this login's token and applies its account's config: only while credentials.json
+	// still holds this login. Another login saved meanwhile (the handover above waits on the network) owns the laptop now.
+	if changed, err := withCredentials(saved, func() error { return nil }); changed || err != nil {
+		fmt.Fprintf(os.Stderr, "paws: another paws command changed the login on this laptop meanwhile; skipped the first sync for this one\n")
+		return 1
 	}
 	cwd, _ := os.Getwd()
 	rep, err := syncNow(&c, cwd)
@@ -296,6 +444,188 @@ func Login(args []string) int {
 		fmt.Fprintf(os.Stderr, "paws: logged in, but the scan didn't go through (run `%s scan` to retry)\n", cliName)
 	}
 	return 0
+}
+
+// loginAPI reads `--api URL`; with no arguments, login uses the default portal.
+func loginAPI(args []string) (string, bool) {
+	switch {
+	case len(args) == 0:
+		return defaultPortalAPI, true
+	case len(args) == 2 && args[0] == "--api" && args[1] != "":
+		return strings.TrimRight(args[1], "/"), true
+	}
+	return "", false
+}
+
+// confirmSwitch asks before this laptop leaves the login in old for another account (newEmail) or another portal
+// (newEmail is "" when only the portal changed, since the account is known only after the browser step). Without a
+// terminal it refuses and says how to switch on purpose.
+func confirmSwitch(in *bufio.Reader, old *credentials, newEmail, api string) bool {
+	from, to := "an account", "an account"
+	if old.AccountEmail != "" {
+		from = old.AccountEmail
+	}
+	if newEmail != "" {
+		to = newEmail
+	}
+	host := portalHost(api)
+	if oldHost := portalHost(old.API); oldHost != host {
+		from += " on " + oldHost
+	}
+	return ask(in, fmt.Sprintf("This laptop is linked to %s. Link it to %s on %s instead?", from, to, host),
+		fmt.Sprintf("this laptop is linked to %s; not linking it to %s on %s without a terminal to confirm. To switch, run `%s logout`, then `%s login` again.", from, to, host, cliName, cliName),
+		"Kept the current login.")
+}
+
+// sameAccount reports whether old is a login to account email on portal api; an account either side doesn't name
+// counts as another.
+func sameAccount(old *credentials, email, api string) bool {
+	return strings.TrimSuffix(old.API, "/") == api && old.AccountEmail != "" && strings.EqualFold(old.AccountEmail, email)
+}
+
+// currentLogin is the login in snap. A file paws can't read, or one with no token or portal address, may still be
+// someone's login: it is reported as one paws can't read, so it is replaced only when asked.
+func currentLogin(path string, snap credsState) (*credentials, error) {
+	old, err := snap.login(path)
+	if old == nil && err == nil && !snap.missing {
+		err = fmt.Errorf("%s has no token or portal address", path)
+	}
+	return old, err
+}
+
+// confirmReplaceUnreadable asks before a login replaces one paws can't read.
+func confirmReplaceUnreadable(in *bufio.Reader, readErr error, host string) bool {
+	fmt.Fprintf(os.Stderr, "paws: can't read the current login: %v\n", readErr)
+	return ask(in, fmt.Sprintf("Replace it with a login on %s?", host),
+		fmt.Sprintf("not replacing a login paws can't read without a terminal to confirm. To replace it, run `%s logout`, then `%s login` again.", cliName, cliName),
+		"Kept the current login.")
+}
+
+// ask puts a yes/no question to the person at the terminal (no is the default). Without a terminal it prints refusal
+// and answers no: an agent or a pasted script can't say yes.
+func ask(in *bufio.Reader, question, refusal, no string) bool {
+	if !byPerson() { // a terminal, and no agent's marker: an agent never answers these
+		if k := agentEnv(); k != "" {
+			fmt.Fprintf(os.Stderr, "paws: %s is set, so an agent runs this; run it yourself, in your terminal.\n", k)
+		}
+		fmt.Fprintln(os.Stderr, "paws: "+refusal)
+		return false
+	}
+	fmt.Print(question + " [y/N] ")
+	line, err := in.ReadString('\n')
+	if err != nil {
+		fmt.Println()
+	}
+	if a := strings.ToLower(strings.TrimSpace(line)); a == "y" || a == "yes" {
+		return true
+	}
+	fmt.Println(no)
+	return false
+}
+
+// loopbackHost reports whether a portal address is this machine.
+func loopbackHost(api string) bool {
+	u, err := url.Parse(api)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+// replaceOld has the new device of the same account take over from the laptop's old one (its scan and inventory)
+// with POST /device/replace. A portal from before that endpoint (404) gets the old device logged out instead. Any
+// other failure keeps the old device as it is (logging it out would drop the handover) and returns the error.
+func replaceOld(c, old *credentials) error {
+	status, body, err := postJSON(c.API+"/paws/v1/device/replace", c.Token, map[string]string{"replaces": old.Token})
+	switch {
+	case err != nil:
+		return err
+	case status/100 == 2:
+		return nil
+	case status == http.StatusNotFound:
+		retireOld(old)
+		return nil
+	}
+	return portalError(status, body)
+}
+
+// logoutPending logs out the older device c still meant to hand over (Replaces), best effort, before the token is
+// forgotten; if that fails, it says where to remove it.
+func logoutPending(c *credentials) {
+	if c.Replaces == "" || logoutPendingQuietly(c) {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "paws: couldn't log out an older device of this laptop on %s; remove it under Settings, Your laptops there\n", portalHost(c.API))
+}
+
+// logoutPendingQuietly logs out the device c.Replaces names and reports whether that worked (or there was none).
+func logoutPendingQuietly(c *credentials) bool {
+	if c.Replaces == "" {
+		return true
+	}
+	status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Replaces, map[string]string{})
+	return err == nil && retired(status)
+}
+
+// retryReplace is `paws sync`'s one more try at a handover login couldn't finish. Either way the pending token is
+// forgotten; if this try fails too, the user removes the old laptop in Settings. The request can take a while, and a
+// login or logout may replace credentials.json meanwhile: the token is cleared only in the file as it is now, and only
+// if that file still holds this login and this pending token (compare and swap); c is never written back. It returns
+// false when the login changed under it, so the caller stops instead of syncing with a login that is gone.
+func retryReplace(c *credentials) bool {
+	if c.Replaces == "" {
+		return true
+	}
+	path := credentialsPath()
+	snap := credsSnapshot()
+	sameLogin := func(s credsState) *credentials {
+		cur, _ := s.login(path)
+		if cur == nil || cur.Token != c.Token || cur.API != c.API {
+			return nil
+		}
+		return cur
+	}
+	start := sameLogin(snap)
+	if start == nil || start.Replaces != c.Replaces {
+		return start != nil
+	}
+	pending := c.Replaces
+	err := replaceOld(c, &credentials{API: c.API, Token: pending, AccountEmail: c.AccountEmail})
+	c.Replaces = ""
+	start.Replaces = ""
+	changed, werr := withCredentials(snap, func() error { return writePrivate(path, start) })
+	if changed && sameLogin(credsSnapshot()) == nil {
+		return false
+	}
+	if werr != nil && err == nil {
+		err = werr
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); remove the older entry for this laptop under Settings, Your laptops\n", err)
+	}
+	return true
+}
+
+// retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.
+func retireOld(old *credentials) {
+	status, _, err := postJSON(strings.TrimSuffix(old.API, "/")+"/paws/v1/device/logout", old.Token, map[string]string{})
+	if err == nil && retired(status) {
+		return
+	}
+	who := "the account"
+	if old.AccountEmail != "" {
+		who = old.AccountEmail
+	}
+	fmt.Fprintf(os.Stderr, "paws: couldn't log this laptop out of %s on %s; remove it under Settings, Your laptops there\n", who, portalHost(old.API))
+}
+
+// portalHost is the host (and port) of a portal address, for the switch question.
+func portalHost(api string) string {
+	if u, err := url.Parse(api); err == nil && u.Host != "" {
+		return printable(u.Host)
+	}
+	return printable(api)
 }
 
 // loginScanFlags takes --scan and --days N out of login's arguments; --days needs --scan.
@@ -320,34 +650,8 @@ func loginScanFlags(args []string) (rest []string, scan bool, days int, ok bool)
 	return rest, scan, days, scan || !daysSet
 }
 
-// loginKey reads `--key K` or `--key=K`; no arguments means the device flow.
-func loginKey(args []string) (string, bool) {
-	switch {
-	case len(args) == 0:
-		return "", true
-	case len(args) == 2 && args[0] == "--key" && args[1] != "":
-		return args[1], true
-	case len(args) == 1 && strings.HasPrefix(args[0], "--key=") && len(args[0]) > len("--key="):
-		return strings.TrimPrefix(args[0], "--key="), true
-	}
-	return "", false
-}
-
-// readKey reads a one-time key from r (`paws login --key -`): the first line, trimmed.
-func readKey(r io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, 4096))
-	if err != nil {
-		return "", fmt.Errorf("reading the key from stdin: %v", err)
-	}
-	line, _, _ := strings.Cut(string(data), "\n")
-	if key := strings.TrimSpace(line); key != "" {
-		return key, nil
-	}
-	return "", errors.New("no key on stdin")
-}
-
 // deviceLogin shows a code to confirm in the browser and waits for the confirmation.
-func deviceLogin(api, replaces string) (deviceToken, error) {
+func deviceLogin(api string) (deviceToken, error) {
 	dc, err := requestDeviceCode(api)
 	if err != nil {
 		return deviceToken{}, err
@@ -357,38 +661,7 @@ func deviceLogin(api, replaces string) (deviceToken, error) {
 		openURL(dc.VerificationURI)
 	}
 	fmt.Println("Waiting for confirmation (Ctrl-C to cancel)...")
-	return pollDeviceToken(api, dc, replaces)
-}
-
-// redeemKey trades a one-time key made in the portal for a device token. replaces is the token this laptop held
-// before, if any.
-func redeemKey(api, key, replaces string) (deviceToken, error) {
-	body := deviceInfo()
-	body["key"] = key
-	if replaces != "" {
-		body["replaces"] = replaces
-	}
-	var tok deviceToken
-	status, resp, err := postJSON(api+"/paws/v1/device/key", "", body)
-	if err != nil {
-		return tok, err
-	}
-	switch status {
-	case http.StatusOK:
-		if json.Unmarshal(resp, &tok) == nil && tok.Status == "ok" && tok.Token != "" {
-			return tok, nil
-		}
-		return tok, errors.New("portal: malformed token response")
-	case http.StatusGone:
-		return tok, errors.New("this key was already used or has expired; make a new one in the portal")
-	case http.StatusForbidden:
-		if isAccountDeleted(resp) {
-			return tok, errAccountDeleted
-		}
-		return tok, portalError(status, resp)
-	default:
-		return tok, portalError(status, resp)
-	}
+	return pollDeviceToken(api, dc)
 }
 
 // deviceInfo names this machine to the portal.
@@ -417,11 +690,8 @@ const maxDeviceWait = 15 * time.Minute
 
 // pollDeviceToken asks every interval seconds (default 5, at most 60) until the code is
 // confirmed, denied or expired, giving up once expires_in (at most 15 minutes) has passed.
-func pollDeviceToken(api string, dc deviceCode, replaces string) (deviceToken, error) {
+func pollDeviceToken(api string, dc deviceCode) (deviceToken, error) {
 	body := map[string]string{"device_code": dc.DeviceCode}
-	if replaces != "" {
-		body["replaces"] = replaces
-	}
 	interval := time.Duration(min(dc.Interval, 60)) * time.Second
 	if interval <= 0 {
 		interval = 5 * time.Second
@@ -478,25 +748,48 @@ func retired(status int) bool {
 // logout is Logout. With strict, a portal that can't be reached or that answers anything else keeps the credentials and the
 // rules and returns 1, so the laptop's device is never left registered with no credential to retry from.
 func logout(strict bool) int {
+	return logoutFrom(credsSnapshot(), strict)
+}
+
+// logoutFrom is logout of the login in snap, which the caller read: it logs out only that login, and removes the
+// file only while it still holds snap (uninstall passes the snapshot it checked).
+func logoutFrom(snap credsState, strict bool) int {
 	path := credentialsPath()
 	if path == "" {
 		fmt.Println("Not logged in.")
 		return 0
 	}
+	if !snap.same(credsSnapshot()) {
+		fmt.Fprintf(os.Stderr, "paws: the login changed (another paws command logged in or out); kept it. Run `%s logout` again to log it out\n", cliName)
+		return 1
+	}
 	// Best effort: the portal retires this laptop's device, so its history scan and laptop slot stop counting.
 	// Offline, or a portal from before this endpoint, logs out locally all the same.
-	if c, err := loadCredentials(); err == nil && c != nil && c.Token != "" {
+	if c, err := snap.login(path); err == nil && c != nil && c.Token != "" {
 		status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Token, map[string]string{})
 		if strict && (err != nil || !retired(status)) {
 			fmt.Fprintln(os.Stderr, "paws: couldn't disconnect this laptop in the portal; kept your login so you can run this again when the portal answers")
 			return 1
 		}
+		logoutPending(c)
 	}
-	if err := clearPortal(); err != nil {
-		fmt.Fprintf(os.Stderr, "paws: removing portal rules: %v\n", err)
+	// Only the login logged out above is removed: a login another paws command saved meanwhile stays.
+	var err error
+	changed, lerr := withCredentials(snap, func() error {
+		if err := clearPortal(); err != nil {
+			return fmt.Errorf("removing portal rules: %v", err)
+		}
+		err = os.Remove(path)
+		return nil
+	})
+	if lerr != nil {
+		fmt.Fprintf(os.Stderr, "paws: %v\n", lerr)
 		return 1
 	}
-	err := os.Remove(path)
+	if changed {
+		fmt.Fprintf(os.Stderr, "paws: the login changed while logging out (another paws command); kept it. Run `%s logout` again to log it out\n", cliName)
+		return 1
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		fmt.Println("Not logged in.")
@@ -515,12 +808,14 @@ func logout(strict bool) int {
 // again with the same account keeps the first point: a later point would treat records this account already received
 // as not uploaded, and scan would count those calls twice. (Records another account synced in between are then taken
 // as this account's too, so a scan can only undercount them.) The first account noted on a machine starts at the
-// beginning, for the same reason.
-func accountSyncFrom(api, account string) syncCursor {
+// beginning, for the same reason. record notes a new point in sync-from.json; login calls it only once its save
+// succeeded, so a failed login leaves no point behind for a retry to reuse.
+func accountSyncFrom(api, account string) (cur syncCursor, record func()) {
+	record = func() {}
 	state := syncStatePath()
 	cur, err := loadSyncCursor(state)
 	if state == "" || err != nil {
-		return syncCursor{}
+		return syncCursor{}, record
 	}
 	path := filepath.Join(filepath.Dir(state), "sync-from.json")
 	first := map[string]syncCursor{}
@@ -529,7 +824,7 @@ func accountSyncFrom(api, account string) syncCursor {
 	}
 	key := strings.TrimSuffix(api, "/") + " " + strings.ToLower(account)
 	if seen, ok := first[key]; ok {
-		return seen
+		return seen, record
 	}
 	if len(first) == 0 {
 		// No login has been noted here yet: either a new machine (the cursor is at the start anyway) or one
@@ -538,8 +833,7 @@ func accountSyncFrom(api, account string) syncCursor {
 		cur = syncCursor{}
 	}
 	first[key] = cur
-	_ = writePrivate(path, first)
-	return cur
+	return cur, func() { _ = writePrivate(path, first) }
 }
 
 // globallyHooked reports whether any harness runs paws in every project: its user hook file registers paws.

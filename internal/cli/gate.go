@@ -98,6 +98,7 @@ func GateFor(args []string) (code int) {
 			}
 		}
 	}
+	recoverPortalAside() // a login killed mid-switch: the old login's rules apply again
 	res := gate.Collect(h.Cwd)
 	d := decide(h.Event, h.Calls, res.Rules)
 	var problems []string

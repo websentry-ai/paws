@@ -188,18 +188,137 @@ func clearPortal() error {
 	return nil
 }
 
-// forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account: the
-// token is dead, so the portal's rules, state and credentials go, as with `paws logout`, and
-// state.json remembers why. It reports whether it did.
-func forgetIfRevoked(err error) bool {
+// asideMarker names the file in a set-aside portal folder that says whose rules it holds.
+const asideMarker = "login.json"
+
+// asideOwner is whose rules a set-aside portal folder holds: an account on a portal (rules belong to the account, so
+// a later login to it with a new token gets them back), or Unreadable for a login paws couldn't read. A login from a
+// portal that sends no account email can't be told from another account's by its account, so it is named by a hash of
+// its token instead: only that same login gets the rules back (a new login's first sync fetches its own).
+type asideOwner struct {
+	API        string `json:"api,omitempty"`
+	Account    string `json:"account,omitempty"`
+	Token      string `json:"token_sha256,omitempty"` // only when Account is empty
+	Unreadable bool   `json:"unreadable,omitempty"`
+}
+
+// ownerOf is the login snap holds as an asideOwner; ok is false when there is no credentials file.
+func ownerOf(snap credsState) (o asideOwner, ok bool) {
+	if snap.missing {
+		return asideOwner{}, false
+	}
+	c, err := snap.login(credentialsPath())
+	if err != nil || c == nil {
+		return asideOwner{Unreadable: true}, true
+	}
+	o = asideOwner{API: strings.TrimSuffix(c.API, "/"), Account: strings.ToLower(c.AccountEmail)}
+	if o.Account == "" {
+		sum := sha256.Sum256([]byte(c.Token))
+		o.Token = hex.EncodeToString(sum[:])
+	}
+	return o, true
+}
+
+// setPortalAside moves the portal folder (rules and state) of the login owner to a reserved name in PAWS_HOME, in one
+// rename: the same filesystem, so the rename can't fail across mounts. The gate never loads rules under that name. The
+// marker naming owner goes in first, so a set-aside folder always has one (see recoverPortalAside). "" when there is
+// no portal folder.
+func setPortalAside(owner asideOwner) (string, error) {
+	dir := portalDir()
+	if dir == "" {
+		return "", nil
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	if err := writePrivate(filepath.Join(dir, asideMarker), owner); err != nil {
+		return "", err
+	}
+	aside := filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err := os.Rename(dir, aside); err != nil {
+		os.Remove(filepath.Join(dir, asideMarker))
+		return "", err
+	}
+	return aside, nil
+}
+
+// putPortalBack moves a set-aside folder back to the portal folder and drops its marker.
+func putPortalBack(aside string) error {
+	if err := os.Rename(aside, portalDir()); err != nil {
+		return err
+	}
+	os.Remove(filepath.Join(portalDir(), asideMarker))
+	return nil
+}
+
+// recoverPortalAside finishes a switch that login didn't: one killed after it set the old login's portal folder aside.
+// If the folder still belongs to the laptop's login (its account on its portal: the new login was never saved, or the
+// same account logged in again since), it goes back, so its rules apply again; one left by a switch that went through
+// is removed. It runs at the start of the gate and of sync, and costs a stat when there is a portal folder; it works
+// under the credentials lock, so a login in progress finishes first.
+func recoverPortalAside() {
+	if portalAsides() == nil {
+		return
+	}
+	snap := credsSnapshot()
+	withCredentials(snap, func() error { recoverPortalAsideLocked(snap); return nil })
+}
+
+// portalAsides lists the set-aside portal folders, only when there is no portal folder (the one case they're
+// recovered in): nil otherwise.
+func portalAsides() []string {
+	dir := portalDir()
+	if dir == "" {
+		return nil
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	asides, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+"*"))
+	return asides
+}
+
+// recoverPortalAsideLocked is recoverPortalAside's work, under the credentials lock, for the login in snap: the
+// credentials on disk.
+func recoverPortalAsideLocked(snap credsState) {
+	cur, loggedIn := ownerOf(snap)
+	for _, a := range portalAsides() {
+		var owner asideOwner
+		data, err := os.ReadFile(filepath.Join(a, asideMarker))
+		mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur
+		if !mine {
+			os.RemoveAll(a)
+			continue
+		}
+		if _, err := os.Lstat(portalDir()); errors.Is(err, os.ErrNotExist) {
+			putPortalBack(a)
+		}
+	}
+}
+
+// forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account, for the login c the
+// request used: the token is dead, so the portal's rules, state and credentials go, as with `paws logout`, and
+// state.json remembers why. A pending handover's older device is logged out first (best effort, quietly: this runs in
+// hooks too). A login another paws command saved meanwhile is left alone. It reports whether err was a revocation.
+func forgetIfRevoked(c *credentials, err error) bool {
 	if !errors.Is(err, errRevoked) {
 		return false
 	}
-	clearPortal()
-	if path := credentialsPath(); path != "" {
-		os.Remove(path)
+	path := credentialsPath()
+	snap := credsSnapshot()
+	cur, _ := snap.login(path)
+	if c == nil || cur == nil || cur.Token != c.Token || cur.API != c.API {
+		return true // that login is gone already
 	}
-	savePortalState(portalState{Revoked: true, AccountDeleted: errors.Is(err, errAccountDeleted)})
+	logoutPendingQuietly(cur)
+	withCredentials(snap, func() error {
+		clearPortal()
+		os.Remove(path)
+		savePortalState(portalState{Revoked: true, AccountDeleted: errors.Is(err, errAccountDeleted)})
+		return nil
+	})
 	return true
 }
 
@@ -261,7 +380,7 @@ func pullConfig(creds *credentials, st *portalState, known, cwd string) (*applyR
 		return nil, err
 	}
 	useSkillFiles(creds.API) // the backend that sent the config holds its skills' files
-	res, err := applyConfig(cfg, cwd, st.Agents)
+	res, err := applyConfig(cfg, cwd, st.Agents, creds)
 	if err == nil {
 		// Only a clean apply is recorded: after a failed one (say a rule file paws couldn't remove), the state stays as
 		// it was, an older paws's included, so the next check sees the same drift and retries.
@@ -330,11 +449,12 @@ func portalGet(creds *credentials, path string, v any) error {
 	return nil
 }
 
-// applyConfig makes $PAWS_HOME/portal/ hold exactly the config's rule files: one per skill
+// applyConfig makes $PAWS_HOME/portal/ hold exactly the config's rule files (for creds' login, still the laptop's: nil
+// skips that check): one per skill
 // and action. Skills install first, and a skill's rules
 // are written only once its SKILL.md is in place (user skills, or cwd's project), so a rule is
 // never live before the skill it requires can load.
-func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, error) {
+func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentials) (applyResult, error) {
 	res := applyResult{Hash: cfg.ConfigHash}
 	dir := portalDir()
 	if dir == "" {
@@ -344,6 +464,10 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 	skillsDir := stores[0]
 	projectSkills := pack.ProjectTarget(projectRoot(cwd)).SkillsDir
 	loaded := loadedSkillDirs(true, projectRoot(cwd), agents)
+	// One skill at a time: download it (nothing written, no lock held), then install it and copy it to the other
+	// harnesses under a check that creds is still the laptop's login (see whileLoggedIn), then let it go, so a big
+	// config never holds every skill in memory. A login that changes partway stops before the next install; the rule
+	// files are written only under the last check.
 	want := map[string][]byte{} // path under dir -> content
 	var errs []error
 	for _, s := range cfg.Skills {
@@ -362,7 +486,20 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 			// Not pending: the config is applied as the user has it. portalDrifted re-applies once their copy is gone.
 			continue
 		}
-		files, skip, err := skillFiles(s, stores, dir, &res.Kept)
+		var got fetchResult
+		if catalog.ValidSkillName(s.Name) {
+			got.f, got.outcome, got.err = fetchPortalSkill(s, skillsDir)
+		}
+		var files map[string][]byte
+		var skip string
+		var err error
+		if lerr := whileLoggedIn(creds, func() error {
+			files, skip, err = skillFiles(s, stores, dir, &res.Kept, got)
+			return nil
+		}); lerr != nil {
+			return res, lerr
+		}
+		got = fetchResult{} // the downloaded files go now
 		if err != nil {
 			errs = append(errs, fmt.Errorf("skill %s: %w", s.Name, err))
 		}
@@ -388,10 +525,20 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 	}
 	sort.Strings(res.Applied)
 	res.ExpectHashes = expectHashes(dir, want)
-	if err := writeManaged(dir, want); err != nil {
+	if err := whileLoggedIn(creds, func() error { return writeManaged(dir, want) }); err != nil {
+		if errors.Is(err, errLoginChanged) {
+			return res, err
+		}
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)
+}
+
+// fetchResult is what fetchPortalSkill got for one skill.
+type fetchResult struct {
+	f       *pack.FetchedSkill
+	outcome string
+	err     error
 }
 
 // expectHashes parses each rule file in want as the gate will, and hashes its checks (see expectHash), by rule name.
@@ -408,12 +555,12 @@ func expectHashes(dir string, want map[string][]byte) map[string]string {
 // skillFiles installs a skill when it comes from the catalog and returns its rule files.
 // skip says why some or all of it was left out; err is a failure worth retrying. kept gets the skill's folders paws
 // left as they are.
-func skillFiles(s portalSkill, stores []string, dir string, kept *[]string) (map[string][]byte, string, error) {
+func skillFiles(s portalSkill, stores []string, dir string, kept *[]string, got fetchResult) (map[string][]byte, string, error) {
 	if !catalog.ValidSkillName(s.Name) {
 		return nil, "invalid skill name", nil
 	}
 	files := map[string][]byte{}
-	skip, installErr := prepareSkill(s, stores, kept)
+	skip, installErr := prepareSkill(s, stores, kept, got)
 	if skip != "" {
 		return nil, skip, installErr
 	}
@@ -450,9 +597,12 @@ func hasSkill(name string, skillsDirs ...string) bool {
 // prepareSkill installs a full skill into the first of stores, and copies it into the rest, before its rules go
 // live. A non-empty skip means its rules must not be written; an error with no skip means an older copy serves
 // meanwhile. A catalog skill's folder that is the user's own or edited is left as is and added to kept.
-func prepareSkill(s portalSkill, stores []string, kept *[]string) (string, error) {
+func prepareSkill(s portalSkill, stores []string, kept *[]string, got fetchResult) (string, error) {
 	skillsDir := stores[0]
-	outcome, err := installPortalSkill(s, skillsDir)
+	outcome, err := got.outcome, got.err
+	if got.f != nil && err == nil {
+		outcome, err = got.f.Install()
+	}
 	_, serr := os.Stat(filepath.Join(skillsDir, s.Name))
 	switch {
 	case outcome == pack.UpstreamMismatch && serr == nil:
@@ -511,23 +661,23 @@ func pawsInstalls(s portalSkill) bool {
 	return s.ContentHash != "" || s.Upstream != nil && s.Upstream.Repo != ""
 }
 
-// installPortalSkill installs a catalog skill from the paws backend: the files the config's content hash names,
-// checked against it. An upstream skill must name a github.com repo at a commit, where the backend got the files; a
-// custom skill (no hash) is the user's to provide, "" with no error.
-func installPortalSkill(s portalSkill, skillsDir string) (string, error) {
+// fetchPortalSkill fetches a catalog skill from the paws backend (nothing written; see pack.FetchSkillByHash): the
+// files the config's content hash names, checked against it. An upstream skill must name a github.com repo at a
+// commit, where the backend got the files; a custom skill (no hash) is the user's to provide, "" with no error.
+func fetchPortalSkill(s portalSkill, skillsDir string) (*pack.FetchedSkill, string, error) {
 	want, source := s.ContentHash, "catalog:"+s.Name
 	if u := s.Upstream; u != nil && u.Repo != "" {
 		if want == "" {
 			want = u.ContentHash
 		}
 		if want == "" || !strings.HasPrefix(u.Repo, "github.com/") || !catalog.RepoRe.MatchString(u.Repo) || !catalog.RefRe.MatchString(u.Ref) {
-			return badPin, nil
+			return nil, badPin, nil
 		}
 		source = u.Repo + "@" + u.Ref
 	} else if want == "" {
-		return "", nil
+		return nil, "", nil
 	}
-	return pack.InstallSkillByHash(portalCtx, skillsDir, s.Name, source, want)
+	return pack.FetchSkillByHash(portalCtx, skillsDir, s.Name, source, want)
 }
 
 // ruleFileName is "<skill>--<action id>", the id cut to file-name characters; the action's

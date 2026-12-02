@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/websentry-ai/paws/internal/gate"
 )
 
 const (
@@ -39,6 +41,7 @@ func syncInHook(cwd string) {
 // changed. Errors are dropped and nothing is printed, since a hook's stdout carries its decision. A 401
 // logs this machine out (forgetIfRevoked).
 func syncRound(cwd string, every time.Duration) {
+	recoverPortalAside()
 	creds, err := loadCredentials()
 	if err != nil || creds == nil {
 		return
@@ -58,7 +61,11 @@ func syncRound(cwd string, every time.Duration) {
 	if upload {
 		st.LastUpload = now
 	}
-	savePortalState(st) // claim the slot before the network: a parallel session's round skips it
+	// Claim the slot before the network, so a parallel session's round skips it; every state write here goes in only
+	// while creds is still the laptop's login (see whileLoggedIn).
+	if whileLoggedIn(creds, func() error { return savePortalState(st) }) != nil {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), stopHookDeadline)
 	defer cancel()
@@ -70,16 +77,16 @@ func syncRound(cwd string, every time.Duration) {
 	if upload {
 		recs, _ := pendingRecords()
 		up, err := uploadRecords(creds, st.AppliedHash, cwd, recs, true)
-		if forgetIfRevoked(err) || err != nil {
+		if forgetIfRevoked(creds, err) || err != nil {
 			return
 		}
 		known = up.configHash
 	}
 	res, err := pullConfig(creds, &st, known, cwd)
-	if forgetIfRevoked(err) {
+	if forgetIfRevoked(creds, err) {
 		return
 	}
-	savePortalState(st) // the agents pullConfig noted, even when nothing changed
+	whileLoggedIn(creds, func() error { return savePortalState(st) }) // the agents pullConfig noted, even when nothing changed
 	if res == nil {
 		return
 	}
@@ -92,16 +99,25 @@ func syncRound(cwd string, every time.Duration) {
 // round ends within stopHookDeadline.
 const syncLockStale = time.Minute
 
-// lockSyncRound takes the background-round lock, $PAWS_HOME/portal/sync.lock, or reports false while
+// syncRoundLock is the background-round lock's path, $PAWS_HOME/sync-round.lock. Not in portal/: everything there is
+// the login's, written under the credentials lock, so login can swap the folder whole (see setPortalAside).
+func syncRoundLock() string {
+	dir := gate.UserDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "sync-round.lock")
+}
+
+// lockSyncRound takes the background-round lock (syncRoundLock), or reports false while
 // another process holds it. Without it, rounds in parallel processes (two sessions starting together, a
 // prompt hook beside a session start) could both pass the interval check before either saved its claim,
 // and upload the same records twice.
 func lockSyncRound() (unlock func(), ok bool) {
-	dir := portalDir()
-	if dir == "" || os.MkdirAll(dir, 0o700) != nil {
+	path := syncRoundLock()
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return nil, false
 	}
-	path := filepath.Join(dir, "sync.lock")
 	for try := 0; try < 2; try++ {
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
 			f.Close()

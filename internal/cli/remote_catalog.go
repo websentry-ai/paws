@@ -25,11 +25,12 @@ import (
 // maxSkillFiles bounds a skill download: the backend keeps skill directories up to 32 MB, base64 in JSON.
 const maxSkillFiles = 48 << 20
 
-// catalogAPI is the backend `add` and `search` ask: PAWS_PORTAL_API, else the one this machine logged in to.
+// catalogAPI is the backend `add` and `search` ask: the one this machine logged in to, else PAWS_PORTAL_API (default
+// the hosted portal). A variable can't move a logged-in laptop's catalog elsewhere.
 func catalogAPI() (string, error) {
 	api := portalAPI()
-	if c, err := loadCredentials(); err == nil && c != nil && c.API != "" && api == defaultPortalAPI {
-		api = c.API
+	if c, err := loadCredentials(); err == nil && c != nil && c.API != "" {
+		api = strings.TrimSuffix(c.API, "/")
 	}
 	if _, err := checkPortalAPI(api); err != nil {
 		return "", err

@@ -616,3 +616,133 @@ func TestPortalChecksDropOnlyTheBadCheck(t *testing.T) {
 		t.Errorf("decoded %+v; want the action with only the good check", a)
 	}
 }
+
+// A sync that started under one login installs no skill once the laptop belongs to another: the download happens, but
+// the install, the copies and the rule files are written in one check of the login, which fails.
+func TestStaleSyncInstallsNoSkill(t *testing.T) {
+	home, srv := syncEnv(t)
+	files := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: git\n---\nShow real output.\n"), Mode: 0o644}}
+	hash, _ := pack.HashSkill(files)
+	serveSkills(t, func(context.Context, string) (fs.FS, error) {
+		// The download is the last network step before the writes: another login lands while it runs.
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+		return files, nil
+	})
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", map[string]any{"name": "git", "kind": "skill", "load": "full", "status": "on",
+		"content_hash": hash, "version": hash[7:14], "actions": []map[string]any{
+			{"id": "git", "label": "A commit", "event": "pre-commit", "tool": "Bash"}}})
+	code, _ := captureStdout(t, func() int { c, _ := capture(t, &os.Stderr, func() int { return Sync(nil) }); return c })
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git")); !os.IsNotExist(err) {
+		t.Errorf("the old login's skill was installed: %v", err)
+	}
+	if got := portalFiles(t, home); len(got) != 0 {
+		t.Errorf("rule files written: %v", got)
+	}
+}
+
+// skillAt is a one-file skill and its content hash.
+func skillAt(t *testing.T, name, body string) (fstest.MapFS, string) {
+	t.Helper()
+	files := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: " + name + "\n---\n" + body), Mode: 0o644}}
+	hash, _ := pack.HashSkill(files)
+	return files, hash
+}
+
+func catalogSkillJSON(name, hash string) map[string]any {
+	return map[string]any{"name": name, "kind": "skill", "load": "full", "status": "on", "content_hash": hash,
+		"version": hash[7:14], "actions": []map[string]any{{"id": name, "label": "A commit", "event": "pre-commit", "tool": "Bash"}}}
+}
+
+// Skills install one at a time: each is downloaded, installed and let go before the next download, so a sync never
+// holds every skill of a config in memory.
+func TestSyncInstallsEachSkillBeforeDownloadingTheNext(t *testing.T) {
+	_, srv := syncEnv(t)
+	gitFiles, gitHash := skillAt(t, "git", "Show real output.\n")
+	humFiles, humHash := skillAt(t, "humanizer", "Sound human.\n")
+	gitDir := filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git")
+	gitInstalledFirst := false
+	serveSkills(t, func(_ context.Context, hash string) (fs.FS, error) {
+		if hash == humHash {
+			_, err := os.Stat(filepath.Join(gitDir, "SKILL.md"))
+			gitInstalledFirst = err == nil
+			return humFiles, nil
+		}
+		return gitFiles, nil
+	})
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", catalogSkillJSON("git", gitHash), catalogSkillJSON("humanizer", humHash))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync exit %d: %s", code, out)
+	}
+	if !gitInstalledFirst {
+		t.Error("humanizer was downloaded before git was installed")
+	}
+}
+
+// A login that changes partway stops the sync before its next install: nothing more is downloaded or installed, and
+// no rule file is written.
+func TestSyncStopsInstallingWhenTheLoginChangesPartway(t *testing.T) {
+	home, srv := syncEnv(t)
+	gitFiles, gitHash := skillAt(t, "git", "Show real output.\n")
+	humFiles, humHash := skillAt(t, "humanizer", "Sound human.\n")
+	asked := serveSkills(t, func(_ context.Context, hash string) (fs.FS, error) {
+		if hash == gitHash {
+			writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+			return gitFiles, nil
+		}
+		return humFiles, nil
+	})
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", catalogSkillJSON("git", gitHash), catalogSkillJSON("humanizer", humHash))
+	code, _ := captureStdout(t, func() int { c, _ := capture(t, &os.Stderr, func() int { return Sync(nil) }); return c })
+	skills := filepath.Join(os.Getenv("HOME"), ".claude", "skills")
+	if _, err := os.Stat(filepath.Join(skills, "git")); code != 1 || !os.IsNotExist(err) {
+		t.Errorf("exit %d, git installed for a login that left: %v", code, err)
+	}
+	if len(*asked) != 1 || portalFiles(t, home) != nil {
+		t.Errorf("downloads %v, rule files %v; want one download and no rules", *asked, portalFiles(t, home))
+	}
+}
+
+// A paws-managed skill the user edits while its update downloads is kept as the user's: not overwritten, and not
+// copied on to the other harnesses' folders as paws's.
+func TestSkillEditedDuringItsDownloadIsKeptAndNotCopied(t *testing.T) {
+	v1, h1 := skillAt(t, "git", "v1\n")
+	v2, h2 := skillAt(t, "git", "v2\n")
+	a, b := t.TempDir(), t.TempDir()
+	var path string
+	serveSkills(t, func(_ context.Context, hash string) (fs.FS, error) {
+		if hash == h2 {
+			os.WriteFile(path, []byte("my own words\n"), 0o644) // the user edits it while the update downloads
+			return v2, nil
+		}
+		return v1, nil
+	})
+	origFiles := pack.SkillFiles
+	t.Cleanup(func() { pack.SkillFiles = origFiles })
+	useSkillFiles("http://portal.test")
+	if _, err := pack.InstallSkillByHash(context.Background(), a, "git", "catalog:git", h1); err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(a, "git", "SKILL.md")
+	s := portalSkill{Name: "git", Kind: "skill", Status: "on", ContentHash: h2}
+	var got fetchResult
+	got.f, got.outcome, got.err = fetchPortalSkill(s, a)
+	var kept []string
+	if skip, err := prepareSkill(s, []string{a, b}, &kept, got); skip != "" || err != nil {
+		t.Fatalf("skip %q, err %v", skip, err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "my own words\n" {
+		t.Errorf("the user's edit was overwritten: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(b, "git")); !os.IsNotExist(err) {
+		t.Errorf("the user's edited copy was copied to the other harness as paws's: %v", err)
+	}
+	if len(kept) == 0 {
+		t.Error("the edited copy must be reported as kept")
+	}
+}

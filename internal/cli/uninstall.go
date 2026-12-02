@@ -464,21 +464,37 @@ func planPortal(plan []removal) []removal {
 	if path := credentialsPath(); path != "" {
 		if _, err := os.Stat(path); err == nil {
 			plan = append(plan, removal{what: "login     " + tilde(path) + " (logs this laptop out of the portal first)", tier: 2, run: func() error {
-				c, err := loadCredentials()
+				snap := credsSnapshot()
+				c, err := snap.login(path)
 				if err != nil {
 					// Deleting a file paws can't read would leave this laptop's login live in the portal.
 					return fmt.Errorf("can't read %s (%v); kept it. Disconnect this laptop in the portal, then delete the file", tilde(path), err)
 				}
-				if c == nil && credentialsHaveToken(path) {
+				if c == nil && credentialsHaveToken(snap.data) {
 					// loadCredentials passes over a file with a token but no portal address; the device is still registered.
 					return fmt.Errorf("%s has a token but no portal address; kept it. Disconnect this laptop in the portal, then delete the file", tilde(path))
 				}
-				if c != nil && logout(true) != 0 {
-					return errors.New("logout failed; credentials.json is still there")
+				if c != nil {
+					// logout removes the file under the credentials lock, only if it still holds the login it logged out.
+					if logoutFrom(snap, true) != 0 {
+						return errors.New("logout failed; credentials.json is still there")
+					}
+				} else {
+					// No login in it (no token): removed the same way, only while it is still what was read above.
+					changed, err := withCredentials(snap, func() error {
+						if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+							return err
+						}
+						return nil
+					})
+					if err != nil {
+						return err
+					}
+					if changed {
+						return fmt.Errorf("%s changed meanwhile (another paws command logged in); kept it", tilde(path))
+					}
 				}
-				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
+				removeCredentialsLock()
 				return nil
 			}})
 		}
@@ -486,12 +502,24 @@ func planPortal(plan []removal) []removal {
 	if dir != "" {
 		if _, err := os.Stat(dir); err == nil {
 			plan = append(plan, removal{what: "portal    " + tilde(dir) + " (rules and state)", tier: 2, run: func() error {
-				if err := clearPortal(); err != nil {
-					return fmt.Errorf("removing portal rules: %w", err)
+				// Only while no login is left (the login step removed it), in one critical section with that check: a
+				// login another paws command saved meanwhile keeps its rules and state.
+				changed, err := withCredentials(credsState{missing: true}, func() error {
+					if err := clearPortal(); err != nil {
+						return fmt.Errorf("removing portal rules: %w", err)
+					}
+					os.Remove(filepath.Join(dir, "sync.lock")) // where an older paws kept the round lock
+					os.Remove(syncRoundLock())
+					pruneEmpty(filepath.Join(dir, "digests"), dir)
+					return nil
+				})
+				if err == nil && changed {
+					err = errors.New("a login was saved meanwhile (another paws command); kept its portal rules")
 				}
-				os.Remove(filepath.Join(dir, "sync.lock"))
-				pruneEmpty(filepath.Join(dir, "digests"), dir)
-				return nil
+				if err == nil {
+					removeCredentialsLock() // taking the lock above made its file again
+				}
+				return err
 			}})
 		}
 	}
@@ -587,11 +615,7 @@ func removePackDir(packs, dir string, project bool) error {
 }
 
 // credentialsHaveToken reports whether a credentials file holds a token, whatever else is missing from it.
-func credentialsHaveToken(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
+func credentialsHaveToken(data []byte) bool {
 	var c struct {
 		Token string `json:"token"`
 	}

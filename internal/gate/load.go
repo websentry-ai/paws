@@ -137,7 +137,7 @@ func countRuleFiles(root string, budget *int) (n int, stopped bool) {
 				*budget--
 				p := filepath.Join(dir, e.Name())
 				if e.IsDir() { // a symlink is no folder here: not followed
-					if !strings.EqualFold(e.Name(), ".paws") { // a .paws inside a .paws never loads: not counted
+					if !skippedDir(e.Name()) { // a .paws inside a .paws, or a set-aside portal folder, never loads: not counted
 						stack = append(stack, p)
 					}
 				} else if rel, _ := filepath.Rel(root, p); rule.IsRuleFile(rel) {
@@ -258,6 +258,16 @@ func hasGit(dir string) bool {
 	return err == nil
 }
 
+// PortalAsidePrefix names the folders in UserDir that hold a previous login's portal rules while login swaps them
+// out. Rules under a folder with this name are never loaded or counted, in any .paws.
+const PortalAsidePrefix = ".portal-old-"
+
+// skippedDir reports whether a folder inside a .paws is never loaded: a nested .paws (see TrustRoot), or a set-aside
+// portal folder.
+func skippedDir(name string) bool {
+	return strings.EqualFold(name, ".paws") || strings.HasPrefix(name, PortalAsidePrefix)
+}
+
 // loadDir loads every rule file in the .paws folder dir into res. Its error is the first folder in dir it couldn't
 // read: Collect goes on without it, and RootRules won't list a .paws it can't read whole.
 func loadDir(dir string, res *Result) error {
@@ -276,8 +286,8 @@ func loadDir(dir string, res *Result) error {
 			return nil
 		}
 		if d.IsDir() {
-			if path != root && strings.EqualFold(d.Name(), ".paws") {
-				return filepath.SkipDir // a .paws inside a .paws is never loaded (see TrustRoot), from in or out
+			if path != root && skippedDir(d.Name()) {
+				return filepath.SkipDir // a .paws inside a .paws (see TrustRoot) or a set-aside portal folder
 			}
 			return nil
 		}

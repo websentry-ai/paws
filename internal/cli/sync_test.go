@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,25 +17,32 @@ import (
 // reports configHash; /config/hash and /config serve configHash and config. failWith, when set,
 // answers every request with that status. Every request is listed in requests.
 type fakePortal struct {
-	t          *testing.T
-	mu         sync.Mutex
-	statuses   []int
-	failWith   int
-	configHash string
-	config     string
-	bodies     []string // /sync bodies
-	auths      []string
-	requests   []string
-	keyBody    map[string]string
-	keyEmail   string // account_email in the /device/key reply; "" leaves it out, like an older portal
-	triggers   string // the /catalog/triggers reply
-	histories  []string
+	t           *testing.T
+	mu          sync.Mutex
+	statuses    []int
+	failWith    int
+	configHash  string
+	config      string
+	bodies      []string // /sync bodies
+	auths       []string
+	requests    []string
+	loginBody   map[string]string // the /device/token request
+	loginEmail  string            // account_email in the /device/token reply; "" leaves it out, like an older portal
+	replaced    []string          // `replaces` of each /device/replace request, with its Authorization after a space
+	replaceWith int               // the /device/replace status (0 is 200); 404 is a portal from before it
+	onReplace   func()            // runs when /device/replace is asked, before it answers
+	before      map[string]func() // runs before answering "METHOD /path", as if it happened while the request waited
+	triggers    string            // the /catalog/triggers reply
+	histories   []string
 }
 
 func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
+	if f := s.before[r.Method+" "+r.URL.Path]; f != nil {
+		f()
+	}
 	if s.failWith != 0 {
 		w.WriteHeader(s.failWith)
 		io.WriteString(w, `{"error":"boom"}`)
@@ -75,21 +83,33 @@ func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.histories = append(s.histories, string(b))
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"saved":true}`)
+	case "POST /paws/v1/device/replace":
+		if s.onReplace != nil {
+			s.onReplace()
+		}
+		if s.replaceWith != 0 {
+			s.replaced = append(s.replaced, "failed")
+			w.WriteHeader(s.replaceWith)
+			io.WriteString(w, `{"error":"boom"}`)
+			return
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		s.replaced = append(s.replaced, body["replaces"]+" "+r.Header.Get("Authorization"))
+		io.WriteString(w, `{"replaced":true}`)
 	case "POST /paws/v1/device/logout":
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"logged_out":true}`)
-	case "POST /paws/v1/device/key":
-		json.NewDecoder(r.Body).Decode(&s.keyBody)
-		if s.keyBody["key"] == "pk_used" {
-			w.WriteHeader(http.StatusGone)
-			io.WriteString(w, `{"error":"key used or expired"}`)
+	case "POST /paws/v1/device/code":
+		io.WriteString(w, `{"device_code":"dev-123","user_code":"WXYZ-4823","verification_uri":"https://portal.example/device","interval":1,"expires_in":600}`)
+	case "POST /paws/v1/device/token": // confirmed at once
+		s.loginBody = nil // Decode merges into a map it already has
+		json.NewDecoder(r.Body).Decode(&s.loginBody)
+		if s.loginEmail != "" {
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok", "token": "tok-login", "device_id": 7, "account_email": s.loginEmail})
 			return
 		}
-		if s.keyEmail != "" {
-			json.NewEncoder(w).Encode(map[string]any{"status": "ok", "token": "tok-key", "device_id": 7, "account_email": s.keyEmail})
-			return
-		}
-		io.WriteString(w, `{"status":"ok","token":"tok-key","device_id":7}`)
+		io.WriteString(w, `{"status":"ok","token":"tok-login","device_id":7}`)
 	default:
 		s.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
@@ -399,5 +419,50 @@ func TestSyncRequiresLogin(t *testing.T) {
 	code, errOut := capture(t, &os.Stderr, func() int { return Sync(nil) })
 	if code != 1 || !strings.Contains(errOut, "paws login` first.") || len(srv.bodies) != 0 {
 		t.Errorf("not logged in: exit %d, stderr %q, %d requests", code, errOut, len(srv.bodies))
+	}
+}
+
+// An upload that finishes after the login changed doesn't move sync's cursor, and stops.
+func TestUploadKeepsTheCursorWhenTheLoginChanged(t *testing.T) {
+	home, srv := syncEnv(t)
+	appendLines(t, filepath.Join(home, "audit.log"), ruleRecord("2026-10-01T10:00:00Z", "r", "deny", "", "s", "", "r"))
+	srv.before = map[string]func(){"POST /paws/v1/sync": func() {
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+	}}
+	var errOut string
+	code, _ := captureStdout(t, func() int {
+		var code int
+		code, errOut = capture(t, &os.Stderr, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "the login on this laptop changed while this ran") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "sync-state.json")); !os.IsNotExist(err) {
+		t.Errorf("the cursor moved for a login that left: %v", err)
+	}
+}
+
+// A round that checked its login before a switch uploads nothing once the laptop belongs to another login: the
+// records stay pending, and the next sync (the new login's) sends them.
+func TestUploadSendsNothingAfterTheLoginChanged(t *testing.T) {
+	home, srv := syncEnv(t)
+	appendLines(t, filepath.Join(home, "audit.log"), ruleRecord("2026-10-01T10:00:00Z", "r", "deny", "", "s", "", "r"))
+	creds, _ := loadCredentials()
+	recs, err := pendingRecords()
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("pending %v %v", recs, err)
+	}
+	// The switch lands after the round read its records, before its upload.
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: creds.API, Token: "tok-new"})
+	if _, err := uploadRecords(creds, "", t.TempDir(), recs, true); !errors.Is(err, errLoginChanged) {
+		t.Errorf("err %v, want errLoginChanged", err)
+	}
+	if srv.count("POST /paws/v1/sync") != 0 {
+		t.Errorf("uploaded with the old token: %v", srv.requests)
+	}
+	captureStdout(t, func() int { return Sync(nil) }) // the new login's sync
+	if sent := sentRecords(t, srv.bodies); len(sent) != 1 || len(sent[0]) != 1 || srv.auths[0] != "Bearer tok-new" {
+		t.Errorf("the record must go out once, with the new login: %v %v", sent, srv.auths)
 	}
 }

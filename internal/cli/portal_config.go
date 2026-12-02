@@ -192,7 +192,8 @@ func clearPortal() error {
 const asideMarker = "login.json"
 
 // asideOwner is whose rules a set-aside portal folder holds: an account on a portal (rules belong to the account, so
-// a later login to it with a new token gets them back), or Unreadable for a login paws couldn't read.
+// a later login to it with a new token gets them back), or Unreadable for a login paws couldn't read. A login from a
+// portal that sends no account email has an empty Account, and matches another such login on the same portal.
 type asideOwner struct {
 	API        string `json:"api,omitempty"`
 	Account    string `json:"account,omitempty"`
@@ -279,8 +280,7 @@ func recoverPortalAsideLocked(snap credsState) {
 	for _, a := range portalAsides() {
 		var owner asideOwner
 		data, err := os.ReadFile(filepath.Join(a, asideMarker))
-		// An account with no email can't be told from another on its portal: its rules never come back.
-		mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur && (cur.Account != "" || cur.Unreadable)
+		mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur
 		if !mine {
 			os.RemoveAll(a)
 			continue

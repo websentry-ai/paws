@@ -1821,3 +1821,36 @@ func TestLoginAgainAfterAKilledSwitchRestoresTheRules(t *testing.T) {
 		t.Errorf("the account's rule should apply: %q", r)
 	}
 }
+
+// A login from an older portal has no account email. After its switch is interrupted, a login with no email on the
+// same portal (the old credentials, or a new token) gets the rules back; one on another portal doesn't.
+func TestGateRestoresTheOldPortalFolderOfALoginWithNoEmail(t *testing.T) {
+	for name, c := range map[string]struct {
+		now     credentials
+		restore bool
+	}{
+		"same credentials":     {credentials{API: "https://portal.example", Token: "tok-old"}, true},
+		"new token":            {credentials{API: "https://portal.example/", Token: "tok-new"}, true},
+		"another portal":       {credentials{API: "https://other.example", Token: "tok-new"}, false},
+		"an account with mail": {credentials{API: "https://portal.example", Token: "tok-new", AccountEmail: "bob@example.com"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := portalEnv(t, http.NotFoundHandler())
+			writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://portal.example", Token: "tok-old"})
+			userSkill(t, "deployer", "---\nname: deployer\n---\n")
+			writeRule(t, filepath.Join(home, "portal", "catch-all.md"), "name: catch-all\nevent: pre-tool\naction:\n  type: require-skill\n  skill: deployer\n")
+			owner, _ := ownerOf(credsSnapshot())
+			aside, err := setPortalAside(owner)
+			if err != nil || aside == "" {
+				t.Fatalf("set aside %q: %v", aside, err)
+			}
+			writePrivate(filepath.Join(home, "credentials.json"), c.now)
+			if r := deny(t, "ls"); strings.Contains(r, `"deployer"`) != c.restore {
+				t.Errorf("restore %v, deny %q", c.restore, r)
+			}
+			if _, err := os.Stat(aside); !os.IsNotExist(err) {
+				t.Errorf("set-aside folder still there: %v", err)
+			}
+		})
+	}
+}

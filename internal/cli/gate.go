@@ -60,14 +60,14 @@ func GateFor(args []string) (code int) {
 	switch h.Event {
 	case "Stop":
 		stoppedAt := time.Now()
-		gate.LogTelemetry("turn_end", ev, nil)
+		// First, so a hook cut off below (`claude -p` and `codex exec` exit without waiting for an async hook) still
+		// leaves what a later catch-up needs to grade the turn (see catchUpGrades).
+		gate.LogTelemetry("turn_end", ev, turnEndFields(a, h, stoppedAt))
 		a.Observe(h, gate.Decision{})
 		allow()
 		wrote = true                                  // a panic below must not print a second decision
 		gradeTurnIn(a.Turns(h), ev, h.Cwd, stoppedAt) // what followed each block this turn; before the sync, so it goes up with it
-		// Stop is synchronous, so a headless run (`claude -p`, `codex exec`) waits for the grading above. The portal
-		// round runs in a process of its own, so nobody waits on the network.
-		syncAfterTurn(h.Cwd)
+		syncAfterTurn(h.Cwd)                          // in a process of its own: a hook cut off here loses no upload
 		return 0
 	case "UserPromptSubmit":
 		// Async, so the agent starts on the prompt without waiting. The prompt itself is never read or kept;
@@ -129,6 +129,7 @@ func GateFor(args []string) (code int) {
 	wrote = true
 	os.Stdout.Write(out)
 	if h.Event == "SessionStart" {
+		catchUpGrades()                     // turns whose Stop hook was cut off before it graded them
 		syncAtSessionStart(h.Cwd, h.Source) // spawns a background sync; the gate itself stays offline
 	}
 	return 0

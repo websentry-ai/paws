@@ -163,6 +163,7 @@ func Sync(args []string) int {
 	}
 	if !dry {
 		recoverPortalAside()
+		catchUpGrades() // a turn whose Stop hook was cut off: graded before this upload
 	}
 	creds, err := loadCredentials()
 	if err != nil {

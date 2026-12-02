@@ -83,6 +83,7 @@ func syncRound(cwd string, every time.Duration) {
 	if whileLoggedIn(creds, func() error { return savePortalState(st) }) != nil {
 		return
 	}
+	catchUpGrades() // a turn whose Stop hook was cut off: graded now, its outcomes go up with this round
 
 	ctx, cancel := context.WithTimeout(context.Background(), stopHookDeadline)
 	defer cancel()

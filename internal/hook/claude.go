@@ -55,6 +55,22 @@ func (Claude) Turns(h *harness.Hook) harness.TurnLog {
 	return transcriptTurns{path: in.TranscriptPath, last: in.LastAssistantMessage}
 }
 
+func (Claude) TurnRef(h *harness.Hook) map[string]string {
+	if in, _ := h.Native.(*Input); in != nil && in.TranscriptPath != "" {
+		return map[string]string{"transcript": in.TranscriptPath}
+	}
+	return nil
+}
+
+// TurnsAt reads the transcript ref names. Without the final message a Stop names, a turn ends at the log's last record
+// at or before the time asked for.
+func (Claude) TurnsAt(_ string, ref map[string]string) harness.TurnLog {
+	if ref["transcript"] == "" {
+		return nil
+	}
+	return transcriptTurns{path: ref["transcript"]}
+}
+
 // transcriptTurns is the TurnLog of Claude Code's transcript at path; last is the final message the Stop names.
 type transcriptTurns struct{ path, last string }
 

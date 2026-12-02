@@ -662,6 +662,21 @@ func (Adapter) Turns(h *harness.Hook) harness.TurnLog {
 	return turns{session: p.in.SessionID, turn: p.in.TurnID}
 }
 
+func (Adapter) TurnRef(h *harness.Hook) map[string]string {
+	if p, _ := h.Native.(*parsed); p != nil && p.in.SessionID != "" && p.in.TurnID != "" {
+		return map[string]string{"turn": p.in.TurnID}
+	}
+	return nil
+}
+
+// TurnsAt is the session's ledger, from the turn id ref names.
+func (Adapter) TurnsAt(session string, ref map[string]string) harness.TurnLog {
+	if session == "" || ref["turn"] == "" {
+		return nil
+	}
+	return turns{session: session, turn: ref["turn"]}
+}
+
 // SkillDirs are where Codex finds skills: ~/.agents/skills, the repo's .agents/skills and $CODEX_HOME/skills; then
 // Claude Code's folders, whose skills the agent can read just the same when paws names the file.
 //
@@ -713,11 +728,11 @@ func (Adapter) Events() []string {
 
 // Entry is a hooks.json entry: an explicit 15 s timeout (Codex's default is 600 s), async where nothing waits on the
 // answer, and matcher * on tool events. PostToolUse and PostCompact are not async: the ledger must hold a call's
-// result, or a compaction, before the next call is gated. Stop is not async either: it grades the turn, and
-// `codex exec` may exit before an async hook finishes. Its portal round runs in a process of its own.
+// result, or a compaction, before the next call is gated.
 func (Adapter) Entry(event, command string) map[string]any {
 	h := map[string]any{"type": "command", "command": command, "timeout": 15}
-	if event == "UserPromptSubmit" {
+	switch event {
+	case "UserPromptSubmit", "Stop":
 		h["async"] = true
 	}
 	if event == "PreToolUse" || event == "PostToolUse" {

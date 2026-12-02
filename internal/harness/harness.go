@@ -40,6 +40,12 @@ type Codec interface {
 	Observe(h *Hook, d gate.Decision)
 	// Turns reads the session's turns for outcome grading; nil when the hook carries no session to read.
 	Turns(h *Hook) TurnLog
+	// TurnRef is what TurnsAt needs to read the hook's session again later (Claude Code: the transcript's path; Codex:
+	// the turn id). The Stop hook keeps it on its turn_end record; nil when Turns is nil.
+	TurnRef(h *Hook) map[string]string
+	// TurnsAt is Turns for a turn_end record's session and TurnRef: how paws grades a turn whose Stop hook was cut
+	// off before it could. nil when ref doesn't name a session's log.
+	TurnsAt(session string, ref map[string]string) TurnLog
 }
 
 // Installer is how paws registers its hook with the harness, and where it puts skills for it.

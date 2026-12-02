@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"github.com/websentry-ai/paws/internal/harness"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,13 +111,29 @@ func TestRenderSessionStartContext(t *testing.T) {
 	}
 }
 
-// Telemetry hooks are async. PreToolUse decides, and Stop grades the turn: `claude -p` exits without waiting for an
-// async hook, so neither is async.
 func TestTelemetryHooksAreAsync(t *testing.T) {
-	for ev, async := range map[string]bool{"UserPromptSubmit": true, "PostToolUse": true, "Stop": false, "PreToolUse": false, "SessionStart": false} {
-		inner := SettingsEntry(ev, "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
-		if got, _ := inner["async"].(bool); got != async {
-			t.Errorf("%s hook async = %v, want %v: %v", ev, inner["async"], async, inner)
+	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "Stop"} {
+		e := SettingsEntry(ev, "'/x/paws' gate")
+		inner := e["hooks"].([]any)[0].(map[string]any)
+		if inner["async"] != true {
+			t.Errorf("%s hook should be async, got %v", ev, inner)
 		}
+	}
+	pre := SettingsEntry("PreToolUse", "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
+	if _, ok := pre["async"]; ok {
+		t.Error("PreToolUse decides; it must not be async")
+	}
+}
+
+// A Stop's TurnRef names its transcript, and TurnsAt reads that transcript again later, for catch-up grading.
+func TestClaudeTurnRefNamesTheTranscript(t *testing.T) {
+	h := &harness.Hook{Native: &Input{HookEventName: "Stop", TranscriptPath: "/t/s.jsonl", LastAssistantMessage: "done"}}
+	ref := Claude{}.TurnRef(h)
+	turns := Claude{}.TurnsAt("s", ref)
+	if got, ok := turns.(transcriptTurns); !ok || got.path != "/t/s.jsonl" {
+		t.Errorf("TurnsAt(%v) = %#v", ref, turns)
+	}
+	if (Claude{}).TurnRef(&harness.Hook{Native: &Input{}}) != nil || (Claude{}).TurnsAt("s", nil) != nil {
+		t.Error("no transcript: no ref, no turns")
 	}
 }

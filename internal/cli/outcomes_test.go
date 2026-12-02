@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/gate"
+	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -1138,5 +1140,116 @@ func TestSyncBackgroundTurnRunsTheHookRound(t *testing.T) {
 	Sync([]string{"--background-turn"}) // within PAWS_SYNC_INTERVAL and the check interval: nothing to do
 	if srv.count("") != n {
 		t.Errorf("a second round right after: %v", srv.requests)
+	}
+}
+
+// blockedTurn is a finished Claude Code turn in session: paws denied `rm -rf build`, then Claude listed the folder and
+// retried. stop is the turn's Stop hook event.
+func blockedTurn(t *testing.T, home, cwd, session string) (stop map[string]any) {
+	t.Helper()
+	transcript := filepath.Join(t.TempDir(), session+".jsonl")
+	event := func(name string, input map[string]any) map[string]any {
+		e := map[string]any{"hook_event_name": name, "session_id": session, "transcript_path": transcript, "cwd": cwd}
+		if input != nil {
+			e["tool_name"], e["tool_input"] = "Bash", input
+		}
+		return e
+	}
+	if out := runGate(t, event("PreToolUse", map[string]any{"command": "rm -rf build"})); !strings.Contains(out, `"deny"`) {
+		t.Fatalf("the rule didn't deny: %s", out)
+	}
+	start := time.Now().Add(-20 * time.Second)
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{
+		{"rm -rf build", "PreToolUse:Bash hook error: paws (rm-gate): load coreutils first", true},
+		{"ls build", "a.o b.o", false},
+		{"rm -rf build", "", false},
+	})
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	return event("Stop", nil)
+}
+
+// cutOffStop is a Stop hook killed right after its first step, as `claude -p` exiting kills an async hook: the
+// turn_end record is logged, nothing is graded.
+func cutOffStop(t *testing.T, stop map[string]any) {
+	t.Helper()
+	data, _ := json.Marshal(stop)
+	a := harness.Pick(adapters, "", data)
+	h, err := a.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.LogTelemetry("turn_end", h.Calls[0], turnEndFields(a, h, time.Now()))
+}
+
+// A turn whose Stop hook was cut off is graded at the next session start, and at the next portal round (whose upload
+// then carries the outcome).
+func TestACutOffStopIsGradedLater(t *testing.T) {
+	for _, when := range []string{"session start", "sync"} {
+		t.Run(when, func(t *testing.T) {
+			home, srv := syncEnv(t)
+			cwd, _ := os.Getwd()
+			writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+			cutOffStop(t, blockedTurn(t, home, cwd, "sess-cut"))
+			if got := outcomesIn(t, home); len(got) != 0 {
+				t.Fatalf("graded before catch-up: %v", got)
+			}
+			if when == "session start" {
+				runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "sess-next", "cwd": cwd})
+			} else if code := Sync(nil); code != 0 {
+				t.Fatalf("sync exit %d", code)
+			}
+			if got := outcomesIn(t, home); len(got) != 1 || !strings.HasPrefix(got[0], "fixed") {
+				t.Errorf("outcomes %v; want the cut-off turn graded fixed", got)
+			}
+			if when == "sync" && !strings.Contains(strings.Join(srv.bodies, "\n"), `"outcome":"fixed"`) {
+				t.Errorf("the sync didn't upload the outcome: %v", srv.bodies)
+			}
+		})
+	}
+}
+
+// Catch-up grades a turn once, and leaves a turn its own Stop graded alone.
+func TestCatchUpGradesATurnOnce(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	spawnTurnSync = func(string) {} // no portal round after the Stop below (it would catch up too); portalEnv restores it
+	cutOffStop(t, blockedTurn(t, home, cwd, "sess-cut"))
+	runGate(t, blockedTurn(t, home, cwd, "sess-ok")) // its Stop runs whole and grades it
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Fatalf("outcomes after the whole Stop: %v", got)
+	}
+	catchUpGrades()
+	catchUpGrades()
+	var bySession = map[string]int{}
+	for _, rec := range auditLines(t, home) {
+		if rec["event"] == "outcome" {
+			bySession[fmt.Sprint(rec["session"])]++
+		}
+	}
+	if bySession["sess-cut"] != 1 || bySession["sess-ok"] != 1 {
+		t.Errorf("outcomes by session %v; want one each", bySession)
+	}
+}
+
+// A backlog is graded a few sessions per run, newest first, so one session start never pays for all of it.
+func TestCatchUpIsBounded(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	for i := 0; i < catchUpSessions+2; i++ {
+		cutOffStop(t, blockedTurn(t, home, cwd, fmt.Sprintf("sess-%d", i)))
+	}
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != catchUpSessions {
+		t.Errorf("one run graded %d turns, want %d", len(got), catchUpSessions)
+	}
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != catchUpSessions+2 {
+		t.Errorf("two runs graded %d turns, want %d", len(got), catchUpSessions+2)
 	}
 }

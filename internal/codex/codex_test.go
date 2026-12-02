@@ -841,13 +841,25 @@ func TestLedgerOnlyTheResolvedSkillsReadLoads(t *testing.T) {
 	}
 }
 
-// Only UserPromptSubmit is async in Codex: PostToolUse and PostCompact feed the ledger, PreToolUse decides, and Stop
-// grades the turn, which `codex exec` might not wait for if it were async.
-func TestEntryAsyncOnlyForThePrompt(t *testing.T) {
+// UserPromptSubmit and Stop are async in Codex: nobody waits on them. PreToolUse decides, and PostToolUse and
+// PostCompact feed the ledger before the next call is gated.
+func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 	for _, ev := range (Adapter{}).Events() {
 		inner := Adapter{}.Entry(ev, "'/x/paws' gate --agent codex")["hooks"].([]any)[0].(map[string]any)
-		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit") {
+		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit" || ev == "Stop") {
 			t.Errorf("%s hook async = %v", ev, inner["async"])
 		}
+	}
+}
+
+// A Stop's TurnRef reads the same turns again later, for catch-up grading.
+func TestTurnRefReadsTheStopsTurnAgain(t *testing.T) {
+	h := parse(t, stdin(t, "Stop", "t2", nil))
+	ref := Adapter{}.TurnRef(h)
+	if got, want := (Adapter{}).TurnsAt(h.Calls[0].Session, ref), (Adapter{}).Turns(h); got == nil || got != want {
+		t.Errorf("TurnsAt(%q, %v) = %#v, want %#v", h.Calls[0].Session, ref, got, want)
+	}
+	if (Adapter{}).TurnsAt("", ref) != nil || (Adapter{}).TurnsAt("s", nil) != nil {
+		t.Error("TurnsAt without a session or a turn should be nil")
 	}
 }

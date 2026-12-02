@@ -198,7 +198,7 @@ func forgetIfRevoked(c *credentials, err error) bool {
 	}
 	path := credentialsPath()
 	snap := credsSnapshot()
-	cur, _ := credentialsFrom(path, snap)
+	cur, _ := snap.login(path)
 	if c == nil || cur == nil || cur.Token != c.Token || cur.API != c.API {
 		return true // that login is gone already
 	}

@@ -1119,26 +1119,59 @@ func TestRevokedLoginCleanup(t *testing.T) {
 	})
 }
 
-// The lock waits for another command, takes over one left by a process that died, and gives up with a clear error.
+// The lock is a kernel lock on a file that stays: a holder makes others wait and then give up with a clear error, and
+// closing the holder's file (as a process that dies does) frees it.
 func TestCredentialsLock(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
-	lock := filepath.Join(home, "credentials.json.lock")
 	os.MkdirAll(home, 0o700)
 	old := credsLockWait
 	credsLockWait = 200 * time.Millisecond
 	defer func() { credsLockWait = old }()
-	os.WriteFile(lock, nil, 0o600)
-	if _, err := withCredentials(nil, func() error { return nil }); err == nil || !strings.Contains(err.Error(), "another paws command is changing the login") {
+	lock := filepath.Join(home, "credentials.json.lock")
+	holder, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := tryLockFile(holder); !ok || err != nil {
+		t.Fatalf("holder: %v %v", ok, err)
+	}
+	if _, err := withCredentials(credsSnapshot(), func() error { return nil }); err == nil || !strings.Contains(err.Error(), "another paws command is changing the login") {
 		t.Errorf("held lock: %v", err)
 	}
-	stale := time.Now().Add(-time.Minute)
-	os.Chtimes(lock, stale, stale)
+	holder.Close() // the holder died
 	ran := false
-	if changed, err := withCredentials(nil, func() error { ran = true; return nil }); err != nil || changed || !ran {
-		t.Errorf("stale lock: changed %v, err %v, ran %v", changed, err, ran)
+	if changed, err := withCredentials(credsSnapshot(), func() error { ran = true; return nil }); err != nil || changed || !ran {
+		t.Errorf("after the holder died: changed %v, err %v, ran %v", changed, err, ran)
 	}
-	if _, err := os.Stat(lock); !os.IsNotExist(err) {
-		t.Errorf("the lock must be released: %v", err)
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the lock file stays, so every process locks the same file: %v", err)
+	}
+}
+
+// Only a missing file is no login. A credentials.json that exists but can't be read is a login paws can't read: login
+// asks (refuses without a terminal), and a failed read never matches a snapshot of no file.
+func TestUnreadableCredentialsAreNotNoLogin(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	path := filepath.Join(home, "credentials.json")
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o600) })
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("running as a user who can read a 0000 file")
+	}
+	code, _, errOut := loginSwitch(t, false, "")
+	if code != 1 || !strings.Contains(errOut, "can't read the current login") || !strings.Contains(errOut, "not replacing a login paws can't read without a terminal") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if srv.count("") != 0 {
+		t.Errorf("the portal was contacted: %v", srv.requests)
+	}
+	if changed, err := withCredentials(credsState{missing: true}, func() error { return nil }); !changed || err != nil {
+		t.Errorf("an unreadable file matched a snapshot of none: changed %v, err %v", changed, err)
+	}
+	if s := credsSnapshot(); s.missing || s.err == nil || !s.same(credsSnapshot()) {
+		t.Errorf("snapshot %+v", s)
 	}
 }
 
@@ -1151,7 +1184,7 @@ func TestCredentialsLockIsExclusive(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			withCredentials(nil, func() error {
+			withCredentials(credsSnapshot(), func() error {
 				n := inside.Add(1)
 				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 				}

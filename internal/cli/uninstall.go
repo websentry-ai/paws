@@ -479,6 +479,7 @@ func planPortal(plan []removal) []removal {
 				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
+				os.Remove(path + ".lock") // the credentials lock's file (see lockCredentials)
 				return nil
 			}})
 		}

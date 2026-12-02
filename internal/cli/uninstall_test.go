@@ -112,7 +112,7 @@ func TestUninstallRemovesEverythingPawsAddedAndNothingElse(t *testing.T) {
 		filepath.Join(f.repo, ".paws", "packs"), filepath.Join(f.repo, ".paws", "installed.yaml"),
 		filepath.Join(f.repo, ".claude", "skills", "git"), filepath.Join(f.repo, ".claude", "skills", "humanizer"),
 		filepath.Join(f.pawsHome, "packs"), filepath.Join(f.pawsHome, "installed.yaml"),
-		filepath.Join(f.pawsHome, "credentials.json"), filepath.Join(f.pawsHome, "portal"),
+		filepath.Join(f.pawsHome, "credentials.json"), filepath.Join(f.pawsHome, "credentials.json.lock"), filepath.Join(f.pawsHome, "portal"),
 		filepath.Join(f.home, ".claude", "skills", "git"))
 	if hasPawsHook(filepath.Join(f.home, ".claude", "settings.json")) {
 		t.Error("the global hook is still registered")

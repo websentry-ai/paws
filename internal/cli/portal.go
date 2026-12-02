@@ -107,11 +107,8 @@ func loadCredentials() (*credentials, error) {
 	return credentialsFrom(path, data)
 }
 
-// credentialsFrom parses credentials.json's bytes as loadCredentials does; nil data is no login.
+// credentialsFrom parses credentials.json's bytes as loadCredentials does.
 func credentialsFrom(path string, data []byte) (*credentials, error) {
-	if data == nil {
-		return nil, nil
-	}
 	var c credentials
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("%s is unreadable (%v); run `%s login` again", path, err, cliName)
@@ -296,7 +293,7 @@ func Login(args []string) int {
 	c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 	// Save over the login that was checked. If another paws command changed it while the browser step was pending,
 	// whatever is there now is a login this one would replace: asked about like any switch.
-	var saved []byte
+	var saved credsState
 	for tries := 0; ; tries++ {
 		changed, err := withCredentials(snap, func() error {
 			if err := writePrivate(path, c); err != nil {
@@ -419,11 +416,11 @@ func confirmSwitch(in *bufio.Reader, old *credentials, newEmail, api string) boo
 		"Kept the current login.")
 }
 
-// currentLogin is the login in snap (credentials.json's bytes). A file with no token or portal address may still be
+// currentLogin is the login in snap. A file paws can't read, or one with no token or portal address, may still be
 // someone's login: it is reported as one paws can't read, so it is replaced only when asked.
-func currentLogin(path string, snap []byte) (*credentials, error) {
-	old, err := credentialsFrom(path, snap)
-	if old == nil && err == nil && snap != nil {
+func currentLogin(path string, snap credsState) (*credentials, error) {
+	old, err := snap.login(path)
+	if old == nil && err == nil && !snap.missing {
 		err = fmt.Errorf("%s has no token or portal address", path)
 	}
 	return old, err
@@ -512,8 +509,8 @@ func retryReplace(c *credentials) bool {
 	}
 	path := credentialsPath()
 	snap := credsSnapshot()
-	sameLogin := func(data []byte) *credentials {
-		cur, _ := credentialsFrom(path, data)
+	sameLogin := func(s credsState) *credentials {
+		cur, _ := s.login(path)
 		if cur == nil || cur.Token != c.Token || cur.API != c.API {
 			return nil
 		}
@@ -689,7 +686,7 @@ func logout(strict bool) int {
 	// Best effort: the portal retires this laptop's device, so its history scan and laptop slot stop counting.
 	// Offline, or a portal from before this endpoint, logs out locally all the same.
 	snap := credsSnapshot()
-	if c, err := credentialsFrom(path, snap); err == nil && c != nil && c.Token != "" {
+	if c, err := snap.login(path); err == nil && c != nil && c.Token != "" {
 		status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Token, map[string]string{})
 		if strict && (err != nil || !retired(status)) {
 			fmt.Fprintln(os.Stderr, "paws: couldn't disconnect this laptop in the portal; kept your login so you can run this again when the portal answers")

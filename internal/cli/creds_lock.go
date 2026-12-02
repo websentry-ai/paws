@@ -14,14 +14,12 @@ import (
 // replaced. So each takes a snapshot of the file before the wait and writes only under the credentials lock, and only
 // if the file still holds that snapshot. Nobody holds the lock across a network call or a question.
 
-// credsLockStale is when a credentials lock is taken over: its holder only reads and writes local files, so a lock
-// this old is from a process that died.
-const credsLockStale = 10 * time.Second
-
 // credsLockWait is how long a command waits for another to finish with credentials.json.
 var credsLockWait = 5 * time.Second
 
-// lockCredentials takes credentials.json.lock by creating it (O_CREATE|O_EXCL: portable, no flock on Windows).
+// lockCredentials takes an exclusive kernel lock on credentials.json.lock (flock on unix, LockFileEx on Windows). The
+// file is never removed, so two processes always lock the same file, and the kernel drops the lock of a process that
+// dies: no staleness guess, and no takeover that could remove another holder's lock.
 func lockCredentials() (unlock func(), err error) {
 	path := credentialsPath()
 	if path == "" {
@@ -31,48 +29,83 @@ func lockCredentials() (unlock func(), err error) {
 		return nil, err
 	}
 	lock := path + ".lock"
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
 	for start := time.Now(); ; {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
+		ok, err := tryLockFile(f)
+		if err != nil {
 			f.Close()
-			return func() { os.Remove(lock) }, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
-		if st, serr := os.Stat(lock); serr == nil && time.Since(st.ModTime()) > credsLockStale {
-			os.Remove(lock)
-			continue
+		if ok {
+			return func() {
+				unlockFile(f)
+				f.Close()
+			}, nil
 		}
 		if time.Since(start) > credsLockWait {
+			f.Close()
 			return nil, fmt.Errorf("another paws command is changing the login (%s); try again", lock)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 }
 
-// credsSnapshot is credentials.json's bytes now; nil when there is none (or it can't be read).
-func credsSnapshot() []byte {
-	path := credentialsPath()
-	if path == "" {
-		return nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	return data
+// credsState is credentials.json as read at one moment: its bytes, that there is none, or that it couldn't be read.
+type credsState struct {
+	data    []byte
+	missing bool
+	err     error // a read error other than "not there": the file may hold a login paws can't see
 }
 
-// withCredentials runs change under the credentials lock if credentials.json still holds exactly snap. changed
-// reports that it didn't (another paws command logged in or out since snap), and then change didn't run.
-func withCredentials(snap []byte, change func() error) (changed bool, err error) {
+// credsSnapshot reads credentials.json now. Only a file that isn't there counts as missing; any other read error is
+// kept, so the login is treated as one paws can't read, not as none.
+func credsSnapshot() credsState {
+	path := credentialsPath()
+	if path == "" {
+		return credsState{missing: true}
+	}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return credsState{missing: true}
+	case err != nil:
+		return credsState{err: err}
+	}
+	return credsState{data: data}
+}
+
+// same reports whether two reads saw the same file. A read that failed matches only another that failed the same way,
+// never a missing file or bytes.
+func (s credsState) same(o credsState) bool {
+	if s.err != nil || o.err != nil {
+		return s.err != nil && o.err != nil && s.err.Error() == o.err.Error()
+	}
+	return s.missing == o.missing && bytes.Equal(s.data, o.data)
+}
+
+// login is the login s holds: nil, nil when there is none; the read error when the file couldn't be read.
+func (s credsState) login(path string) (*credentials, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.missing {
+		return nil, nil
+	}
+	return credentialsFrom(path, s.data)
+}
+
+// withCredentials runs change under the credentials lock if credentials.json still is what snap saw. changed
+// reports that it isn't (another paws command logged in or out since snap), and then change didn't run.
+func withCredentials(snap credsState, change func() error) (changed bool, err error) {
 	unlock, err := lockCredentials()
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
-	if !bytes.Equal(credsSnapshot(), snap) {
+	if !snap.same(credsSnapshot()) {
 		return true, nil
 	}
 	return false, change()

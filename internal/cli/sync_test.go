@@ -30,6 +30,7 @@ type fakePortal struct {
 	replaced    []string          // `replaces` of each /device/replace request, with its Authorization after a space
 	replaceWith int               // the /device/replace status (0 is 200); 404 is a portal from before it
 	onReplace   func()            // runs when /device/replace is asked, before it answers
+	before      map[string]func() // runs before answering "METHOD /path", as if it happened while the request waited
 	triggers    string            // the /catalog/triggers reply
 	histories   []string
 }
@@ -38,6 +39,9 @@ func (s *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
+	if f := s.before[r.Method+" "+r.URL.Path]; f != nil {
+		f()
+	}
 	if s.failWith != 0 {
 		w.WriteHeader(s.failWith)
 		io.WriteString(w, `{"error":"boom"}`)

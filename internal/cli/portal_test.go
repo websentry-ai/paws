@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1003,5 +1005,165 @@ func TestSyncRetryKeepsANewerPendingToken(t *testing.T) {
 	captureStdout(t, func() int { return Sync(nil) })
 	if c, _ := loadCredentials(); c == nil || c.Replaces != "tok-other" {
 		t.Errorf("credentials %+v; want the newer pending token kept", c)
+	}
+}
+
+// raceEnv is a laptop logged in as alice whose credentials.json another paws command replaces (with other, or removes
+// when other is nil) while the request named by during waits.
+func raceEnv(t *testing.T, during string, other *credentials) (path string, srv *fakePortal, want func() []byte) {
+	t.Helper()
+	home, srv := switchEnv(t, "")
+	path = filepath.Join(home, "credentials.json")
+	var written []byte
+	srv.before = map[string]func(){during: func() {
+		if other == nil {
+			os.Remove(path)
+			return
+		}
+		other.API = strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+		writePrivate(path, other)
+		written, _ = os.ReadFile(path)
+	}}
+	return path, srv, func() []byte { return written }
+}
+
+// A login that changed while the browser step was pending is a switch from whatever is there now: asked about,
+// refused without a terminal (the other login stays, the new device is given back); a logout meanwhile just clears
+// the way.
+func TestLoginRechecksTheLoginBeforeSaving(t *testing.T) {
+	t.Run("changed, no terminal", func(t *testing.T) {
+		path, srv, want := raceEnv(t, "POST /paws/v1/device/token", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+		srv.loginEmail = "alice@example.com" // same account as the snapshot: no question before the save
+		code, _, errOut := loginSwitch(t, false, "")
+		if got, _ := os.ReadFile(path); code != 1 || string(got) != string(want()) {
+			t.Errorf("exit %d, file %s; want carol's login kept", code, got)
+		}
+		if !strings.Contains(errOut, "the login on this laptop changed while you were confirming the code") || !strings.Contains(errOut, "this laptop is linked to carol@example.com") {
+			t.Errorf("stderr %q", errOut)
+		}
+		if !slices.Contains(srv.auths, "Bearer tok-login") || len(srv.replaced) != 0 {
+			t.Errorf("want the new device logged out and nothing replaced: auths %v replaced %v", srv.auths, srv.replaced)
+		}
+	})
+	t.Run("changed, yes", func(t *testing.T) {
+		_, srv, _ := raceEnv(t, "POST /paws/v1/device/token", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+		srv.loginEmail = "alice@example.com"
+		if code, _, _ := loginSwitch(t, true, "y\n"); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || !slices.Contains(srv.auths, "Bearer tok-carol") {
+			t.Errorf("credentials %+v auths %v; want the new login saved and carol's device logged out", c, srv.auths)
+		}
+	})
+	t.Run("logged out meanwhile", func(t *testing.T) {
+		_, srv, _ := raceEnv(t, "POST /paws/v1/device/token", nil)
+		srv.loginEmail = "alice@example.com"
+		if code, out, errOut := loginSwitch(t, false, ""); code != 0 || strings.Contains(out+errOut, "[y/N]") {
+			t.Errorf("exit %d, out %q, stderr %q", code, out, errOut)
+		}
+		if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || len(srv.replaced) != 0 {
+			t.Errorf("credentials %+v, replaced %v", c, srv.replaced)
+		}
+	})
+}
+
+// A failed handover keeps its old token for sync only in the login this command saved, never over a newer one.
+func TestLoginNeverWritesAPendingHandoverOverANewerLogin(t *testing.T) {
+	path, srv, want := raceEnv(t, "POST /paws/v1/device/replace", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+	srv.loginEmail = "alice@example.com"
+	srv.replaceWith = http.StatusInternalServerError
+	code, _, errOut := loginSwitch(t, false, "")
+	if got, _ := os.ReadFile(path); code != 0 || string(got) != string(want()) {
+		t.Errorf("exit %d, file %s; want carol's login untouched", code, got)
+	}
+	if !strings.Contains(errOut, "the login changed meanwhile); it won't be retried") {
+		t.Errorf("stderr %q", errOut)
+	}
+}
+
+// Logout removes only the login it logged out: one saved while its portal call waited stays, with its rules.
+func TestLogoutKeepsALoginSavedMeanwhile(t *testing.T) {
+	path, _, want := raceEnv(t, "POST /paws/v1/device/logout", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+	var errOut string
+	code, _ := captureStdout(t, func() int {
+		var code int
+		code, errOut = capture(t, &os.Stderr, func() int { return Logout(nil) })
+		return code
+	})
+	if got, _ := os.ReadFile(path); code != 1 || string(got) != string(want()) || !strings.Contains(errOut, "the login changed while logging out") {
+		t.Errorf("exit %d, stderr %q, file %s", code, errOut, got)
+	}
+}
+
+// A revoked token clears only its own login, after logging out a pending handover's older device; a login saved
+// while the request waited stays.
+func TestRevokedLoginCleanup(t *testing.T) {
+	t.Run("own login, with a pending handover", func(t *testing.T) {
+		home, srv := switchEnv(t, "")
+		c := credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-old", Replaces: "tok-older"}
+		writePrivate(filepath.Join(home, "credentials.json"), c)
+		if !forgetIfRevoked(&c, errRevoked) {
+			t.Fatal("a revocation must be reported")
+		}
+		if _, err := os.Stat(filepath.Join(home, "credentials.json")); !os.IsNotExist(err) || !slices.Contains(srv.auths, "Bearer tok-older") || !loadPortalState().Revoked {
+			t.Errorf("want the login gone, the pending device logged out and the state revoked: %v, auths %v", err, srv.auths)
+		}
+	})
+	t.Run("another login saved meanwhile", func(t *testing.T) {
+		path, srv, want := raceEnv(t, "POST /paws/v1/sync", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+		srv.statuses = []int{http.StatusUnauthorized}
+		capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Sync(nil) }); return c })
+		if got, _ := os.ReadFile(path); string(got) != string(want()) || loadPortalState().Revoked {
+			t.Errorf("carol's login must stay: file %s, state %+v", got, loadPortalState())
+		}
+	})
+}
+
+// The lock waits for another command, takes over one left by a process that died, and gives up with a clear error.
+func TestCredentialsLock(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	lock := filepath.Join(home, "credentials.json.lock")
+	os.MkdirAll(home, 0o700)
+	old := credsLockWait
+	credsLockWait = 200 * time.Millisecond
+	defer func() { credsLockWait = old }()
+	os.WriteFile(lock, nil, 0o600)
+	if _, err := withCredentials(nil, func() error { return nil }); err == nil || !strings.Contains(err.Error(), "another paws command is changing the login") {
+		t.Errorf("held lock: %v", err)
+	}
+	stale := time.Now().Add(-time.Minute)
+	os.Chtimes(lock, stale, stale)
+	ran := false
+	if changed, err := withCredentials(nil, func() error { ran = true; return nil }); err != nil || changed || !ran {
+		t.Errorf("stale lock: changed %v, err %v, ran %v", changed, err, ran)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Errorf("the lock must be released: %v", err)
+	}
+}
+
+// Holders of the credentials lock never overlap.
+func TestCredentialsLockIsExclusive(t *testing.T) {
+	portalEnv(t, http.NotFoundHandler())
+	var inside, most, runs atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			withCredentials(nil, func() error {
+				n := inside.Add(1)
+				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+				}
+				time.Sleep(5 * time.Millisecond)
+				inside.Add(-1)
+				runs.Add(1)
+				return nil
+			})
+		}()
+	}
+	wg.Wait()
+	if most.Load() != 1 || runs.Load() != 8 {
+		t.Errorf("at most %d holders at once over %d runs; want 1 over 8", most.Load(), runs.Load())
 	}
 }

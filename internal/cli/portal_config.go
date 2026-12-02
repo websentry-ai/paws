@@ -188,18 +188,27 @@ func clearPortal() error {
 	return nil
 }
 
-// forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account: the
-// token is dead, so the portal's rules, state and credentials go, as with `paws logout`, and
-// state.json remembers why. It reports whether it did.
-func forgetIfRevoked(err error) bool {
+// forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account, for the login c the
+// request used: the token is dead, so the portal's rules, state and credentials go, as with `paws logout`, and
+// state.json remembers why. A pending handover's older device is logged out first (best effort, quietly: this runs in
+// hooks too). A login another paws command saved meanwhile is left alone. It reports whether err was a revocation.
+func forgetIfRevoked(c *credentials, err error) bool {
 	if !errors.Is(err, errRevoked) {
 		return false
 	}
-	clearPortal()
-	if path := credentialsPath(); path != "" {
-		os.Remove(path)
+	path := credentialsPath()
+	snap := credsSnapshot()
+	cur, _ := credentialsFrom(path, snap)
+	if c == nil || cur == nil || cur.Token != c.Token || cur.API != c.API {
+		return true // that login is gone already
 	}
-	savePortalState(portalState{Revoked: true, AccountDeleted: errors.Is(err, errAccountDeleted)})
+	logoutPendingQuietly(cur)
+	withCredentials(snap, func() error {
+		clearPortal()
+		os.Remove(path)
+		savePortalState(portalState{Revoked: true, AccountDeleted: errors.Is(err, errAccountDeleted)})
+		return nil
+	})
 	return true
 }
 

@@ -218,14 +218,14 @@ func syncNow(creds *credentials, cwd string) (syncReport, error) {
 	res, err := uploadRecords(creds, st.AppliedHash, cwd, recs, true)
 	rep.Uploaded = res.n
 	if err != nil {
-		forgetIfRevoked(err)
+		forgetIfRevoked(creds, err)
 		return rep, err
 	}
 	rep.Uploads = true
 	now := time.Now().UTC()
 	st.LastUpload, st.LastCheck = now, now
 	rep.Config, err = pullConfig(creds, &st, res.configHash, cwd)
-	if forgetIfRevoked(err) {
+	if forgetIfRevoked(creds, err) {
 		return rep, err
 	}
 	rep.Skills = st.Skills

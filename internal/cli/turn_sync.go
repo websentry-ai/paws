@@ -70,13 +70,13 @@ func syncRound(cwd string, every time.Duration) {
 	if upload {
 		recs, _ := pendingRecords()
 		up, err := uploadRecords(creds, st.AppliedHash, cwd, recs, true)
-		if forgetIfRevoked(err) || err != nil {
+		if forgetIfRevoked(creds, err) || err != nil {
 			return
 		}
 		known = up.configHash
 	}
 	res, err := pullConfig(creds, &st, known, cwd)
-	if forgetIfRevoked(err) {
+	if forgetIfRevoked(creds, err) {
 		return
 	}
 	savePortalState(st) // the agents pullConfig noted, even when nothing changed

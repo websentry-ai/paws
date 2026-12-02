@@ -335,7 +335,7 @@ func runScan(creds *credentials, days int, dry bool) int {
 		return 0
 	}
 	if err := postHistory(creds, body); err != nil {
-		if forgetIfRevoked(err) {
+		if forgetIfRevoked(creds, err) {
 			fmt.Fprint(os.Stderr, loggedOutNotice(errors.Is(err, errAccountDeleted)))
 		} else {
 			fmt.Fprintf(os.Stderr, "paws: sending the scan: %v\n", err)

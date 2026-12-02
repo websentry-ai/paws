@@ -1592,6 +1592,9 @@ func TestLoginSwitchFailsWhenTheOldRulesCannotBeRemoved(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(portal, "git--git.md")); err != nil {
 		t.Errorf("the old rules must stay: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(portal, asideMarker)); !os.IsNotExist(err) {
+		t.Errorf("marker left in the portal folder: %v", err)
+	}
 	if code != 1 || !strings.Contains(errOut, "couldn't move the old login's portal rules out of "+portal) || !strings.Contains(errOut, "kept the old login") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
@@ -1662,6 +1665,9 @@ func TestLoginSwitchSwapsThePortalFolderWithTheSave(t *testing.T) {
 		if _, err := os.Stat(rule); err != nil || len(oldPortals(t, home)) != 0 {
 			t.Errorf("the old rules must be back in place: %v, set aside %v", err, oldPortals(t, home))
 		}
+		if _, err := os.Stat(filepath.Join(home, "portal", asideMarker)); !os.IsNotExist(err) {
+			t.Errorf("marker left in the portal folder: %v", err)
+		}
 		if after, _ := os.ReadFile(filepath.Join(home, "credentials.json")); string(after) != string(before) || !slices.Contains(srv.auths, "Bearer tok-login") {
 			t.Errorf("credentials %s, auths %v; want the old login kept and the new device given back", after, srv.auths)
 		}
@@ -1687,5 +1693,58 @@ func TestLoginQuestionsRefuseAnAgent(t *testing.T) {
 	})
 	if code != 1 || !strings.Contains(errOut, "CLAUDECODE is set, so an agent runs this") || !strings.Contains(errOut, "not logging in to the non-default portal evil.example") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// asideEnv sets up alice's login with a portal rule that gates every Bash call, then sets her portal folder aside as
+// login does on a switch, and stops there, as a login killed before its save would.
+func asideEnv(t *testing.T) (home, aside string) {
+	t.Helper()
+	home = portalEnv(t, http.NotFoundHandler())
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://portal.example", Token: "tok-alice", AccountEmail: "alice@example.com"})
+	userSkill(t, "deployer", "---\nname: deployer\n---\n")
+	writeRule(t, filepath.Join(home, "portal", "catch-all.md"), "name: catch-all\nevent: pre-tool\naction:\n  type: require-skill\n  skill: deployer\n")
+	if r := deny(t, "ls"); !strings.Contains(r, `"deployer"`) {
+		t.Fatalf("the portal rule should gate Bash: %q", r)
+	}
+	owner, _ := ownerOf(credsSnapshot())
+	aside, err := setPortalAside(owner)
+	if err != nil || aside == "" {
+		t.Fatalf("set aside %q: %v", aside, err)
+	}
+	return home, aside
+}
+
+// A login killed after it set the old portal folder aside left the old login in place: the next gate call puts the
+// folder back, and its rules apply again.
+func TestGateRestoresThePortalFolderOfALoginKilledMidSwitch(t *testing.T) {
+	home, aside := asideEnv(t)
+	if r := deny(t, "ls"); !strings.Contains(r, `"deployer"`) {
+		t.Errorf("the old login's rule should apply again: %q", r)
+	}
+	if _, err := os.Stat(filepath.Join(home, "portal", "catch-all.md")); err != nil {
+		t.Errorf("rule not back: %v", err)
+	}
+	if _, err := os.Stat(aside); !os.IsNotExist(err) {
+		t.Errorf("set-aside folder still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "portal", asideMarker)); !os.IsNotExist(err) {
+		t.Errorf("marker left in the portal folder: %v", err)
+	}
+}
+
+// A switch that saved the new login but didn't remove the old folder: the next gate call removes it, and its rules
+// never apply under the new login.
+func TestGateRemovesTheOldPortalFolderOfACompletedSwitch(t *testing.T) {
+	home, aside := asideEnv(t)
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://portal.example", Token: "tok-bob", AccountEmail: "bob@example.com"})
+	if r := deny(t, "ls"); r != "" {
+		t.Errorf("the old login's rule must not apply under the new one: %q", r)
+	}
+	if _, err := os.Stat(aside); !os.IsNotExist(err) {
+		t.Errorf("set-aside folder still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "portal")); !os.IsNotExist(err) {
+		t.Errorf("the old folder must not come back: %v", err)
 	}
 }

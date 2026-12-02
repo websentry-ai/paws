@@ -156,6 +156,9 @@ func Sync(args []string) int {
 		}
 		dry = true
 	}
+	if !dry {
+		recoverPortalAside()
+	}
 	creds, err := loadCredentials()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)

@@ -305,7 +305,8 @@ func Login(args []string) int {
 		var restoreErr error
 		changed, err := withCredentials(snap, func() error {
 			if switched || oldErr != nil {
-				a, err := setPortalAside()
+				owner, _ := ownerOf(snap)
+				a, err := setPortalAside(owner)
 				if err != nil {
 					asideErr = err
 					return err
@@ -319,7 +320,7 @@ func Login(args []string) int {
 			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 			if err := writeCredentials(path, c); err != nil {
 				if aside != "" {
-					restoreErr = os.Rename(aside, portalDir())
+					restoreErr = putPortalBack(aside)
 				}
 				return err
 			}

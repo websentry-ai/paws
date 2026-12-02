@@ -39,6 +39,7 @@ func syncInHook(cwd string) {
 // changed. Errors are dropped and nothing is printed, since a hook's stdout carries its decision. A 401
 // logs this machine out (forgetIfRevoked).
 func syncRound(cwd string, every time.Duration) {
+	recoverPortalAside()
 	creds, err := loadCredentials()
 	if err != nil || creds == nil {
 		return

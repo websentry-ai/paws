@@ -188,10 +188,36 @@ func clearPortal() error {
 	return nil
 }
 
-// setPortalAside moves the portal folder (rules and state) to a reserved name in PAWS_HOME, in one rename: the same
-// filesystem, so the rename can't fail across mounts. The gate never loads rules under that name. "" when there is no
-// portal folder.
-func setPortalAside() (string, error) {
+// asideMarker names the file in a set-aside portal folder that says whose rules it holds.
+const asideMarker = "login.json"
+
+// asideOwner is the login a set-aside portal folder belongs to: its portal, account and a hash of its token, or
+// Unreadable for a login paws couldn't read.
+type asideOwner struct {
+	API        string `json:"api,omitempty"`
+	Account    string `json:"account,omitempty"`
+	Token      string `json:"token_sha256,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
+}
+
+// ownerOf is the login snap holds as an asideOwner; ok is false when there is no credentials file.
+func ownerOf(snap credsState) (o asideOwner, ok bool) {
+	if snap.missing {
+		return asideOwner{}, false
+	}
+	c, err := snap.login(credentialsPath())
+	if err != nil || c == nil {
+		return asideOwner{Unreadable: true}, true
+	}
+	sum := sha256.Sum256([]byte(c.Token))
+	return asideOwner{strings.TrimSuffix(c.API, "/"), strings.ToLower(c.AccountEmail), hex.EncodeToString(sum[:]), false}, true
+}
+
+// setPortalAside moves the portal folder (rules and state) of the login owner to a reserved name in PAWS_HOME, in one
+// rename: the same filesystem, so the rename can't fail across mounts. The gate never loads rules under that name. The
+// marker naming owner goes in first, so a set-aside folder always has one (see recoverPortalAside). "" when there is
+// no portal folder.
+func setPortalAside(owner asideOwner) (string, error) {
 	dir := portalDir()
 	if dir == "" {
 		return "", nil
@@ -201,8 +227,59 @@ func setPortalAside() (string, error) {
 	} else if err != nil {
 		return "", err
 	}
+	if err := writePrivate(filepath.Join(dir, asideMarker), owner); err != nil {
+		return "", err
+	}
 	aside := filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+strconv.FormatInt(time.Now().UnixNano(), 36))
-	return aside, os.Rename(dir, aside)
+	if err := os.Rename(dir, aside); err != nil {
+		os.Remove(filepath.Join(dir, asideMarker))
+		return "", err
+	}
+	return aside, nil
+}
+
+// putPortalBack moves a set-aside folder back to the portal folder and drops its marker.
+func putPortalBack(aside string) error {
+	if err := os.Rename(aside, portalDir()); err != nil {
+		return err
+	}
+	os.Remove(filepath.Join(portalDir(), asideMarker))
+	return nil
+}
+
+// recoverPortalAside finishes a switch that login didn't: one killed after it set the old login's portal folder aside.
+// If the folder still belongs to the laptop's login (the new one was never saved), it goes back, so its rules apply
+// again; one left by a switch that went through is removed. It runs at the start of the gate and of sync, and costs
+// a stat when there is a portal folder; it works under the credentials lock, so a login in progress finishes first.
+func recoverPortalAside() {
+	dir := portalDir()
+	if dir == "" {
+		return
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	asides, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+"*"))
+	if len(asides) == 0 {
+		return
+	}
+	snap := credsSnapshot()
+	withCredentials(snap, func() error {
+		cur, loggedIn := ownerOf(snap)
+		for _, a := range asides {
+			var owner asideOwner
+			data, err := os.ReadFile(filepath.Join(a, asideMarker))
+			mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur
+			if !mine {
+				os.RemoveAll(a)
+				continue
+			}
+			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+				putPortalBack(a)
+			}
+		}
+		return nil
+	})
 }
 
 // forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account, for the login c the

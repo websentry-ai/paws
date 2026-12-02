@@ -618,6 +618,9 @@ func isLink(path string) bool {
 	return err == nil && st.Mode()&os.ModeSymlink != 0
 }
 
+// rootRules is gate.RootRules; a test counts the walks.
+var rootRules = gate.RootRules
+
 // requiredSkills are the skills the rules still on disk require. The skill steps run after the pack and portal
 // removals, so this sees only rules that stay: user-written ones, portal rules of a scope that stays, and the packs
 // of a scope whose state couldn't be read.
@@ -627,8 +630,19 @@ func requiredSkills() map[string]bool {
 	}
 	cwd, _ := os.Getwd()
 	need := map[string]bool{}
+	walked := map[string]bool{} // an untrusted root's rules, read once however many .paws folders are in it
 	collect := func(dir string) {
-		for _, r := range gate.Collect(dir).Rules {
+		res := gate.Collect(dir)
+		rules := res.Rules
+		for _, o := range res.Off { // a repo's rules that are off until it is trusted still need their skills then
+			if walked[o.Root] {
+				continue
+			}
+			walked[o.Root] = true
+			o, _ = rootRules(o.Root)
+			rules = append(rules, o.Rules...)
+		}
+		for _, r := range rules {
 			if r.Action.Skill != "" {
 				need[r.Action.Skill] = true
 			}

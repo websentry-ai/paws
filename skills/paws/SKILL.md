@@ -26,7 +26,10 @@ reads every rule on every tool call, so a saved rule is live.
 4. **Check it** with `unbound-paws explain` on one command that must match and one
    near-miss; for a Bash rule, make the near-miss that command inside
    `echo '...'`. Done when the first shows `→` on the rule and `DENY` naming
-   the skill, the second shows neither, and no `! skipped` line appears.
+   the skill, the second shows neither, and no `! skipped` line appears. If
+   explain says rules are "off until you trust", the repo isn't trusted:
+   its rules don't run until the user runs `unbound-paws trust` in their own
+   terminal. Never run trust yourself; tell the user.
 5. **Report** the path and what the rule does.
 
 Run each `unbound-paws explain` as its own plain Bash call, nothing chained. If

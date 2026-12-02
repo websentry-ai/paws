@@ -2,7 +2,10 @@
 
 A rule is one markdown file under `.paws/` (repo) or `~/.paws/` (you). The
 frontmatter is the rule; the body is its README. paws reads every rule fresh
-on each tool call, so an edit takes effect on the next call.
+on each tool call, so an edit takes effect on the next call. A repo's `.paws/`
+rules run only once the user trusts the repo with `unbound-paws trust`; until
+then `unbound-paws explain` only counts them as off (see the README, "Trusting a
+repo's rules").
 
 ```markdown
 ---

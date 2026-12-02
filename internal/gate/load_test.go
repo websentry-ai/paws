@@ -105,6 +105,8 @@ func TestCollectMergesAllScopes(t *testing.T) {
 	mustMkdir(t, filepath.Join(repo, ".git"))
 	mustMkdir(t, filepath.Join(repo, ".paws"))
 	mustWrite(t, filepath.Join(repo, ".paws", "repo.md"), "---\nname: repo\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	t.Setenv("PAWS_HOME", "")
+	trust(t, repo)
 
 	res := Collect(repo)
 	if len(res.Rules) != 2 {

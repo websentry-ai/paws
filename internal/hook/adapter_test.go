@@ -110,16 +110,13 @@ func TestRenderSessionStartContext(t *testing.T) {
 	}
 }
 
+// Telemetry hooks are async. PreToolUse decides, and Stop grades the turn: `claude -p` exits without waiting for an
+// async hook, so neither is async.
 func TestTelemetryHooksAreAsync(t *testing.T) {
-	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "Stop"} {
-		e := SettingsEntry(ev, "'/x/paws' gate")
-		inner := e["hooks"].([]any)[0].(map[string]any)
-		if inner["async"] != true {
-			t.Errorf("%s hook should be async, got %v", ev, inner)
+	for ev, async := range map[string]bool{"UserPromptSubmit": true, "PostToolUse": true, "Stop": false, "PreToolUse": false, "SessionStart": false} {
+		inner := SettingsEntry(ev, "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
+		if got, _ := inner["async"].(bool); got != async {
+			t.Errorf("%s hook async = %v, want %v: %v", ev, inner["async"], async, inner)
 		}
-	}
-	pre := SettingsEntry("PreToolUse", "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
-	if _, ok := pre["async"]; ok {
-		t.Error("PreToolUse decides; it must not be async")
 	}
 }

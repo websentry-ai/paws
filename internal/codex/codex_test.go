@@ -840,3 +840,14 @@ func TestLedgerOnlyTheResolvedSkillsReadLoads(t *testing.T) {
 		t.Error("a read of the resolved SKILL.md loads it")
 	}
 }
+
+// Only UserPromptSubmit is async in Codex: PostToolUse and PostCompact feed the ledger, PreToolUse decides, and Stop
+// grades the turn, which `codex exec` might not wait for if it were async.
+func TestEntryAsyncOnlyForThePrompt(t *testing.T) {
+	for _, ev := range (Adapter{}).Events() {
+		inner := Adapter{}.Entry(ev, "'/x/paws' gate --agent codex")["hooks"].([]any)[0].(map[string]any)
+		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit") {
+			t.Errorf("%s hook async = %v", ev, inner["async"])
+		}
+	}
+}

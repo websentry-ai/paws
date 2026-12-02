@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/websentry-ai/paws/internal/codex"
+	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
 )
 
@@ -403,5 +405,23 @@ func TestInitGuardsOnlyTheUnboundPawsOnPathCommand(t *testing.T) {
 	got := pawsCommandIn(filepath.Join(repo, ".claude", "settings.json"))
 	if strings.Contains(got, "command -v") || !strings.HasSuffix(got, ` gate`) {
 		t.Errorf("a copied binary can't be installed by npm; the hint would not help, so no guard: %q", got)
+	}
+}
+
+// An install from before Stop was synchronous has an async paws Stop entry: the next `init` repoints it, for Claude
+// Code and Codex alike.
+func TestEnsureHooksMakesAnAsyncStopSync(t *testing.T) {
+	for _, a := range []harness.Adapter{hook.Claude{}, codex.Adapter{}} {
+		old, _ := json.Marshal(map[string]any{"hooks": []any{map[string]any{"type": "command", "command": pawsCmd, "timeout": 15, "async": true}}})
+		doc := settingsDoc{"hooks": json.RawMessage(`{"Stop":[` + string(old) + `]}`)}
+		if changed, err := ensureHooksFor(a, doc, pawsCmd, false); err != nil || !changed {
+			t.Fatalf("%T: ensureHooks %v %v", a, changed, err)
+		}
+		hooks, _ := hooksBlock(doc)
+		var stop []json.RawMessage
+		json.Unmarshal(hooks["Stop"], &stop)
+		if len(stop) != 1 || strings.Contains(string(stop[0]), "async") {
+			t.Errorf("%T: Stop entries %s; want one, not async", a, hooks["Stop"])
+		}
 	}
 }

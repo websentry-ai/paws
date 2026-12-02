@@ -65,7 +65,9 @@ func GateFor(args []string) (code int) {
 		allow()
 		wrote = true                                  // a panic below must not print a second decision
 		gradeTurnIn(a.Turns(h), ev, h.Cwd, stoppedAt) // what followed each block this turn; before the sync, so it goes up with it
-		syncInHook(h.Cwd)                             // the async UserPromptSubmit and Stop hooks are the only hooks that use the network
+		// Stop is synchronous, so a headless run (`claude -p`, `codex exec`) waits for the grading above. The portal
+		// round runs in a process of its own, so nobody waits on the network.
+		syncAfterTurn(h.Cwd)
 		return 0
 	case "UserPromptSubmit":
 		// Async, so the agent starts on the prompt without waiting. The prompt itself is never read or kept;

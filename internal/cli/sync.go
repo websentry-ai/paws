@@ -142,10 +142,15 @@ func loggedOutNotice(deleted bool) string {
 
 // Sync uploads new records and pulls the portal config now: `paws sync [--dry-run]`.
 func Sync(args []string) int {
-	if len(args) == 1 && args[0] == "--background" {
-		// Internal: the SessionStart hook's detached round. Silent and throttled like a prompt or Stop hook's.
+	if len(args) == 1 && (args[0] == "--background" || args[0] == "--background-turn") {
+		// Internal: the SessionStart (--background) or Stop (--background-turn) hook's detached round. Silent and
+		// throttled like a prompt hook's; a session start uploads if the last upload is a minute old.
 		cwd, _ := os.Getwd()
-		syncRound(cwd, sessionStartFloor)
+		if args[0] == "--background" {
+			syncRound(cwd, sessionStartFloor)
+		} else {
+			syncInHook(cwd)
+		}
 		return 0
 	}
 	dry := false

@@ -1056,3 +1056,87 @@ func TestOutcomeWithoutTheDenysModelTakesTheStops(t *testing.T) {
 	}
 	t.Fatal("no outcome record")
 }
+
+// The Stop hook is synchronous, so it must stay fast: it grades the turn in the hook (the outcome is in the audit log
+// when it returns) and starts the portal round in a process of its own, so a slow or failing portal costs it nothing.
+func TestStopGradesInTheHookAndLeavesThePortalToItsOwnProcess(t *testing.T) {
+	home, srv := syncEnv(t)
+	t.Setenv("PAWS_SYNC_INTERVAL", "0s")
+	srv.before = map[string]func(){"POST /paws/v1/sync": func() { time.Sleep(3 * time.Second); srv.failWith = 500 }}
+	var spawned []string
+	spawnTurnSync = func(cwd string) { spawned = append(spawned, cwd) } // portalEnv restores it
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	transcript := filepath.Join(t.TempDir(), "sess-f.jsonl")
+	event := func(name string, input map[string]any) map[string]any {
+		e := map[string]any{"hook_event_name": name, "session_id": "sess-f", "transcript_path": transcript, "cwd": cwd}
+		if input != nil {
+			e["tool_name"], e["tool_input"] = "Bash", input
+		}
+		return e
+	}
+	if out := runGate(t, event("PreToolUse", map[string]any{"command": "rm -rf build"})); !strings.Contains(out, `"deny"`) {
+		t.Fatalf("the rule didn't deny: %s", out)
+	}
+	start := time.Now().Add(-20 * time.Second)
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{
+		{"rm -rf build", "PreToolUse:Bash hook error: paws (rm-gate): load coreutils first", true},
+		{"ls build", "a.o b.o", false},
+		{"rm -rf build", "", false},
+	})
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	began := time.Now()
+	if out := runGate(t, event("Stop", nil)); out != "{}" {
+		t.Errorf("Stop must answer {}, got %q", out)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("Stop took %v with a slow portal", took)
+	}
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Errorf("outcomes when the hook returned: %v; want the block graded", got)
+	}
+	if n := srv.count(""); n != 0 || len(spawned) != 1 || spawned[0] != cwd {
+		t.Errorf("requests %v, spawned %v; want no request from the hook and one detached round in %s", srv.requests, spawned, cwd)
+	}
+}
+
+// The Stop hook starts a detached round only when logged in and one is due: most Stops start no process.
+func TestStopStartsARoundOnlyWhenOneIsDue(t *testing.T) {
+	_, srv := syncEnv(t)
+	var spawned int
+	spawnTurnSync = func(string) { spawned++ }
+	stop := func() { runGate(t, map[string]any{"hook_event_name": "Stop", "cwd": t.TempDir(), "session_id": "s"}) }
+	stop()
+	if spawned != 1 {
+		t.Fatalf("first Stop spawned %d rounds, want 1", spawned)
+	}
+	now := time.Now().UTC()
+	savePortalState(portalState{LastUpload: now, LastCheck: now}) // a round just ran
+	stop()
+	if spawned != 1 {
+		t.Errorf("a Stop right after a round spawned another")
+	}
+	os.Remove(credentialsPath())
+	savePortalState(portalState{})
+	stop()
+	if spawned != 1 || srv.count("") != 0 {
+		t.Errorf("logged out: spawned %d, requests %v", spawned, srv.requests)
+	}
+}
+
+// `sync --background-turn` is the Stop hook's round: throttled like a hook's, by PAWS_SYNC_INTERVAL.
+func TestSyncBackgroundTurnRunsTheHookRound(t *testing.T) {
+	_, srv := syncEnv(t)
+	if code := Sync([]string{"--background-turn"}); code != 0 || srv.count("POST /paws/v1/sync") == 0 {
+		t.Fatalf("exit %d, requests %v", code, srv.requests)
+	}
+	n := srv.count("")
+	Sync([]string{"--background-turn"}) // within PAWS_SYNC_INTERVAL and the check interval: nothing to do
+	if srv.count("") != n {
+		t.Errorf("a second round right after: %v", srv.requests)
+	}
+}

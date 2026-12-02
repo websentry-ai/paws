@@ -281,7 +281,7 @@ func Login(args []string) int {
 		AccountEmail: strings.TrimSpace(printable(tok.AccountEmail))}
 	// The account is known only once the code is confirmed; an unknown one on either side counts as another. A "no"
 	// keeps the old login and gives the new device back.
-	if old != nil && !switched && (old.AccountEmail == "" || !strings.EqualFold(old.AccountEmail, c.AccountEmail)) {
+	if old != nil && !switched && !sameAccount(old, c.AccountEmail, api) {
 		if !confirmSwitch(in, old, c.AccountEmail, api) {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 			return 1
@@ -313,13 +313,14 @@ func Login(args []string) int {
 		}
 		snap = credsSnapshot()
 		old, oldErr = currentLogin(path, snap)
+		// The same checks as before the browser step: the same account on the same portal is no switch.
+		switched = old != nil && !sameAccount(old, c.AccountEmail, api)
 		ok := tries < 2
-		if ok {
+		if ok && (oldErr != nil || switched) {
 			fmt.Fprintln(os.Stderr, "paws: the login on this laptop changed while you were confirming the code")
-			switch {
-			case oldErr != nil:
+			if oldErr != nil {
 				ok = confirmReplaceUnreadable(in, oldErr, host)
-			case old != nil:
+			} else {
 				ok = confirmSwitch(in, old, c.AccountEmail, api)
 			}
 		}
@@ -327,7 +328,6 @@ func Login(args []string) int {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 			return 1
 		}
-		switched = old != nil
 	}
 	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
 	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
@@ -414,6 +414,12 @@ func confirmSwitch(in *bufio.Reader, old *credentials, newEmail, api string) boo
 	return ask(in, fmt.Sprintf("This laptop is linked to %s. Link it to %s on %s instead?", from, to, host),
 		fmt.Sprintf("this laptop is linked to %s; not linking it to %s on %s without a terminal to confirm. To switch, run `%s logout`, then `%s login` again.", from, to, host, cliName, cliName),
 		"Kept the current login.")
+}
+
+// sameAccount reports whether old is a login to account email on portal api; an account either side doesn't name
+// counts as another.
+func sameAccount(old *credentials, email, api string) bool {
+	return strings.TrimSuffix(old.API, "/") == api && old.AccountEmail != "" && strings.EqualFold(old.AccountEmail, email)
 }
 
 // currentLogin is the login in snap. A file paws can't read, or one with no token or portal address, may still be

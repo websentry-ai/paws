@@ -1200,3 +1200,85 @@ func TestCredentialsLockIsExclusive(t *testing.T) {
 		t.Errorf("at most %d holders at once over %d runs; want 1 over 8", most.Load(), runs.Load())
 	}
 }
+
+// Deleting the lock's file (uninstall does, holding the lock) never lets two holders in: one that waited on the
+// deleted file notices and locks the file the path names now.
+func TestCredentialsLockSurvivesItsFileBeingDeleted(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	os.MkdirAll(home, 0o700)
+	var inside, most, runs atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			unlock, err := lockCredentials()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			n := inside.Add(1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(3 * time.Millisecond)
+			if i%3 == 0 {
+				os.Remove(filepath.Join(home, "credentials.json.lock")) // as removeCredentialsLock does
+			}
+			inside.Add(-1)
+			runs.Add(1)
+			unlock()
+		}(i)
+	}
+	wg.Wait()
+	if most.Load() != 1 || runs.Load() != 12 {
+		t.Errorf("at most %d holders at once over %d runs; want 1 over 12", most.Load(), runs.Load())
+	}
+	removeCredentialsLock()
+	if _, err := os.Stat(filepath.Join(home, "credentials.json.lock")); !os.IsNotExist(err) {
+		t.Errorf("removeCredentialsLock left the file: %v", err)
+	}
+}
+
+// When the login that changed during the browser step is the same account on the same portal, there is no question:
+// the new login is saved and takes over from that device.
+func TestLoginRecheckSameAccountIsNoSwitch(t *testing.T) {
+	_, srv, _ := raceEnv(t, "POST /paws/v1/device/token", &credentials{Token: "tok-again", AccountEmail: "ALICE@example.com"})
+	srv.loginEmail = "alice@example.com"
+	code, out, errOut := loginSwitch(t, false, "")
+	if code != 0 || strings.Contains(out+errOut, "[y/N]") || strings.Contains(errOut, "changed while you were confirming") {
+		t.Errorf("exit %d, out %q, stderr %q", code, out, errOut)
+	}
+	if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" || !slices.Equal(srv.replaced, []string{"tok-again Bearer tok-login"}) {
+		t.Errorf("credentials %+v, replaced %v; want the new login handed over from tok-again", c, srv.replaced)
+	}
+}
+
+// The window the recheck closes: a command opened the lock's file, then the holder deleted it and let go. Its lock on
+// the old file succeeds, but the path names another file now, so it must not count as holding the lock.
+func TestCredentialsLockRecheckSeesADeletedFile(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	os.MkdirAll(home, 0o700)
+	lock := filepath.Join(home, "credentials.json.lock")
+	unlock, err := lockCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter, err := os.OpenFile(lock, os.O_RDWR, 0o600) // opened while the holder has it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waiter.Close()
+	os.Remove(lock)
+	unlock()
+	if ok, err := tryLockFile(waiter); !ok || err != nil {
+		t.Fatalf("lock on the old file: %v %v", ok, err)
+	}
+	if lockedPathStill(waiter, lock) {
+		t.Error("a lock on a deleted file was taken for the credentials lock")
+	}
+	other, err := lockCredentials() // a new command locks the file the path names now
+	if err != nil {
+		t.Fatalf("the new file must be free: %v", err)
+	}
+	other()
+}

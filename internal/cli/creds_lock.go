@@ -18,8 +18,9 @@ import (
 var credsLockWait = 5 * time.Second
 
 // lockCredentials takes an exclusive kernel lock on credentials.json.lock (flock on unix, LockFileEx on Windows). The
-// file is never removed, so two processes always lock the same file, and the kernel drops the lock of a process that
-// dies: no staleness guess, and no takeover that could remove another holder's lock.
+// kernel drops the lock of a process that dies: no staleness guess, and no takeover that could remove another
+// holder's lock. Only removeCredentialsLock deletes the file, and only while holding the lock; a command that was
+// waiting on the deleted file sees, once it has the lock, that the path names another file now, and locks that one.
 func lockCredentials() (unlock func(), err error) {
 	path := credentialsPath()
 	if path == "" {
@@ -29,28 +30,56 @@ func lockCredentials() (unlock func(), err error) {
 		return nil, err
 	}
 	lock := path + ".lock"
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for start := time.Now(); ; {
+	start := time.Now()
+	for {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, err
+		}
 		ok, err := tryLockFile(f)
 		if err != nil {
 			f.Close()
 			return nil, err
 		}
 		if ok {
-			return func() {
-				unlockFile(f)
-				f.Close()
-			}, nil
-		}
-		if time.Since(start) > credsLockWait {
+			if lockedPathStill(f, lock) {
+				return func() {
+					unlockFile(f)
+					f.Close()
+				}, nil
+			}
+			unlockFile(f) // the file was deleted while we waited: lock the one the path names now
 			f.Close()
+			continue
+		}
+		f.Close()
+		if time.Since(start) > credsLockWait {
 			return nil, fmt.Errorf("another paws command is changing the login (%s); try again", lock)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// lockedPathStill reports whether path still names the file f has open.
+func lockedPathStill(f *os.File, path string) bool {
+	held, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	now, err := os.Stat(path)
+	return err == nil && os.SameFile(held, now)
+}
+
+// removeCredentialsLock deletes the lock's file (uninstall), holding the lock while it does.
+func removeCredentialsLock() {
+	unlock, err := lockCredentials()
+	if err != nil {
+		return
+	}
+	if path := credentialsPath(); path != "" {
+		os.Remove(path + ".lock")
+	}
+	unlock()
 }
 
 // credsState is credentials.json as read at one moment: its bytes, that there is none, or that it couldn't be read.

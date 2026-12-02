@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1314,5 +1315,107 @@ func TestLoginStillSyncsAfterSavingItsOwnPendingHandover(t *testing.T) {
 	srv.replaceWith = http.StatusInternalServerError
 	if code, _, errOut := loginSwitch(t, false, ""); code != 0 || srv.count("POST /paws/v1/sync") == 0 {
 		t.Errorf("exit %d, stderr %q, requests %v", code, errOut, srv.requests)
+	}
+}
+
+// After an approved switch, the old account's portal rules and state go as soon as the new login is saved, so a
+// failed first sync can't leave the laptop enforcing them under the new login. Logging in again to the same
+// account keeps them.
+func TestLoginSwitchClearsTheOldAccountsPortalRules(t *testing.T) {
+	for name, c := range map[string]struct {
+		email   string
+		cleared bool
+	}{"switch": {"bob@example.com", true}, "same account": {"alice@example.com", false}} {
+		t.Run(name, func(t *testing.T) {
+			home, srv := switchEnv(t, "")
+			srv.loginEmail = c.email
+			srv.statuses = []int{http.StatusInternalServerError} // the first sync fails
+			rule := filepath.Join(home, "portal", "git--git.md")
+			writeFile(t, rule, "---\nname: git--git\n---\n")
+			writeFile(t, filepath.Join(home, "portal", "state.json"), `{"applied_config_hash":"h-alice"}`)
+			code, _, errOut := loginSwitch(t, true, "y\n")
+			if code != 0 || !strings.Contains(errOut, "first sync failed") {
+				t.Fatalf("exit %d, stderr %q", code, errOut)
+			}
+			_, err := os.Stat(rule)
+			if cleared := os.IsNotExist(err); cleared != c.cleared {
+				t.Errorf("old portal rule cleared %v, want %v", cleared, c.cleared)
+			}
+			if c.cleared && loadPortalState().AppliedHash != "" {
+				t.Errorf("the old account's state stayed: %+v", loadPortalState())
+			}
+		})
+	}
+}
+
+// Uninstall removes credentials.json only through logout's locked check: a login another command saved while the
+// logout call waited stays.
+func TestUninstallKeepsALoginSavedWhileLoggingOut(t *testing.T) {
+	var path string
+	var carol []byte
+	home := portalEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/paws/v1/device/logout" {
+			writePrivate(path, credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+			carol, _ = os.ReadFile(path)
+		}
+		w.Write([]byte("{}"))
+	}))
+	path = filepath.Join(home, "credentials.json")
+	writePrivate(path, credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-old"})
+	var login *removal
+	for _, r := range planPortal(nil) {
+		if strings.HasPrefix(r.what, "login") {
+			login = &r
+		}
+	}
+	if login == nil {
+		t.Fatal("no login step in the uninstall plan")
+	}
+	var err error
+	capture(t, &os.Stderr, func() int { captureStdout(t, func() int { err = login.run(); return 0 }); return 0 })
+	if got, _ := os.ReadFile(path); err == nil || string(got) != string(carol) {
+		t.Errorf("err %v, file %q; want carol's login kept and the step to fail", err, got)
+	}
+}
+
+// A credentials.json with no token is removed by uninstall too, under the lock.
+func TestUninstallRemovesATokenlessCredentialsFile(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	path := filepath.Join(home, "credentials.json")
+	writeFile(t, path, `{}`)
+	for _, r := range planPortal(nil) {
+		if strings.HasPrefix(r.what, "login") {
+			if err := r.run(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("credentials.json left: %v", err)
+	}
+}
+
+// A login that keeps changing under the recheck is given up after the third change, saying why.
+func TestLoginSaysWhyItGivesUpWhenTheLoginKeepsChanging(t *testing.T) {
+	path, srv, _ := raceEnv(t, "POST /paws/v1/device/token", &credentials{Token: "tok-carol", AccountEmail: "carol@example.com"})
+	srv.loginEmail = "alice@example.com"
+	n := 0
+	interactive = func() bool { // each question is answered while yet another login lands
+		n++
+		writePrivate(path, credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: fmt.Sprintf("tok-%d", n), AccountEmail: fmt.Sprintf("u%d@example.com", n)})
+		return true
+	}
+	withStdin(t, "y\ny\ny\n")
+	var code int
+	var errOut string
+	captureStdout(t, func() int {
+		code, errOut = capture(t, &os.Stderr, func() int { return Login(loginArgs()) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "the login on this laptop kept changing while you were confirming the code") || !strings.Contains(errOut, "this login wasn't saved") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if !slices.Contains(srv.auths, "Bearer tok-login") {
+		t.Errorf("the new device must be given back: %v", srv.auths)
 	}
 }

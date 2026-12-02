@@ -316,6 +316,9 @@ func Login(args []string) int {
 		// The same checks as before the browser step: the same account on the same portal is no switch.
 		switched = old != nil && !sameAccount(old, c.AccountEmail, api)
 		ok := tries < 2
+		if !ok {
+			fmt.Fprintf(os.Stderr, "paws: the login on this laptop kept changing while you were confirming the code (another paws command is logging in or out); this login wasn't saved. Run `%s login` again once that command is done\n", cliName)
+		}
 		if ok && (oldErr != nil || switched) {
 			fmt.Fprintln(os.Stderr, "paws: the login on this laptop changed while you were confirming the code")
 			if oldErr != nil {
@@ -327,6 +330,14 @@ func Login(args []string) int {
 		if !ok {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
 			return 1
+		}
+	}
+	// The laptop now belongs to another account or portal (or replaced a login paws couldn't read): the old one's
+	// portal rules and state go at once, as `paws logout` clears them, so a failed first sync can't leave the laptop
+	// enforcing the old account's rules under the new login.
+	if switched || oldErr != nil {
+		if _, err := withCredentials(saved, clearPortal); err != nil {
+			fmt.Fprintf(os.Stderr, "paws: removing the old login's portal rules: %v\n", err)
 		}
 	}
 	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as

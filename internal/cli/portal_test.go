@@ -951,3 +951,57 @@ func TestPendingHandoverDeviceIsLoggedOutWhenItsLoginGoes(t *testing.T) {
 		})
 	}
 }
+
+// A sync retrying a pending handover may wait on /device/replace while the user logs out or switches accounts. It
+// never writes its stale copy back: the file keeps whatever is there now, and the sync stops.
+func TestSyncRetryNeverWritesBackAStaleLogin(t *testing.T) {
+	for name, meanwhile := range map[string]*credentials{"logout": nil, "switch": {Token: "tok-bob", AccountEmail: "bob@example.com"}} {
+		t.Run(name, func(t *testing.T) {
+			home, srv := switchEnv(t, "")
+			path := filepath.Join(home, "credentials.json")
+			api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+			writePrivate(path, credentials{API: api, Token: "tok-new", AccountEmail: "alice@example.com", Replaces: "tok-old"})
+			var want []byte
+			srv.onReplace = func() {
+				if meanwhile == nil {
+					os.Remove(path)
+					return
+				}
+				meanwhile.API = api
+				writePrivate(path, meanwhile)
+				want, _ = os.ReadFile(path)
+			}
+			var errOut string
+			code, _ := captureStdout(t, func() int {
+				var code int
+				code, errOut = capture(t, &os.Stderr, func() int { return Sync(nil) })
+				return code
+			})
+			if code != 1 || !strings.Contains(errOut, "the login changed while syncing") {
+				t.Errorf("exit %d, stderr %q", code, errOut)
+			}
+			got, err := os.ReadFile(path)
+			if meanwhile == nil && !os.IsNotExist(err) || meanwhile != nil && string(got) != string(want) {
+				t.Errorf("credentials.json now %q (%v); the stale login was written back", got, err)
+			}
+			if srv.count("POST /paws/v1/sync") != 0 {
+				t.Errorf("synced with a login that is gone: %v", srv.requests)
+			}
+		})
+	}
+}
+
+// The retry clears the pending token only while the file still holds it: a newer pending token is kept.
+func TestSyncRetryKeepsANewerPendingToken(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	path := filepath.Join(home, "credentials.json")
+	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	writePrivate(path, credentials{API: api, Token: "tok-new", AccountEmail: "alice@example.com", Replaces: "tok-old"})
+	srv.onReplace = func() {
+		writePrivate(path, credentials{API: api, Token: "tok-new", AccountEmail: "alice@example.com", Replaces: "tok-other"})
+	}
+	captureStdout(t, func() int { return Sync(nil) })
+	if c, _ := loadCredentials(); c == nil || c.Replaces != "tok-other" {
+		t.Errorf("credentials %+v; want the newer pending token kept", c)
+	}
+}

@@ -438,19 +438,31 @@ func logoutPending(c *credentials) {
 }
 
 // retryReplace is `paws sync`'s one more try at a handover login couldn't finish. Either way the pending token is
-// forgotten; if this try fails too, the user removes the old laptop in Settings.
-func retryReplace(c *credentials) {
+// forgotten; if this try fails too, the user removes the old laptop in Settings. The request can take a while, and a
+// login or logout may replace credentials.json meanwhile: the token is cleared only in the file as it is now, and only
+// if that file still holds this login and this pending token (compare and swap); c is never written back. It returns
+// false when the login changed under it, so the caller stops instead of syncing with a login that is gone.
+func retryReplace(c *credentials) bool {
 	if c.Replaces == "" {
-		return
+		return true
 	}
-	err := replaceOld(c, &credentials{API: c.API, Token: c.Replaces, AccountEmail: c.AccountEmail})
+	pending := c.Replaces
+	err := replaceOld(c, &credentials{API: c.API, Token: pending, AccountEmail: c.AccountEmail})
 	c.Replaces = ""
-	if path := credentialsPath(); path != "" {
-		writePrivate(path, c)
+	cur, _ := loadCredentials()
+	if cur == nil || cur.Token != c.Token || cur.API != c.API {
+		return false
+	}
+	if cur.Replaces == pending {
+		cur.Replaces = ""
+		if path := credentialsPath(); path != "" {
+			writePrivate(path, cur)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: couldn't hand the laptop's old device over to this login (%v); remove the older entry for this laptop under Settings, Your laptops\n", err)
 	}
+	return true
 }
 
 // retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.

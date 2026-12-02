@@ -105,6 +105,7 @@ func TestRedact(t *testing.T) {
 		{"yaml plain value with a backslash", "cat > c.yml <<EOF\npassword: abc\\def ghi\nother: 1\nEOF", "def ghi", "other: 1"},
 		{"yaml block scalar in printf with quotes in the value", `printf 'password: |\n  ab"cd\x27ef ghi\nother: 1\n' > c.yml`, "ef ghi", "other: 1"},
 		{"yaml plain value with a literal backslash-n in a heredoc", "cat > c.yml <<EOF\npassword: abc\\ndef ghi\nother: 1\nEOF", "def ghi", "other: 1"},
+		{"quoted yaml key, doubled single quote inside", `printf "'password': 'it''s a secret'\n" > c.yml`, "secret'", "'password': ***"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

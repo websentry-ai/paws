@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -70,8 +71,12 @@ func lockedPathStill(f *os.File, path string) bool {
 	return err == nil && os.SameFile(held, now)
 }
 
-// removeCredentialsLock deletes the lock's file (uninstall), holding the lock while it does.
+// removeCredentialsLock deletes the lock's file (uninstall), holding the lock while it does. Where an open file can't
+// be deleted (Windows), the empty file stays.
 func removeCredentialsLock() {
+	if !openFilesRemovable {
+		return
+	}
 	unlock, err := lockCredentials()
 	if err != nil {
 		return
@@ -124,6 +129,29 @@ func (s credsState) login(path string) (*credentials, error) {
 		return nil, nil
 	}
 	return credentialsFrom(path, s.data)
+}
+
+// errLoginChanged is a write dropped because the login it belonged to is no longer this laptop's.
+var errLoginChanged = errors.New("the login on this laptop changed while this ran (another paws command logged in or out); nothing was written")
+
+// whileLoggedIn runs write (portal rules, portal state, scan state) under the credentials lock, only if
+// credentials.json still holds creds' login: its token on its portal. A sync, scan or hook round that started before
+// a logout or a switch then drops its writes instead of putting the old login's rules and state back. With creds nil
+// (no login involved) it just writes.
+func whileLoggedIn(creds *credentials, write func() error) error {
+	if creds == nil {
+		return write()
+	}
+	unlock, err := lockCredentials()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cur, _ := credsSnapshot().login(credentialsPath())
+	if cur == nil || cur.Token != creds.Token || strings.TrimSuffix(cur.API, "/") != strings.TrimSuffix(creds.API, "/") {
+		return errLoginChanged
+	}
+	return write()
 }
 
 // withCredentials runs change under the credentials lock if credentials.json still is what snap saw. changed

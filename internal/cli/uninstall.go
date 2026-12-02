@@ -502,12 +502,23 @@ func planPortal(plan []removal) []removal {
 	if dir != "" {
 		if _, err := os.Stat(dir); err == nil {
 			plan = append(plan, removal{what: "portal    " + tilde(dir) + " (rules and state)", tier: 2, run: func() error {
-				if err := clearPortal(); err != nil {
-					return fmt.Errorf("removing portal rules: %w", err)
+				// Only while no login is left (the login step removed it), in one critical section with that check: a
+				// login another paws command saved meanwhile keeps its rules and state.
+				changed, err := withCredentials(credsState{missing: true}, func() error {
+					if err := clearPortal(); err != nil {
+						return fmt.Errorf("removing portal rules: %w", err)
+					}
+					os.Remove(filepath.Join(dir, "sync.lock"))
+					pruneEmpty(filepath.Join(dir, "digests"), dir)
+					return nil
+				})
+				if err == nil && changed {
+					err = errors.New("a login was saved meanwhile (another paws command); kept its portal rules")
 				}
-				os.Remove(filepath.Join(dir, "sync.lock"))
-				pruneEmpty(filepath.Join(dir, "digests"), dir)
-				return nil
+				if err == nil {
+					removeCredentialsLock() // taking the lock above made its file again
+				}
+				return err
 			}})
 		}
 	}

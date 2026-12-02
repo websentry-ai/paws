@@ -270,7 +270,7 @@ func pullConfig(creds *credentials, st *portalState, known, cwd string) (*applyR
 		return nil, err
 	}
 	useSkillFiles(creds.API) // the backend that sent the config holds its skills' files
-	res, err := applyConfig(cfg, cwd, st.Agents)
+	res, err := applyConfig(cfg, cwd, st.Agents, creds)
 	if err == nil {
 		// Only a clean apply is recorded: after a failed one (say a rule file paws couldn't remove), the state stays as
 		// it was, an older paws's included, so the next check sees the same drift and retries.
@@ -339,11 +339,12 @@ func portalGet(creds *credentials, path string, v any) error {
 	return nil
 }
 
-// applyConfig makes $PAWS_HOME/portal/ hold exactly the config's rule files: one per skill
+// applyConfig makes $PAWS_HOME/portal/ hold exactly the config's rule files (for creds' login, still the laptop's: nil
+// skips that check): one per skill
 // and action. Skills install first, and a skill's rules
 // are written only once its SKILL.md is in place (user skills, or cwd's project), so a rule is
 // never live before the skill it requires can load.
-func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, error) {
+func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentials) (applyResult, error) {
 	res := applyResult{Hash: cfg.ConfigHash}
 	dir := portalDir()
 	if dir == "" {
@@ -397,7 +398,8 @@ func applyConfig(cfg portalConfig, cwd string, agents []string) (applyResult, er
 	}
 	sort.Strings(res.Applied)
 	res.ExpectHashes = expectHashes(dir, want)
-	if err := writeManaged(dir, want); err != nil {
+	// The rule files go in only while this is still the laptop's login (see whileLoggedIn).
+	if err := whileLoggedIn(creds, func() error { return writeManaged(dir, want) }); err != nil {
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)

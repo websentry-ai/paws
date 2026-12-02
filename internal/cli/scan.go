@@ -342,7 +342,7 @@ func runScan(creds *credentials, days int, dry bool) int {
 		}
 		return 1
 	}
-	if err := saveScanState(scanState{ScannedAt: scanNow().UTC(), Days: days}); err != nil {
+	if err := whileLoggedIn(creds, func() error { return saveScanState(scanState{ScannedAt: scanNow().UTC(), Days: days}) }); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
 	}
 	printScan(sum)

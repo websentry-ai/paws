@@ -58,7 +58,11 @@ func syncRound(cwd string, every time.Duration) {
 	if upload {
 		st.LastUpload = now
 	}
-	savePortalState(st) // claim the slot before the network: a parallel session's round skips it
+	// Claim the slot before the network, so a parallel session's round skips it; every state write here goes in only
+	// while creds is still the laptop's login (see whileLoggedIn).
+	if whileLoggedIn(creds, func() error { return savePortalState(st) }) != nil {
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), stopHookDeadline)
 	defer cancel()
@@ -79,7 +83,7 @@ func syncRound(cwd string, every time.Duration) {
 	if forgetIfRevoked(creds, err) {
 		return
 	}
-	savePortalState(st) // the agents pullConfig noted, even when nothing changed
+	whileLoggedIn(creds, func() error { return savePortalState(st) }) // the agents pullConfig noted, even when nothing changed
 	if res == nil {
 		return
 	}

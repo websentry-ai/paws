@@ -1419,3 +1419,84 @@ func TestLoginSaysWhyItGivesUpWhenTheLoginKeepsChanging(t *testing.T) {
 		t.Errorf("the new device must be given back: %v", srv.auths)
 	}
 }
+
+// swapLoginDuring has credentials.json move to carol's login while the request named by during waits.
+func swapLoginDuring(t *testing.T, srv *fakePortal, home, during string) {
+	t.Helper()
+	srv.before = map[string]func(){during: func() {
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-carol"})
+	}}
+}
+
+// A sync, hook round or scan that started under one login writes no portal rules or state once the laptop belongs to
+// another login: the old account's config never comes back after a switch cleared it.
+func TestPortalWritesNeedTheLoginTheyStartedWith(t *testing.T) {
+	t.Run("sync", func(t *testing.T) {
+		home, srv := syncEnv(t)
+		srv.configHash = "h1"
+		srv.config = configJSON(t, "h1", backupRule(t))
+		swapLoginDuring(t, srv, home, "GET /paws/v1/config")
+		var errOut string
+		code, _ := captureStdout(t, func() int {
+			var code int
+			code, errOut = capture(t, &os.Stderr, func() int { return Sync(nil) })
+			return code
+		})
+		if code != 1 || !strings.Contains(errOut, "the login on this laptop changed while this ran") {
+			t.Errorf("exit %d, stderr %q", code, errOut)
+		}
+		if got := portalFiles(t, home); len(got) != 0 || loadPortalState().AppliedHash != "" {
+			t.Errorf("the old login's config was written: files %v, state %+v", got, loadPortalState())
+		}
+	})
+	t.Run("hook round", func(t *testing.T) {
+		home, srv := syncEnv(t)
+		srv.configHash = "h1"
+		srv.config = configJSON(t, "h1", backupRule(t))
+		swapLoginDuring(t, srv, home, "POST /paws/v1/sync")
+		syncRound(t.TempDir(), 0)
+		if got := portalFiles(t, home); len(got) != 0 || loadPortalState().AppliedHash != "" {
+			t.Errorf("the old login's config was written: files %v, state %+v", got, loadPortalState())
+		}
+	})
+	t.Run("scan", func(t *testing.T) {
+		home, srv := syncEnv(t)
+		srv.triggers = scanTriggersJSON
+		fixScanClock(t)
+		writeScanSessions(t)
+		swapLoginDuring(t, srv, home, "POST /paws/v1/history")
+		capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Scan(nil) }); return c })
+		if st := loadScanState(); !st.ScannedAt.IsZero() {
+			t.Errorf("scan state written for a login that left: %+v", st)
+		}
+	})
+}
+
+// Uninstall's portal step clears the rules only while no login is left: one saved after the login step stays with
+// its rules.
+func TestUninstallKeepsPortalRulesOfALoginSavedMeanwhile(t *testing.T) {
+	home := portalEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }))
+	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-old"})
+	rule := filepath.Join(home, "portal", "git--git.md")
+	writeFile(t, rule, "---\nname: git--git\n---\n")
+	steps := planPortal(nil)
+	if len(steps) != 2 {
+		t.Fatalf("want the login and portal steps, got %d", len(steps))
+	}
+	captureStdout(t, func() int {
+		if err := steps[0].run(); err != nil {
+			t.Fatal(err)
+		}
+		return 0
+	})
+	// Another login lands, and its sync writes its rules.
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-carol"})
+	writeFile(t, rule, "---\nname: git--git\n---\n")
+	if err := steps[1].run(); err == nil || !strings.Contains(err.Error(), "kept its portal rules") {
+		t.Errorf("portal step: %v", err)
+	}
+	if _, err := os.Stat(rule); err != nil {
+		t.Errorf("the new login's rules were cleared: %v", err)
+	}
+}

@@ -374,10 +374,13 @@ func Login(args []string) int {
 	if old != nil {
 		logoutPending(old)
 	}
-	if st := loadPortalState(); st.Revoked {
-		st.Revoked, st.AccountDeleted = false, false
-		savePortalState(st)
-	}
+	whileLoggedIn(&c, func() error {
+		if st := loadPortalState(); st.Revoked {
+			st.Revoked, st.AccountDeleted = false, false
+			return savePortalState(st)
+		}
+		return nil
+	})
 	if c.AccountEmail != "" {
 		fmt.Printf("Logged in as %s.\n", c.AccountEmail)
 	} else {

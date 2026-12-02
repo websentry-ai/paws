@@ -229,7 +229,7 @@ func syncNow(creds *credentials, cwd string) (syncReport, error) {
 		return rep, err
 	}
 	rep.Skills = st.Skills
-	if serr := savePortalState(st); err == nil {
+	if serr := whileLoggedIn(creds, func() error { return savePortalState(st) }); err == nil {
 		err = serr
 	}
 	if rep.Config != nil && rep.Config.Hash == st.AppliedHash {

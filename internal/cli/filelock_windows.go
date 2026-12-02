@@ -19,6 +19,9 @@ func tryLockFile(f *os.File) (bool, error) {
 	return err == nil, err
 }
 
+// openFilesRemovable: an open file can be deleted (unix), so uninstall may delete the lock file while it holds it.
+const openFilesRemovable = false
+
 func unlockFile(f *os.File) {
 	windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, new(windows.Overlapped))
 }

@@ -1748,3 +1748,35 @@ func TestGateRemovesTheOldPortalFolderOfACompletedSwitch(t *testing.T) {
 		t.Errorf("the old folder must not come back: %v", err)
 	}
 }
+
+// Nothing writes in portal/ outside the credentials lock, so a hook round that starts while login has the folder set
+// aside can't put a portal/ there: when the save then fails, the old folder goes back whole.
+func TestLoginSwitchWindowLeavesThePortalFolderToLogin(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	srv.loginEmail = "bob@example.com"
+	rule := filepath.Join(home, "portal", "git--git.md")
+	writeFile(t, rule, "---\nname: git--git\n---\n")
+	old := writeCredentials
+	writeCredentials = func(string, credentials) error {
+		// A hook round of the old login starts in the window: it takes its round lock (the one write it makes
+		// before the credentials lock) and stops at the credentials lock, which login holds.
+		unlock, ok := lockSyncRound()
+		if !ok {
+			t.Error("the round couldn't take its lock")
+		} else {
+			defer unlock()
+		}
+		if _, err := os.Lstat(filepath.Join(home, "portal")); !os.IsNotExist(err) {
+			t.Errorf("a portal folder appeared while login had it set aside: %v", err)
+		}
+		return errors.New("disk full")
+	}
+	t.Cleanup(func() { writeCredentials = old })
+	code, _, errOut := loginSwitch(t, true, "y\n")
+	if code != 1 || strings.Contains(errOut, "couldn't go back") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(rule); err != nil || len(oldPortals(t, home)) != 0 {
+		t.Errorf("the old rules must be back in place: %v, set aside %v", err, oldPortals(t, home))
+	}
+}

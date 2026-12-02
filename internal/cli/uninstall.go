@@ -508,7 +508,8 @@ func planPortal(plan []removal) []removal {
 					if err := clearPortal(); err != nil {
 						return fmt.Errorf("removing portal rules: %w", err)
 					}
-					os.Remove(filepath.Join(dir, "sync.lock"))
+					os.Remove(filepath.Join(dir, "sync.lock")) // where an older paws kept the round lock
+					os.Remove(syncRoundLock())
 					pruneEmpty(filepath.Join(dir, "digests"), dir)
 					return nil
 				})

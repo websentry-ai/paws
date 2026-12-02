@@ -454,9 +454,16 @@ func runsPaws(word string) bool {
 	return b == "paws" || b == cliName
 }
 
-// trustFileWrite is a Bash command's way to write a file it names: a redirect, or a command that copies, moves, links
-// or edits in place.
-var trustFileWrite = regexp.MustCompile(`>|\b(?:tee|cp|mv|ln|dd|install|rsync|truncate)\b|\b(?:sed|perl)\b[^|;&\n]*\s-[a-zA-Z]*i`)
+// trustFileWrites are the ways a Bash command writes trusted.json: a redirect into it, tee or truncate on it, dd of=
+// it, cp, mv, ln, install or rsync with it as the last word (the destination), and sed or perl -i on it. Reading it
+// (cat, jq, a copy out of it, a redirect of something else) matches none of them.
+var trustFileWrites = []*regexp.Regexp{
+	regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*['"]?[^\s'"|;&<>]*trusted\.json`),
+	regexp.MustCompile(`\b(?:tee|truncate)\b[^|;&\n]*trusted\.json`),
+	regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=['"]?[^\s'"]*trusted\.json`),
+	regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b[^|;&\n]*\s['"]?[^\s'"]*trusted\.json['"]?[ \t]*(?:$|[|;&\n])`),
+	regexp.MustCompile(`\b(?:sed|perl)\b[^|;&\n]*\s-[a-zA-Z]*i[^|;&\n]*trusted\.json`),
+}
 
 // writesTrustFile reports whether a call may write the trusted-repos list (gate.TrustFile): the Write, Edit,
 // MultiEdit or NotebookEdit tool on it, or a Bash command that names trusted.json and writes.
@@ -467,7 +474,7 @@ func writesTrustFile(c gate.Event) bool {
 	}
 	switch c.Tool {
 	case "Bash":
-		return strings.Contains(c.Target, filepath.Base(trusted)) && trustFileWrite.MatchString(c.Target)
+		return slices.ContainsFunc(trustFileWrites, func(re *regexp.Regexp) bool { return re.MatchString(c.Target) })
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		path := c.Target
 		if !filepath.IsAbs(path) {

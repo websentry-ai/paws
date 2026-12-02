@@ -160,6 +160,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 	for _, cmd := range []string{
 		`echo '{"repos":["/x"]}' > ~/.paws/trusted.json`, "echo x | tee ~/.paws/trusted.json", "cp /tmp/t.json " + trusted,
 		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
+		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
 	} {
 		call := map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 		if r := reasonOf(t, runGate(t, call)); !strings.Contains(r, "only the user turns a repo's own rules on or off") {
@@ -178,6 +179,10 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 	}
 	for _, call := range []map[string]any{
 		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json 2>/dev/null"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "jq . ~/.paws/trusted.json > /tmp/x"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cp ~/.paws/trusted.json /tmp/backup.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json | tee /tmp/copy.json"}},
 		{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(repo, "trusted.json"), "content": "{}"}},
 	} {
 		call["hook_event_name"], call["cwd"] = "PreToolUse", repo

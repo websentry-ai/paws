@@ -32,6 +32,12 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"echo into --password-stdin", "echo S3cretDocker | docker login -u bot --password-stdin ghcr.io", "S3cretDocker", "--password-stdin ghcr.io"},
 		{"printf into --password-stdin", "printf '%s' 'S3cretDocker' | podman login --password-stdin -u bot quay.io", "S3cretDocker", "quay.io"},
 		{"url password with @", "curl https://admin:p@ssw0rd123@host.example/api", "ssw0rd123", "@host.example/api"},
+		{"url password with /", "git clone https://oauth2:abc/def+ghi@gitlab.com/x.git", "def+ghi", "@gitlab.com/x.git"},
+		{"url password, @ in the path", "curl https://u:S3cretUrl@host.example/a@b", "S3cretUrl", "@host.example/a@b"},
+		{"htpasswd -nb into a file", "htpasswd -nb alice S3cretHt > .htpasswd", "S3cretHt", "> .htpasswd"},
+		{"htpasswd -b, stderr redirected", "htpasswd -b .htpasswd alice S3cretHt 2>/dev/null", "S3cretHt", "2>/dev/null"},
+		{"ini password, double-quoted in a printf", `printf '[client]\npassword = "S3cretIni"\n' > my.cnf`, "S3cretIni", "> my.cnf"},
+		{"ini password, single-quoted in echo", `echo "password = 'S3cretIni'" >> app.ini`, "S3cretIni", ">> app.ini"},
 	} {
 		got := redact(c.in)
 		if strings.Contains(got, c.gone) {

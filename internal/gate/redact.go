@@ -36,8 +36,9 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|CREDS)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD|KEY|AUTH)|PASS)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|credentials?)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)([?&][\w.-]*(?:key|token|secret|sig|passw|auth|credential)[\w.-]*=)[^&\s'"#]+`), "${1}***"},
-	// The password runs to the last @ before the host: a password may hold an @ itself (admin:p@ss@host).
-	{regexp.MustCompile(`(://[^:/@\s]+:)[^\s/]*(@)`), "${1}***${2}"},
+	// The password runs to the first @ that a host follows (a name, then a port, path, query, quote, space or the end):
+	// a password may hold an @ or a / itself (admin:p@ss@host, oauth2:abc/def@gitlab.com).
+	{regexp.MustCompile(`(://[^:/@\s]+:)\S*?(@[A-Za-z0-9.-]+(?:[:/?#'"\s]|$))`), "${1}***${2}"},
 	// curl -u user:pass, --user=user:pass: the user stays.
 	// A quoted password runs on through any quoted or plain part the shell joins to it ('admin:abc'"def ghi").
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^:'\n]*:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},
@@ -56,8 +57,9 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(\b(?:un)?zip\b[^|;&\n]*?\s-P\s*)` + val), "${1}***"},
 	// smbclient -U user%password: the user stays.
 	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])[^\s%]*%)` + val), "${1}***"},
-	// htpasswd -b takes the password as its last word: htpasswd -b file user pw, htpasswd -nb user pw.
-	{regexp.MustCompile(`(\bhtpasswd\b[^|;&\n]*?\s-[a-zA-Z]*b[a-zA-Z]*(?:\s+\S+)*?\s+)` + val + `([ \t]*(?:$|[|;&\n]))`), "${1}***${2}"},
+	// htpasswd -b takes the password as its last word before a redirect or the command's end: htpasswd -b file user
+	// pw, htpasswd -nb user pw > file.
+	{regexp.MustCompile(`(\bhtpasswd\b[^|;&\n]*?\s-[a-zA-Z]*b[a-zA-Z]*(?:\s+[^\s<>|;&]+)*?\s+)(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"<>|;&]+)([ \t]*(?:$|[|;&\n<>]|\d+>))`), "${1}***${2}"},
 	// A cookie given to curl (-b or --cookie) as name=value; a cookie file's name has no =.
 	{regexp.MustCompile(`(\bcurl\b[^|;&\n]*?\s(?:-b|--cookie)(?:=|\s+))(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)`), "${1}***"},
 	// A password echoed into a --password-stdin login: echo pw | docker login --password-stdin.
@@ -85,8 +87,8 @@ var redactPatterns = []struct {
 	// An INI line, password = x: at the start of a line (a heredoc), after \n (a printf) or a quote (echo "x = y"). Spaces
 	// around the = tell it from a shell assignment, which the patterns above take.
 	{regexp.MustCompile(`(?i)((?:^|\n)[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))[^\s=][^\n]*`), "${1}***"},
-	{regexp.MustCompile(`(?i)(\\n[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:[^\s\\='"]|\\[^n])(?:[^\n\\'"]|\\[^n])*`), "${1}***"},
-	{regexp.MustCompile(`(?i)(["'][ \t]*` + keyName + `[ \t]+=[ \t]*)[^\s'"=][^'"\n]*`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\n[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:\\?"(?:[^"\\\n]|\\[^"n])*\\?"|(?:[^\s\\='"]|\\[^n])(?:[^\n\\'"]|\\[^n])*)`), "${1}***"},
+	{regexp.MustCompile(`(?i)(["'][ \t]*` + keyName + `[ \t]+=[ \t]*)(?:'[^'\n]*'|[^\s'"=][^'"\n]*)`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\]+)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,}\]\\]+)`), "${1}***"},

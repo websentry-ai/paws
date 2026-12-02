@@ -304,6 +304,9 @@ func Login(args []string) int {
 		// and the laptop never enforces the old account's rules under the new login.
 		var restoreErr error
 		changed, err := withCredentials(snap, func() error {
+			// A switch killed before this left the laptop login's folder aside: settle it against the credentials on
+			// disk first, so it is set aside again below on a switch, or kept when this login is to the same account.
+			recoverPortalAsideLocked(snap)
 			if switched || oldErr != nil {
 				owner, _ := ownerOf(snap)
 				a, err := setPortalAside(owner)

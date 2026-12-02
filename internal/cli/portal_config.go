@@ -191,12 +191,11 @@ func clearPortal() error {
 // asideMarker names the file in a set-aside portal folder that says whose rules it holds.
 const asideMarker = "login.json"
 
-// asideOwner is the login a set-aside portal folder belongs to: its portal, account and a hash of its token, or
-// Unreadable for a login paws couldn't read.
+// asideOwner is whose rules a set-aside portal folder holds: an account on a portal (rules belong to the account, so
+// a later login to it with a new token gets them back), or Unreadable for a login paws couldn't read.
 type asideOwner struct {
 	API        string `json:"api,omitempty"`
 	Account    string `json:"account,omitempty"`
-	Token      string `json:"token_sha256,omitempty"`
 	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
@@ -209,8 +208,7 @@ func ownerOf(snap credsState) (o asideOwner, ok bool) {
 	if err != nil || c == nil {
 		return asideOwner{Unreadable: true}, true
 	}
-	sum := sha256.Sum256([]byte(c.Token))
-	return asideOwner{strings.TrimSuffix(c.API, "/"), strings.ToLower(c.AccountEmail), hex.EncodeToString(sum[:]), false}, true
+	return asideOwner{API: strings.TrimSuffix(c.API, "/"), Account: strings.ToLower(c.AccountEmail)}, true
 }
 
 // setPortalAside moves the portal folder (rules and state) of the login owner to a reserved name in PAWS_HOME, in one
@@ -248,38 +246,49 @@ func putPortalBack(aside string) error {
 }
 
 // recoverPortalAside finishes a switch that login didn't: one killed after it set the old login's portal folder aside.
-// If the folder still belongs to the laptop's login (the new one was never saved), it goes back, so its rules apply
-// again; one left by a switch that went through is removed. It runs at the start of the gate and of sync, and costs
-// a stat when there is a portal folder; it works under the credentials lock, so a login in progress finishes first.
+// If the folder still belongs to the laptop's login (its account on its portal: the new login was never saved, or the
+// same account logged in again since), it goes back, so its rules apply again; one left by a switch that went through
+// is removed. It runs at the start of the gate and of sync, and costs a stat when there is a portal folder; it works
+// under the credentials lock, so a login in progress finishes first.
 func recoverPortalAside() {
-	dir := portalDir()
-	if dir == "" {
-		return
-	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	asides, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+"*"))
-	if len(asides) == 0 {
+	if portalAsides() == nil {
 		return
 	}
 	snap := credsSnapshot()
-	withCredentials(snap, func() error {
-		cur, loggedIn := ownerOf(snap)
-		for _, a := range asides {
-			var owner asideOwner
-			data, err := os.ReadFile(filepath.Join(a, asideMarker))
-			mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur
-			if !mine {
-				os.RemoveAll(a)
-				continue
-			}
-			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-				putPortalBack(a)
-			}
-		}
+	withCredentials(snap, func() error { recoverPortalAsideLocked(snap); return nil })
+}
+
+// portalAsides lists the set-aside portal folders, only when there is no portal folder (the one case they're
+// recovered in): nil otherwise.
+func portalAsides() []string {
+	dir := portalDir()
+	if dir == "" {
 		return nil
-	})
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	asides, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+"*"))
+	return asides
+}
+
+// recoverPortalAsideLocked is recoverPortalAside's work, under the credentials lock, for the login in snap: the
+// credentials on disk.
+func recoverPortalAsideLocked(snap credsState) {
+	cur, loggedIn := ownerOf(snap)
+	for _, a := range portalAsides() {
+		var owner asideOwner
+		data, err := os.ReadFile(filepath.Join(a, asideMarker))
+		// An account with no email can't be told from another on its portal: its rules never come back.
+		mine := err == nil && json.Unmarshal(data, &owner) == nil && loggedIn && owner == cur && (cur.Account != "" || cur.Unreadable)
+		if !mine {
+			os.RemoveAll(a)
+			continue
+		}
+		if _, err := os.Lstat(portalDir()); errors.Is(err, os.ErrNotExist) {
+			putPortalBack(a)
+		}
+	}
 }
 
 // forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account, for the login c the

@@ -1780,3 +1780,44 @@ func TestLoginSwitchWindowLeavesThePortalFolderToLogin(t *testing.T) {
 		t.Errorf("the old rules must be back in place: %v, set aside %v", err, oldPortals(t, home))
 	}
 }
+
+// Rules belong to the account: after a switch killed mid-way, a new token for the laptop's account (here written by
+// hand) gets the set-aside rules back at the next gate call.
+func TestGateRestoresTheOldPortalFolderToTheSameAccountsNewToken(t *testing.T) {
+	home, aside := asideEnv(t)
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://portal.example/", Token: "tok-alice-2", AccountEmail: "Alice@example.com"})
+	if r := deny(t, "ls"); !strings.Contains(r, `"deployer"`) {
+		t.Errorf("the account's rule should apply again: %q", r)
+	}
+	if _, err := os.Stat(aside); !os.IsNotExist(err) {
+		t.Errorf("set-aside folder still there: %v", err)
+	}
+}
+
+// After a switch killed mid-way, logging in again to the laptop's account settles the set-aside folder inside its
+// save: the rules are back as soon as login returns, even when its first sync fails.
+func TestLoginAgainAfterAKilledSwitchRestoresTheRules(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	srv.loginEmail = "alice@example.com" // the laptop's own account: no switch this time
+	userSkill(t, "deployer", "---\nname: deployer\n---\n")
+	rule := filepath.Join(home, "portal", "catch-all.md")
+	writeRule(t, rule, "name: catch-all\nevent: pre-tool\naction:\n  type: require-skill\n  skill: deployer\n")
+	owner, _ := ownerOf(credsSnapshot())
+	if aside, err := setPortalAside(owner); err != nil || aside == "" {
+		t.Fatalf("set aside %q: %v", aside, err)
+	}
+	srv.before = map[string]func(){"POST /paws/v1/sync": func() { srv.failWith = 500 }}
+	loginSwitch(t, true, "")
+	if c, _ := loadCredentials(); c == nil || c.Token != "tok-login" {
+		t.Fatalf("credentials %+v; want the new login saved", c)
+	}
+	if srv.count("POST /paws/v1/sync") == 0 {
+		t.Fatalf("the first sync should have run (and failed): %v", srv.requests)
+	}
+	if _, err := os.Stat(rule); err != nil || len(oldPortals(t, home)) != 0 {
+		t.Errorf("the rules should be back when login returns: %v, set aside %v", err, oldPortals(t, home))
+	}
+	if r := deny(t, "ls"); !strings.Contains(r, `"deployer"`) {
+		t.Errorf("the account's rule should apply: %q", r)
+	}
+}

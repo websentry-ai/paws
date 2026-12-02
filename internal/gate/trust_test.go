@@ -340,6 +340,19 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 			ruleIn(filepath.Join(repo, "h", ".paws", "skills", "x", ".paws"), "paws-inside-paws")
 			return filepath.Join(repo, "h", ".paws", "skills", "x")
 		}, false},
+		{"paws-in-paws-seen-from-outer", func() string { // .paws/sub/.paws: no skills/ on the way, the outer .paws skips it
+			ruleIn(filepath.Join(repo, "j", ".paws", "sub", ".paws"), "paws-in-paws-seen-from-outer")
+			return filepath.Join(repo, "j")
+		}, false},
+		{"paws-in-paws-seen-from-inner", func() string {
+			ruleIn(filepath.Join(repo, "k", ".paws", "sub", ".paws"), "paws-in-paws-seen-from-inner")
+			return filepath.Join(repo, "k", ".paws", "sub")
+		}, false},
+		{"holder-link-into-a-paws-plain", func() string {
+			ruleIn(filepath.Join(repo, "m", ".paws", "sub", ".paws"), "holder-link-into-a-paws-plain")
+			link(filepath.Join(repo, "m", ".paws", "sub"), filepath.Join(repo, "l8"))
+			return filepath.Join(repo, "l8")
+		}, false},
 		{"holder-link-into-a-paws", func() string { // under skills/, which the outer .paws doesn't load either
 			ruleIn(filepath.Join(repo, "i", ".paws", "skills", "sub", ".paws"), "holder-link-into-a-paws")
 			link(filepath.Join(repo, "i", ".paws", "skills", "sub"), filepath.Join(repo, "l7"))
@@ -432,5 +445,18 @@ func TestCountRuleFilesStopsAtTheBudget(t *testing.T) {
 	budget = 10000
 	if n, stopped := countRuleFiles(dir, &budget); stopped || n != 5000 {
 		t.Errorf("all counted under a big budget: n=%d stopped=%v", n, stopped)
+	}
+}
+
+// The off-rule count skips a .paws inside a .paws, as the loader does.
+func TestCountSkipsAPawsInsideAPaws(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.md"), "x")
+	mustMkdir(t, filepath.Join(dir, "sub", ".paws"))
+	mustWrite(t, filepath.Join(dir, "sub", ".paws", "x.md"), "x")
+	mustWrite(t, filepath.Join(dir, "sub", "b.md"), "x")
+	budget := 100
+	if n, _ := countRuleFiles(dir, &budget); n != 2 {
+		t.Errorf("a.md and sub/b.md, not sub/.paws/x.md: %d", n)
 	}
 }

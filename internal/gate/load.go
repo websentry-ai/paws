@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/websentry-ai/paws/internal/rule"
@@ -136,7 +137,9 @@ func countRuleFiles(root string, budget *int) (n int, stopped bool) {
 				*budget--
 				p := filepath.Join(dir, e.Name())
 				if e.IsDir() { // a symlink is no folder here: not followed
-					stack = append(stack, p)
+					if !strings.EqualFold(e.Name(), ".paws") { // a .paws inside a .paws never loads: not counted
+						stack = append(stack, p)
+					}
 				} else if rel, _ := filepath.Rel(root, p); rule.IsRuleFile(rel) {
 					n++
 				}
@@ -273,6 +276,9 @@ func loadDir(dir string, res *Result) error {
 			return nil
 		}
 		if d.IsDir() {
+			if path != root && strings.EqualFold(d.Name(), ".paws") {
+				return filepath.SkipDir // a .paws inside a .paws is never loaded (see TrustRoot), from in or out
+			}
 			return nil
 		}
 		if rel, _ := filepath.Rel(root, path); !rule.IsRuleFile(rel) {

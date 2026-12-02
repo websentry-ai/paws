@@ -64,8 +64,10 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},
 	// A YAML line (password: x at the start of a line, in a heredoc or after \n in a printf): a plain value runs to the
-	// end of its line, spaces and punctuation included (password: correct, horse "battery").
-	{regexp.MustCompile(`(?i)((?:^|\n|\\n)[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)(?:[^\s'"|>\\]|\\[^n])(?:[^\n\\]|\\[^n])*`), "${1}***"},
+	// end of its line, spaces and punctuation included (password: correct, horse "battery"). In a heredoc the line
+	// ends only at a real newline; inside a printf, at the next \n.
+	{regexp.MustCompile(`(?i)((?:^|\n)[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)[^\s'"|>][^\n]*`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\n[ \t]*(?:-[ \t]+)?["']?` + keyName + `["']?:[ \t]+)(?:[^\s'"|>\\]|\\[^n])(?:[^\n\\]|\\[^n])*`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\]+)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(\\?["']` + jsonName + `\\?["']\s*:\s*)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]\\]+)`), "${1}***"},

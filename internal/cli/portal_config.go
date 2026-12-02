@@ -188,6 +188,23 @@ func clearPortal() error {
 	return nil
 }
 
+// setPortalAside moves the portal folder (rules and state) to a sibling of PAWS_HOME with a temporary name, in one
+// rename. Outside PAWS_HOME, since the gate loads every rule file under it. "" when there is no portal folder.
+func setPortalAside() (string, error) {
+	dir := portalDir()
+	if dir == "" {
+		return "", nil
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	home := filepath.Dir(dir)
+	aside := filepath.Join(filepath.Dir(home), "."+strings.TrimPrefix(filepath.Base(home), ".")+"-old-portal-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	return aside, os.Rename(dir, aside)
+}
+
 // forgetIfRevoked logs this machine out when err is a 401, or a 403 for a deleted account, for the login c the
 // request used: the token is dead, so the portal's rules, state and credentials go, as with `paws logout`, and
 // state.json remembers why. A pending handover's older device is logged out first (best effort, quietly: this runs in

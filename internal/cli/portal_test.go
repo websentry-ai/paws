@@ -28,6 +28,9 @@ func portalEnv(t *testing.T, h http.Handler) string {
 	t.Setenv("CLAUDE_CONFIG_DIR", "") // skills install under the temp HOME, never a real config dir
 	t.Setenv("PAWS_HOME", home)
 	t.Setenv("PAWS_SYNC_INTERVAL", "")
+	for _, k := range agentMarkers { // a test run from an agent's shell: login's questions ask a person
+		t.Setenv(k, "")
+	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Setenv("PAWS_PORTAL_API", srv.URL+"/")
@@ -1578,12 +1581,16 @@ func TestLoginSwitchFailsWhenTheOldRulesCannotBeRemoved(t *testing.T) {
 	portal := filepath.Join(home, "portal")
 	writeFile(t, filepath.Join(portal, "git--git.md"), "---\nname: git--git\n---\n")
 	before, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
-	if err := os.Chmod(portal, 0o500); err != nil {
+	parent := filepath.Dir(home) // the folder moves aside to a sibling of PAWS_HOME: make that impossible
+	if err := os.Chmod(parent, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(portal, 0o700) })
+	t.Cleanup(func() { os.Chmod(parent, 0o700) })
 	code, _, errOut := loginSwitch(t, true, "y\n")
-	if code != 1 || !strings.Contains(errOut, "couldn't remove the old login's portal rules in "+portal) || !strings.Contains(errOut, "kept the old login") {
+	if _, err := os.Stat(filepath.Join(portal, "git--git.md")); err != nil {
+		t.Errorf("the old rules must stay: %v", err)
+	}
+	if code != 1 || !strings.Contains(errOut, "couldn't move the old login's portal rules out of "+portal) || !strings.Contains(errOut, "kept the old login") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 	if after, _ := os.ReadFile(filepath.Join(home, "credentials.json")); string(after) != string(before) {
@@ -1607,5 +1614,68 @@ func TestLogoutFromASnapshotKeepsALoginSavedSince(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != string(want) || srv.count("POST /paws/v1/device/logout") != 0 {
 		t.Errorf("file %s, requests %v; want carol's login untouched and nothing logged out", got, srv.requests)
+	}
+}
+
+// oldPortals lists the set-aside portal folders next to PAWS_HOME.
+func oldPortals(t *testing.T, home string) []string {
+	t.Helper()
+	got, _ := filepath.Glob(filepath.Join(filepath.Dir(home), "*-old-portal-*"))
+	return got
+}
+
+// A switch swaps the old portal folder out with the save: on success the old rules are gone and nothing set aside is
+// left; if the save fails, the folder moves back and the old login keeps its rules.
+func TestLoginSwitchSwapsThePortalFolderWithTheSave(t *testing.T) {
+	t.Run("saved", func(t *testing.T) {
+		home, srv := switchEnv(t, "")
+		srv.loginEmail = "bob@example.com"
+		rule := filepath.Join(home, "portal", "git--git.md")
+		writeFile(t, rule, "---\nname: git--git\n---\n")
+		if code, _, errOut := loginSwitch(t, true, "y\n"); code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if _, err := os.Stat(rule); !os.IsNotExist(err) || len(oldPortals(t, home)) != 0 {
+			t.Errorf("old rule %v, set-aside folders left %v", err, oldPortals(t, home))
+		}
+	})
+	t.Run("save failed", func(t *testing.T) {
+		home, srv := switchEnv(t, "")
+		srv.loginEmail = "bob@example.com"
+		rule := filepath.Join(home, "portal", "git--git.md")
+		writeFile(t, rule, "---\nname: git--git\n---\n")
+		before, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
+		old := writeCredentials
+		writeCredentials = func(string, credentials) error { return errors.New("disk full") }
+		t.Cleanup(func() { writeCredentials = old })
+		code, _, errOut := loginSwitch(t, true, "y\n")
+		if code != 1 || !strings.Contains(errOut, "saving credentials: disk full; kept the old login") {
+			t.Errorf("exit %d, stderr %q", code, errOut)
+		}
+		if _, err := os.Stat(rule); err != nil || len(oldPortals(t, home)) != 0 {
+			t.Errorf("the old rules must be back in place: %v, set aside %v", err, oldPortals(t, home))
+		}
+		if after, _ := os.ReadFile(filepath.Join(home, "credentials.json")); string(after) != string(before) || !slices.Contains(srv.auths, "Bearer tok-login") {
+			t.Errorf("credentials %s, auths %v; want the old login kept and the new device given back", after, srv.auths)
+		}
+	})
+}
+
+// Login's questions are a person's to answer: with an agent's marker set, a terminal isn't enough, and the question is
+// refused as with no terminal.
+func TestLoginQuestionsRefuseAnAgent(t *testing.T) {
+	srv := &fakePortal{t: t}
+	portalEnv(t, srv)
+	t.Setenv("CLAUDECODE", "1")
+	oldInteractive := interactive
+	interactive = func() bool { return true }
+	defer func() { interactive = oldInteractive }()
+	withStdin(t, "y\n")
+	code, errOut := capture(t, &os.Stderr, func() int {
+		c, _ := captureStdout(t, func() int { return Login([]string{"--api", "https://evil.example"}) })
+		return c
+	})
+	if code != 1 || !strings.Contains(errOut, "CLAUDECODE is set, so an agent runs this") || !strings.Contains(errOut, "not logging in to the non-default portal evil.example") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }

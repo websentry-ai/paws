@@ -31,11 +31,12 @@ const defaultPortalAPI = "https://paws-api.getunbound.ai"
 const defaultSiteURL = "https://paws.getunbound.ai"
 
 // Test seams: tests replace these so polling doesn't wait and no browser opens; loginSaved runs right after login's
-// save, where another paws command could log in next.
+// save, where another paws command could log in next; writeCredentials is login's save.
 var (
-	sleep      = time.Sleep
-	openURL    = openBrowser
-	loginSaved = func() {}
+	sleep            = time.Sleep
+	openURL          = openBrowser
+	loginSaved       = func() {}
+	writeCredentials = func(path string, c credentials) error { return writePrivate(path, c) }
 )
 
 // portalClient and portalCtx carry every portal request; a hook round swaps in a shorter
@@ -294,40 +295,49 @@ func Login(args []string) int {
 	// Save over the login that was checked. If another paws command changed it while the browser step was pending,
 	// whatever is there now is a login this one would replace: asked about like any switch.
 	var saved credsState
-	var clearErr error
+	var asideErr error // the old portal folder couldn't be moved aside
+	var aside string   // where it went, to delete once the new login is saved
 	for tries := 0; ; tries++ {
-		// One critical section: the save, and on a switch (or over a login paws couldn't read) the old login's portal
-		// rules and state, cleared as `paws logout` clears them. Another login can't land between the two, so a failed
-		// first sync can't leave the laptop enforcing the old account's rules under the new login.
+		// One critical section: on a switch (or over a login paws couldn't read) the old login's portal folder (rules
+		// and state) is swapped out with the save. It moves aside first; if the save then fails it moves back, so the
+		// old login keeps its rules; if the folder can't move, the switch fails. Another login can't land in between,
+		// and the laptop never enforces the old account's rules under the new login.
+		var restoreErr error
 		changed, err := withCredentials(snap, func() error {
+			if switched || oldErr != nil {
+				a, err := setPortalAside()
+				if err != nil {
+					asideErr = err
+					return err
+				}
+				aside = a
+			}
 			// Scan needs to know which audit records this account received through sync: the cursor as it stands at
 			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
 			// between the two (say while login waited on a question).
-			// On a switch the old login's rules go first: if they can't, the switch fails and the old login stays as it
-			// was, so the laptop never enforces the old account's rules under the new login.
-			if switched || oldErr != nil {
-				if err := clearPortal(); err != nil {
-					clearErr = err
-					return err
-				}
-			}
 			cur := accountSyncFrom(api, c.AccountEmail)
 			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
-			if err := writePrivate(path, c); err != nil {
+			if err := writeCredentials(path, c); err != nil {
+				if aside != "" {
+					restoreErr = os.Rename(aside, portalDir())
+				}
 				return err
 			}
 			saved = credsSnapshot()
 			return nil
 		})
-		if clearErr != nil {
+		if asideErr != nil {
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
-			fmt.Fprintf(os.Stderr, "paws: couldn't remove the old login's portal rules in %s (%v); kept the old login. Remove that folder's rule files, then run `%s login` again\n", portalDir(), clearErr, cliName)
+			fmt.Fprintf(os.Stderr, "paws: couldn't move the old login's portal rules out of %s (%v); kept the old login. Remove that folder's rule files, then run `%s login` again\n", portalDir(), asideErr, cliName)
 			return 1
 		}
 		if err != nil {
 			// The old credentials stay (the write is atomic); give the new device back so it doesn't linger.
 			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
-			fmt.Fprintf(os.Stderr, "paws: saving credentials: %v\n", err)
+			fmt.Fprintf(os.Stderr, "paws: saving credentials: %v; kept the old login\n", err)
+			if restoreErr != nil {
+				fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are in %s and couldn't go back (%v); move that folder to %s\n", aside, restoreErr, portalDir())
+			}
 			return 1
 		}
 		if !changed {
@@ -355,6 +365,11 @@ func Login(args []string) int {
 		}
 	}
 	loginSaved()
+	if aside != "" {
+		if err := os.RemoveAll(aside); err != nil {
+			fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are set aside in %s and couldn't be removed (%v); delete that folder\n", aside, err)
+		}
+	}
 	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
 	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
 	switch {
@@ -484,7 +499,10 @@ func confirmReplaceUnreadable(in *bufio.Reader, readErr error, host string) bool
 // ask puts a yes/no question to the person at the terminal (no is the default). Without a terminal it prints refusal
 // and answers no: an agent or a pasted script can't say yes.
 func ask(in *bufio.Reader, question, refusal, no string) bool {
-	if !interactive() {
+	if !byPerson() { // a terminal, and no agent's marker: an agent never answers these
+		if k := agentEnv(); k != "" {
+			fmt.Fprintf(os.Stderr, "paws: %s is set, so an agent runs this; run it yourself, in your terminal.\n", k)
+		}
 		fmt.Fprintln(os.Stderr, "paws: "+refusal)
 		return false
 	}

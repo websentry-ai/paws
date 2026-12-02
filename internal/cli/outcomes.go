@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/websentry-ai/paws/internal/gate"
@@ -269,6 +270,19 @@ func denyKey(source, name, agent, ts string) string {
 	return source + "|" + name + "|" + agent + "|" + ts
 }
 
+// auditTargets memoizes gate.AuditTarget for the grading loops below, which compare every call's target with every
+// deny and allow: redaction runs the gitleaks rules, so each target is redacted once per process.
+var auditTargets sync.Map
+
+func auditTarget(target string) string {
+	if v, ok := auditTargets.Load(target); ok {
+		return v.(string)
+	}
+	v := gate.AuditTarget(target)
+	auditTargets.Store(target, v)
+	return v
+}
+
 // blockedCall finds the call a deny refused: of the refused calls this rule hasn't claimed with the deny's tool,
 // agent and target, the latest at or before the deny. A call is logged before its hooks run, on the same clock, so
 // an earlier refusal of the same command (another hook's) is never picked over the one paws refused. A record with
@@ -279,7 +293,7 @@ func blockedCall(calls []outcome.Call, d auditRecord, at time.Time, used map[int
 		if used[i] || !c.Denied || c.Tool != d.Tool || c.Agent != d.AgentID || c.At.After(at) {
 			continue
 		}
-		if gate.AuditTarget(c.Target) == d.Target && (best < 0 || !c.At.Before(calls[best].At)) {
+		if auditTarget(c.Target) == d.Target && (best < 0 || !c.At.Before(calls[best].At)) {
 			best = i
 		}
 	}
@@ -325,7 +339,7 @@ func appliedCalls(calls []outcome.Call, allows []auditRecord, ruleKey string) ma
 		best := -1
 		for i, c := range calls {
 			if c.Denied || ids[c.ID] || c.Tool != a.Tool || c.Agent != a.AgentID || c.At.After(at) ||
-				gate.AuditTarget(c.Target) != a.Target {
+				auditTarget(c.Target) != a.Target {
 				continue
 			}
 			if best < 0 || !c.At.Before(calls[best].At) {

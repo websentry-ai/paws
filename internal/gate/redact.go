@@ -39,9 +39,9 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+(@)`), "${1}***${2}"},
 	// curl -u user:pass, --user=user:pass: the user stays.
 	// A quoted password runs on through any quoted or plain part the shell joins to it ('admin:abc'"def ghi").
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^\s:']+:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^\s:"]+:)(?:[^"\\]|\\.)*(?:"` + wordRest + `)?`), "${1}***\""},
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^\s:"\\]+:)(?:[^"\\]|\\[^"])*`), "${1}***"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^:'\n]+:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^:"\n]+:)(?:[^"\\]|\\.)*(?:"` + wordRest + `)?`), "${1}***\""},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^:"\\\n]+:)(?:[^"\\]|\\[^"])*`), "${1}***"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)[^\s:'"]+:)` + val), "${1}***"},
 	// The user part may be its own quoted piece ('admin':pw): the shell joins it to the password.
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)(?:'[^\s:']*'|"[^\s:"]*"|[^\s:'"\\])+:)` + val), "${1}***"},

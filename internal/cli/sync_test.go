@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -438,5 +439,29 @@ func TestUploadKeepsTheCursorWhenTheLoginChanged(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "sync-state.json")); !os.IsNotExist(err) {
 		t.Errorf("the cursor moved for a login that left: %v", err)
+	}
+}
+
+// A round that checked its login before a switch uploads nothing once the laptop belongs to another login: the
+// records stay pending, and the next sync (the new login's) sends them.
+func TestUploadSendsNothingAfterTheLoginChanged(t *testing.T) {
+	home, srv := syncEnv(t)
+	appendLines(t, filepath.Join(home, "audit.log"), ruleRecord("2026-10-01T10:00:00Z", "r", "deny", "", "s", "", "r"))
+	creds, _ := loadCredentials()
+	recs, err := pendingRecords()
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("pending %v %v", recs, err)
+	}
+	// The switch lands after the round read its records, before its upload.
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: creds.API, Token: "tok-new"})
+	if _, err := uploadRecords(creds, "", t.TempDir(), recs, true); !errors.Is(err, errLoginChanged) {
+		t.Errorf("err %v, want errLoginChanged", err)
+	}
+	if srv.count("POST /paws/v1/sync") != 0 {
+		t.Errorf("uploaded with the old token: %v", srv.requests)
+	}
+	captureStdout(t, func() int { return Sync(nil) }) // the new login's sync
+	if sent := sentRecords(t, srv.bodies); len(sent) != 1 || len(sent[0]) != 1 || srv.auths[0] != "Bearer tok-new" {
+		t.Errorf("the record must go out once, with the new login: %v %v", sent, srv.auths)
 	}
 }

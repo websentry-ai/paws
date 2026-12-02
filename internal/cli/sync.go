@@ -562,6 +562,11 @@ func uploadRecords(creds *credentials, applied, cwd string, recs []pendingRecord
 		bs = [][]pendingRecord{nil}
 	}
 	for _, b := range bs {
+		// Right before each upload, under the credentials lock: still this login (token and portal)? A round that
+		// passed its check before a switch or logout stops here, and the records stay pending for the new login.
+		if err := whileLoggedIn(creds, func() error { return nil }); err != nil {
+			return res, err
+		}
 		body.Records = recordsOf(b)
 		resp, err := postSync(creds, body)
 		if err != nil {

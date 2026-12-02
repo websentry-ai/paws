@@ -110,6 +110,7 @@ func TestRedact(t *testing.T) {
 		{"curl -u, double-quoted user with a space", `curl -u "a b:correcthorsebattery" https://example.com`, "correcthorse", "curl -u "},
 		{"curl -u, empty username", "curl -u :aaaaaaaa https://example.com", "aaaaaaaa", "curl -u "},
 		{"curl -u, quoted empty username", `curl -u ':aaaaaaaa' https://example.com`, "aaaaaaaa", "curl -u "},
+		{"curl -u, separately quoted user with a space", `curl -u 'ad min':correcthorsebattery https://example.com`, "correcthorse", "curl -u "},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},
@@ -205,6 +206,7 @@ func TestRedactStable(t *testing.T) {
 		`curl -u 'admin:first second' https://x`,
 		`sh -c "curl -u \"admin:a b\" https://x"`,
 		"DB_PASSWORD=***hunter2 ./run",
+		`curl -u 'ad min':pw https://x -d '{"k":1}'`,
 		`export GH_TOKEN="ghp_x y" && curl -H "Cookie: s=abc'def" https://x`,
 	} {
 		once := redact(in)

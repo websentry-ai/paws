@@ -101,6 +101,7 @@ func TestRedact(t *testing.T) {
 		{"value that starts with three asterisks", "DB_PASSWORD=***hunter2 ./run", "hunter2", "DB_PASSWORD=*** ./run"},
 		{"quoted curl -u keeps its closing quote", `curl -u "admin:pw" https://x`, ":pw", "curl -u *** https://x"},
 		{"yaml plain value with spaces", "cat > c.yml <<EOF\npassword: correct horse battery\nother: 1\nEOF", "horse battery", "other: 1"},
+		{"yaml plain value with punctuation", "cat > c.yml <<EOF\npassword: correct, horse} \"battery'\nother: 1\nEOF", "battery", "other: 1"},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},

@@ -157,9 +157,8 @@ What leaves the machine once you are logged in:
 
 - counts: each time a rule fired, its skill and verdict, and whether the
   skill was already loaded;
-- the commands Claude ran, with secrets redacted (passwords, tokens, API keys,
-  auth headers, JWTs; [the list](docs/telemetry.md#redaction)) and cut to 500
-  characters;
+- the commands Claude ran, with secrets redacted by paws's patterns and the
+  gitleaks ruleset ([how](docs/telemetry.md#redaction)) and cut to 4,096 bytes;
 - MCP calls: server, tool and action class (send, create, update, delete);
 - tool actions as a short key, such as `git commit`, `gh pr create`,
   `edit migrations/**` or `DELETE`;

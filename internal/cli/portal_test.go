@@ -1500,3 +1500,21 @@ func TestUninstallKeepsPortalRulesOfALoginSavedMeanwhile(t *testing.T) {
 		t.Errorf("the new login's rules were cleared: %v", err)
 	}
 }
+
+// The old account's rules go in the same critical section as the save: another login of the new account landing
+// right after the save can't make the cleanup skip (and that login sees no switch, so nothing else clears them).
+func TestLoginClearsTheOldRulesInTheSaveItself(t *testing.T) {
+	home, srv := switchEnv(t, "")
+	srv.loginEmail = "bob@example.com"
+	rule := filepath.Join(home, "portal", "git--git.md")
+	writeFile(t, rule, "---\nname: git--git\n---\n")
+	old := loginSaved
+	loginSaved = func() { // bob logs in again from another terminal right after this save
+		writePrivate(filepath.Join(home, "credentials.json"), credentials{API: strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/"), Token: "tok-bob-2", AccountEmail: "bob@example.com"})
+	}
+	t.Cleanup(func() { loginSaved = old })
+	loginSwitch(t, true, "y\n")
+	if _, err := os.Stat(rule); !os.IsNotExist(err) {
+		t.Errorf("alice's portal rule outlived the switch to bob: %v", err)
+	}
+}

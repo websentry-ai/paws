@@ -30,10 +30,12 @@ const defaultPortalAPI = "https://paws-api.getunbound.ai"
 // defaultSiteURL is the paws website, where the catalog is browsed.
 const defaultSiteURL = "https://paws.getunbound.ai"
 
-// Test seams: tests replace these so polling doesn't wait and no browser opens.
+// Test seams: tests replace these so polling doesn't wait and no browser opens; loginSaved runs right after login's
+// save, where another paws command could log in next.
 var (
-	sleep   = time.Sleep
-	openURL = openBrowser
+	sleep      = time.Sleep
+	openURL    = openBrowser
+	loginSaved = func() {}
 )
 
 // portalClient and portalCtx carry every portal request; a hook round swaps in a shorter
@@ -294,12 +296,19 @@ func Login(args []string) int {
 	// Save over the login that was checked. If another paws command changed it while the browser step was pending,
 	// whatever is there now is a login this one would replace: asked about like any switch.
 	var saved credsState
+	var clearErr error
 	for tries := 0; ; tries++ {
+		// One critical section: the save, and on a switch (or over a login paws couldn't read) the old login's portal
+		// rules and state, cleared as `paws logout` clears them. Another login can't land between the two, so a failed
+		// first sync can't leave the laptop enforcing the old account's rules under the new login.
 		changed, err := withCredentials(snap, func() error {
 			if err := writePrivate(path, c); err != nil {
 				return err
 			}
 			saved = credsSnapshot()
+			if switched || oldErr != nil {
+				clearErr = clearPortal()
+			}
 			return nil
 		})
 		if err != nil {
@@ -332,13 +341,9 @@ func Login(args []string) int {
 			return 1
 		}
 	}
-	// The laptop now belongs to another account or portal (or replaced a login paws couldn't read): the old one's
-	// portal rules and state go at once, as `paws logout` clears them, so a failed first sync can't leave the laptop
-	// enforcing the old account's rules under the new login.
-	if switched || oldErr != nil {
-		if _, err := withCredentials(saved, clearPortal); err != nil {
-			fmt.Fprintf(os.Stderr, "paws: removing the old login's portal rules: %v\n", err)
-		}
+	loginSaved()
+	if clearErr != nil {
+		fmt.Fprintf(os.Stderr, "paws: removing the old login's portal rules: %v\n", clearErr)
 	}
 	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
 	// `paws logout` does; the same account's hands its scan and inventory over to the new device.

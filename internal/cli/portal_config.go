@@ -188,8 +188,9 @@ func clearPortal() error {
 	return nil
 }
 
-// setPortalAside moves the portal folder (rules and state) to a sibling of PAWS_HOME with a temporary name, in one
-// rename. Outside PAWS_HOME, since the gate loads every rule file under it. "" when there is no portal folder.
+// setPortalAside moves the portal folder (rules and state) to a reserved name in PAWS_HOME, in one rename: the same
+// filesystem, so the rename can't fail across mounts. The gate never loads rules under that name. "" when there is no
+// portal folder.
 func setPortalAside() (string, error) {
 	dir := portalDir()
 	if dir == "" {
@@ -200,8 +201,7 @@ func setPortalAside() (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	home := filepath.Dir(dir)
-	aside := filepath.Join(filepath.Dir(home), "."+strings.TrimPrefix(filepath.Base(home), ".")+"-old-portal-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	aside := filepath.Join(filepath.Dir(dir), gate.PortalAsidePrefix+strconv.FormatInt(time.Now().UnixNano(), 36))
 	return aside, os.Rename(dir, aside)
 }
 

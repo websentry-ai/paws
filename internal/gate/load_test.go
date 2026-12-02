@@ -206,3 +206,21 @@ func TestLoadDirWarnsOnUnknownKeys(t *testing.T) {
 		t.Fatalf("want one warning naming comand_regex in typo.md, got %v", res.Warns)
 	}
 }
+
+// A previous login's portal rules, set aside in PAWS_HOME while login swaps them out, are never loaded.
+func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	home := filepath.Join(t.TempDir(), "paws-home")
+	t.Setenv("PAWS_HOME", home)
+	body := "---\nname: %s\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n"
+	mustMkdir(t, filepath.Join(home, "portal"))
+	mustWrite(t, filepath.Join(home, "portal", "new.md"), strings.ReplaceAll(body, "%s", "new"))
+	aside := filepath.Join(home, PortalAsidePrefix+"abc")
+	mustMkdir(t, aside)
+	mustWrite(t, filepath.Join(aside, "old.md"), strings.ReplaceAll(body, "%s", "old"))
+
+	res := Collect(t.TempDir())
+	if len(res.Rules) != 1 || res.Rules[0].Name != "new" || len(res.Errs) != 0 {
+		t.Errorf("rules %+v, errors %v; want only the portal folder's rule", res.Rules, res.Errs)
+	}
+}

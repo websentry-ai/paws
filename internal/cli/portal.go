@@ -315,7 +315,7 @@ func Login(args []string) int {
 			// Scan needs to know which audit records this account received through sync: the cursor as it stands at
 			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
 			// between the two (say while login waited on a question).
-			cur := accountSyncFrom(api, c.AccountEmail)
+			cur, record := accountSyncFrom(api, c.AccountEmail)
 			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
 			if err := writeCredentials(path, c); err != nil {
 				if aside != "" {
@@ -323,6 +323,7 @@ func Login(args []string) int {
 				}
 				return err
 			}
+			record()
 			saved = credsSnapshot()
 			return nil
 		})
@@ -803,12 +804,14 @@ func logoutFrom(snap credsState, strict bool) int {
 // again with the same account keeps the first point: a later point would treat records this account already received
 // as not uploaded, and scan would count those calls twice. (Records another account synced in between are then taken
 // as this account's too, so a scan can only undercount them.) The first account noted on a machine starts at the
-// beginning, for the same reason.
-func accountSyncFrom(api, account string) syncCursor {
+// beginning, for the same reason. record notes a new point in sync-from.json; login calls it only once its save
+// succeeded, so a failed login leaves no point behind for a retry to reuse.
+func accountSyncFrom(api, account string) (cur syncCursor, record func()) {
+	record = func() {}
 	state := syncStatePath()
 	cur, err := loadSyncCursor(state)
 	if state == "" || err != nil {
-		return syncCursor{}
+		return syncCursor{}, record
 	}
 	path := filepath.Join(filepath.Dir(state), "sync-from.json")
 	first := map[string]syncCursor{}
@@ -817,7 +820,7 @@ func accountSyncFrom(api, account string) syncCursor {
 	}
 	key := strings.TrimSuffix(api, "/") + " " + strings.ToLower(account)
 	if seen, ok := first[key]; ok {
-		return seen
+		return seen, record
 	}
 	if len(first) == 0 {
 		// No login has been noted here yet: either a new machine (the cursor is at the start anyway) or one
@@ -826,8 +829,7 @@ func accountSyncFrom(api, account string) syncCursor {
 		cur = syncCursor{}
 	}
 	first[key] = cur
-	_ = writePrivate(path, first)
-	return cur
+	return cur, func() { _ = writePrivate(path, first) }
 }
 
 // globallyHooked reports whether any harness runs paws in every project: its user hook file registers paws.

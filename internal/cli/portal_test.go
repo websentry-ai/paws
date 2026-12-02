@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/websentry-ai/paws/internal/gate"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1581,11 +1582,12 @@ func TestLoginSwitchFailsWhenTheOldRulesCannotBeRemoved(t *testing.T) {
 	portal := filepath.Join(home, "portal")
 	writeFile(t, filepath.Join(portal, "git--git.md"), "---\nname: git--git\n---\n")
 	before, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
-	parent := filepath.Dir(home) // the folder moves aside to a sibling of PAWS_HOME: make that impossible
-	if err := os.Chmod(parent, 0o500); err != nil {
+	// The folder moves aside inside PAWS_HOME: make that impossible. The lock file is there already, as after any login.
+	writeFile(t, filepath.Join(home, "credentials.json.lock"), "")
+	if err := os.Chmod(home, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	t.Cleanup(func() { os.Chmod(home, 0o700) })
 	code, _, errOut := loginSwitch(t, true, "y\n")
 	if _, err := os.Stat(filepath.Join(portal, "git--git.md")); err != nil {
 		t.Errorf("the old rules must stay: %v", err)
@@ -1620,7 +1622,7 @@ func TestLogoutFromASnapshotKeepsALoginSavedSince(t *testing.T) {
 // oldPortals lists the set-aside portal folders next to PAWS_HOME.
 func oldPortals(t *testing.T, home string) []string {
 	t.Helper()
-	got, _ := filepath.Glob(filepath.Join(filepath.Dir(home), "*-old-portal-*"))
+	got, _ := filepath.Glob(filepath.Join(home, gate.PortalAsidePrefix+"*"))
 	return got
 }
 
@@ -1645,6 +1647,11 @@ func TestLoginSwitchSwapsThePortalFolderWithTheSave(t *testing.T) {
 		rule := filepath.Join(home, "portal", "git--git.md")
 		writeFile(t, rule, "---\nname: git--git\n---\n")
 		before, _ := os.ReadFile(filepath.Join(home, "credentials.json"))
+		// The new account's scan boundary is noted only with a saved login: a retry must not reuse one from a failed save.
+		api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+		writePrivate(filepath.Join(home, "sync-from.json"), map[string]syncCursor{api + " someone@else.dev": {}})
+		writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-11-04T00:00:00Z", N: 3})
+		syncFrom, _ := os.ReadFile(filepath.Join(home, "sync-from.json"))
 		old := writeCredentials
 		writeCredentials = func(string, credentials) error { return errors.New("disk full") }
 		t.Cleanup(func() { writeCredentials = old })
@@ -1657,6 +1664,9 @@ func TestLoginSwitchSwapsThePortalFolderWithTheSave(t *testing.T) {
 		}
 		if after, _ := os.ReadFile(filepath.Join(home, "credentials.json")); string(after) != string(before) || !slices.Contains(srv.auths, "Bearer tok-login") {
 			t.Errorf("credentials %s, auths %v; want the old login kept and the new device given back", after, srv.auths)
+		}
+		if after, _ := os.ReadFile(filepath.Join(home, "sync-from.json")); string(after) != string(syncFrom) {
+			t.Errorf("sync-from.json %s; want it unchanged (%s)", after, syncFrom)
 		}
 	})
 }

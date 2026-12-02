@@ -13,6 +13,7 @@ import (
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
+	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // adapters are the harnesses paws runs in; the last is the fallback for a hook call no other one claims.
@@ -98,7 +99,7 @@ func GateFor(args []string) (code int) {
 		}
 	}
 	res := gate.Collect(h.Cwd)
-	d := gate.DecideAll(h.Calls, res.Rules)
+	d := decide(h.Event, h.Calls, res.Rules)
 	var problems []string
 	if n := len(res.Errs); n > 0 {
 		problems = append(problems, fmt.Sprintf("%d rule file(s) failed to parse", n))
@@ -111,6 +112,10 @@ func GateFor(args []string) (code int) {
 		notice = "paws: " + strings.Join(problems, ", ") + " (run `unbound-paws explain` for details)"
 	}
 	if h.Event == "SessionStart" {
+		// A repo's own rules that are off until the user trusts it: once a session, never per tool call.
+		if off := offNotice(res); off != "" {
+			notice = strings.TrimPrefix(notice+"\n", "\n") + off
+		}
 		// A portal skill paws left out because the user has their own: say so where the user looks, once a session.
 		for _, c := range loadPortalState().Clashes {
 			notice = strings.TrimPrefix(notice+"\n", "\n") + "paws: " + c
@@ -124,6 +129,15 @@ func GateFor(args []string) (code int) {
 		syncAtSessionStart(h.Cwd, h.Source) // spawns a background sync; the gate itself stays offline
 	}
 	return 0
+}
+
+// decide is the gate's decision on a hook call: the rules' decision, unless an agent's command runs paws trust or
+// untrust, which only the user may. explain shows the same.
+func decide(event string, calls []gate.Event, rules []*rule.Rule) gate.Decision {
+	if event == "PreToolUse" && slices.ContainsFunc(calls, func(c gate.Event) bool { return c.Tool == "Bash" && runsTrust(c.Target) }) {
+		return gate.Decision{Verdict: gate.Deny, Reason: trustReason}
+	}
+	return gate.DecideAll(calls, rules)
 }
 
 // agentArg is the harness `paws gate --agent <name>` names, or "".

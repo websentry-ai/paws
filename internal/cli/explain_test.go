@@ -21,6 +21,7 @@ func putRule(t *testing.T, dir, name, body string) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	trustRulesAt(t, dir)
 }
 
 func TestExplainToolPutsTextInThatToolsField(t *testing.T) {

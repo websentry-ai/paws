@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -225,15 +226,24 @@ func loadDigest(r *rule.Rule) (string, string) {
 		return "", ""
 	}
 	// rule.Parse rejects absolute and escaping paths, so this stays inside the rule's directory.
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(r.SourcePath), r.Action.Digest))
+	path := filepath.Join(filepath.Dir(r.SourcePath), r.Action.Digest)
+	data, err := readRegular(path, rule.MaxDigest) // a regular file only, never more than the limit read
+	if errors.Is(err, errTooBig) {
+		size := int64(rule.MaxDigest + 1)
+		if st, serr := os.Stat(path); serr == nil {
+			size = st.Size()
+		}
+		return "", fmt.Sprintf("digest is %d bytes, over the %d-byte limit", size, rule.MaxDigest)
+	}
 	if err != nil {
 		return "", err.Error()
 	}
-	if len(data) > rule.MaxDigest {
-		return "", fmt.Sprintf("digest is %d bytes, over the %d-byte limit", len(data), rule.MaxDigest)
-	}
 	return strings.TrimSpace(string(data)), ""
 }
+
+// Digest is r's on_miss digest as a deny hands it to the agent, or "" and why it can't be used ("" and "" when r has
+// none).
+func Digest(r *rule.Rule) (text, problem string) { return loadDigest(r) }
 
 // DigestProblem says why r's on_miss digest can't be used, or "" when it can (or r has none).
 // The gate then falls back to naming the skill; explain shows this so the fallback isn't silent.

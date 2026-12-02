@@ -204,11 +204,12 @@ type deviceToken struct {
 	AccountEmail string          `json:"account_email"`
 }
 
-// printable drops control characters (escape sequences, newlines) from text the portal sent,
-// so a server can't rewrite the terminal or forge extra output lines.
+// printable drops control characters (escape sequences, newlines), format characters (bidi overrides and isolates,
+// zero-width characters) and line or paragraph separators from text the portal or a repo's rules sent, so it can't
+// rewrite the terminal, forge extra output lines, or show text in another order than it reads.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return -1
 		}
 		return r

@@ -188,6 +188,7 @@ func writeRule(t *testing.T, path, frontmatter string) {
 	if err := os.WriteFile(path, []byte("---\n"+frontmatter+"---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	trustRulesAt(t, path)
 }
 
 // actionLine is an audit action record as gate.LogAction writes it.

@@ -2,21 +2,32 @@
 package gate
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // Result is the rules in scope, plus per-file parse errors, per-file warnings (rules that loaded but
-// carry unknown keys) and the .paws dirs consulted (nearest-first).
+// carry unknown keys) and the .paws dirs consulted (nearest-first). Off are the repos in scope whose own rules are
+// off until the user trusts them: their rules, errors and warnings are in none of the other fields.
 type Result struct {
 	Rules []*rule.Rule
 	Errs  []FileError
 	Warns []FileError
 	Dirs  []string
+	Off   []OffRepo
+	// TrustErr is why the trust file couldn't be read: every repo's own rules are then off.
+	TrustErr error
+	// Trusted are the trust roots of the repo .paws dirs in scope whose rules loaded, nearest-first.
+	Trusted []string
 }
 
 type FileError struct {
@@ -37,14 +48,151 @@ func UserDir() string {
 	return filepath.Join(home, ".paws")
 }
 
-// Collect gathers rules from every .paws dir in scope for cwd, up to the repo root (or $HOME), plus UserDir.
+// Collect gathers rules from every .paws dir in scope for cwd, up to the repo root (or $HOME), plus UserDir. A repo's
+// own .paws dirs load only when the user trusts the repo (see TrustRoot); the rest go to Off.
 func Collect(cwd string) Result {
 	var res Result
+	user := UserDir()
+	var trusted *Trusted
 	for _, dir := range pawsDirs(cwd) {
 		res.Dirs = append(res.Dirs, dir)
-		loadDir(dir, &res)
+		if dir == user {
+			loadDir(dir, &res)
+			continue
+		}
+		root, skip := TrustRoot(dir)
+		if skip {
+			continue // in .git or a dependency's node_modules, by its real path: never the repo's rules
+		}
+		if trusted == nil {
+			t, err := ReadTrusted()
+			trusted, res.TrustErr = &t, err
+		}
+		if trusted.Has(root) {
+			loadDir(dir, &res)
+			if !slices.Contains(res.Trusted, root) {
+				res.Trusted = append(res.Trusted, root)
+			}
+			continue
+		}
+		// An untrusted repo's .paws is only noted here: Collect runs on every tool call, and the folder could be
+		// anything (huge, a link to $HOME, holding a link to /dev/zero). OffRules counts its files, bounded, for the
+		// session-start notice; RootRules reads them when the user asks to trust.
+		i := slices.IndexFunc(res.Off, func(o OffRepo) bool { return o.Root == root })
+		if i < 0 {
+			res.Off = append(res.Off, OffRepo{Root: root})
+			i = len(res.Off) - 1
+		}
+		res.Off[i].Dirs = append(res.Off[i].Dirs, dir)
 	}
 	return res
+}
+
+// countDir counts rule files under a .paws folder for OffRules; a test counts its calls.
+var countDir = countRuleFiles
+
+// MaxOffCount is how many entries OffRules looks at, across every untrusted .paws, before it stops counting.
+const MaxOffCount = 1000
+
+// OffRules is how many rule files the untrusted repos in scope hold, by name alone (none is opened), and more when
+// it stopped at MaxOffCount entries: then there are at least n. It doesn't follow symlinked folders inside a .paws.
+// Only the session-start notice and explain call it, never a tool call's gate.
+func (res Result) OffRules() (n int, more bool) {
+	budget := MaxOffCount
+	for _, o := range res.Off {
+		n += len(o.Rules) + len(o.Errs) // read by RootRules
+		for _, dir := range o.Dirs {
+			root := dir
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+				root = resolved // the .paws itself may be a link (a team-shared folder); links inside it aren't followed
+			}
+			c, stopped := countDir(root, &budget)
+			if n += c; stopped {
+				return n, true
+			}
+		}
+	}
+	return n, false
+}
+
+// countRuleFiles counts the rule files under root by name, reading at most *budget entries, 256 at a time, so a
+// folder with millions of entries costs no more than the budget. stopped is set when entries were left unread. It
+// opens folders only (never a file), and doesn't follow a symlinked folder.
+func countRuleFiles(root string, budget *int) (n int, stopped bool) {
+	stack := []string{root}
+	for len(stack) > 0 {
+		dir := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		f, err := os.Open(dir)
+		if err != nil {
+			continue
+		}
+		for {
+			entries, err := f.ReadDir(256)
+			for _, e := range entries {
+				if *budget <= 0 {
+					f.Close()
+					return n, true
+				}
+				*budget--
+				p := filepath.Join(dir, e.Name())
+				if e.IsDir() { // a symlink is no folder here: not followed
+					if !strings.EqualFold(e.Name(), ".paws") { // a .paws inside a .paws never loads: not counted
+						stack = append(stack, p)
+					}
+				} else if rel, _ := filepath.Rel(root, p); rule.IsRuleFile(rel) {
+					n++
+				}
+			}
+			if err != nil { // io.EOF: the folder is done
+				break
+			}
+		}
+		f.Close()
+	}
+	return n, false
+}
+
+// MaxRuleFile is the largest rule file paws reads; a bigger one is skipped and reported.
+const MaxRuleFile = 256 << 10
+
+// readRuleFile reads a rule file only if it is a regular file of at most MaxRuleFile bytes.
+func readRuleFile(path string) ([]byte, error) {
+	data, err := readRegular(path, MaxRuleFile)
+	if errors.Is(err, errTooBig) {
+		err = fmt.Errorf("over the %d KB limit for a rule file; skipped", MaxRuleFile>>10)
+	}
+	return data, err
+}
+
+var errTooBig = errors.New("too big")
+
+// readRegular reads path only if it is a regular file of at most max bytes (errTooBig past it). It opens without
+// blocking and checks what it opened, so a FIFO, a device (a symlink to /dev/zero) or a file swapped in meanwhile is
+// refused, never read, and never more than max+1 bytes are read.
+func readRegular(path string, max int64) ([]byte, error) {
+	if st, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (%s); skipped", st.Mode().Type())
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (%s); skipped", st.Mode().Type())
+	} else if st.Size() > max {
+		return nil, errTooBig
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err == nil && int64(len(data)) > max {
+		err = errTooBig
+	}
+	return data, err
 }
 
 func pawsDirs(cwd string) []string {
@@ -71,20 +219,7 @@ func pawsDirs(cwd string) []string {
 		addDir(p)
 	}
 
-	// Without a repo root or $HOME as an ancestor, trust only cwd itself —
-	// never shared parents like /tmp or /.
-	boundary := cwd
-	for cur := cwd; ; {
-		if hasGit(cur) || cur == home {
-			boundary = cur
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
-	}
+	boundary := scopeBoundary(cwd)
 	for cur := cwd; ; {
 		add(cur)
 		if cur == boundary {
@@ -102,26 +237,54 @@ func pawsDirs(cwd string) []string {
 	return dirs
 }
 
+// scopeBoundary is the farthest folder whose .paws applies at cwd: the repo root, else $HOME. Without a repo root or
+// $HOME as an ancestor, only cwd itself — never shared parents like /tmp or /.
+func scopeBoundary(cwd string) string {
+	home, _ := os.UserHomeDir()
+	for cur := cwd; ; {
+		if hasGit(cur) || cur == home {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cwd
+		}
+		cur = parent
+	}
+}
+
 func hasGit(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, ".git"))
 	return err == nil
 }
 
-func loadDir(dir string, res *Result) {
+// loadDir loads every rule file in the .paws folder dir into res. Its error is the first folder in dir it couldn't
+// read: Collect goes on without it, and RootRules won't list a .paws it can't read whole.
+func loadDir(dir string, res *Result) error {
 	// WalkDir doesn't follow a symlinked root — resolve it first so a team-shared
 	// .paws directory (a common pattern) doesn't silently load zero rules.
 	root := dir
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		root = resolved
 	}
+	var unread error
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			if unread == nil && !errors.Is(err, fs.ErrNotExist) {
+				unread = fmt.Errorf("can't read %s: %w", path, err)
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if path != root && strings.EqualFold(d.Name(), ".paws") {
+				return filepath.SkipDir // a .paws inside a .paws is never loaded (see TrustRoot), from in or out
+			}
 			return nil
 		}
 		if rel, _ := filepath.Rel(root, path); !rule.IsRuleFile(rel) {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := readRuleFile(path)
 		if err != nil {
 			res.Errs = append(res.Errs, FileError{path, err})
 			return nil
@@ -142,4 +305,5 @@ func loadDir(dir string, res *Result) {
 		}
 		return nil
 	})
+	return unread
 }

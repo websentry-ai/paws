@@ -354,37 +354,10 @@ func applyConfig(cfg portalConfig, cwd string, agents []string, creds *credentia
 	skillsDir := stores[0]
 	projectSkills := pack.ProjectTarget(projectRoot(cwd)).SkillsDir
 	loaded := loadedSkillDirs(true, projectRoot(cwd), agents)
-	// Downloads first, with nothing written; then every write for this config (skill installs and copies, rule files)
-	// in one check that creds is still the laptop's login (see whileLoggedIn). A stale sync installs nothing.
-	fetched := map[string]fetchResult{}
-	for _, s := range cfg.Skills {
-		if s.Status == "off" || !catalog.ValidSkillName(s.Name) || pawsInstalls(s) && len(pack.OwnCopies(loaded, s.Name)) > 0 {
-			continue
-		}
-		f, outcome, err := fetchPortalSkill(s, skillsDir)
-		fetched[s.Name] = fetchResult{f, outcome, err}
-	}
-	var errs []error
-	if err := whileLoggedIn(creds, func() error {
-		errs = append(errs, applyFetched(&res, cfg, cwd, dir, stores, projectSkills, loaded, fetched)...)
-		return nil
-	}); err != nil {
-		return res, err
-	}
-	return res, errors.Join(errs...)
-}
-
-// fetchResult is what fetchPortalSkill got for one skill.
-type fetchResult struct {
-	f       *pack.FetchedSkill
-	outcome string
-	err     error
-}
-
-// applyFetched is applyConfig's writes, all local: it installs the fetched skills and writes the rule files.
-func applyFetched(res *applyResult, cfg portalConfig, cwd, dir string, stores []string, projectSkills string,
-	loaded []string, fetched map[string]fetchResult) []error {
-	skillsDir := stores[0]
+	// One skill at a time: download it (nothing written, no lock held), then install it and copy it to the other
+	// harnesses under a check that creds is still the laptop's login (see whileLoggedIn), then let it go, so a big
+	// config never holds every skill in memory. A login that changes partway stops before the next install; the rule
+	// files are written only under the last check.
 	want := map[string][]byte{} // path under dir -> content
 	var errs []error
 	for _, s := range cfg.Skills {
@@ -403,7 +376,20 @@ func applyFetched(res *applyResult, cfg portalConfig, cwd, dir string, stores []
 			// Not pending: the config is applied as the user has it. portalDrifted re-applies once their copy is gone.
 			continue
 		}
-		files, skip, err := skillFiles(s, stores, dir, &res.Kept, fetched[s.Name])
+		var got fetchResult
+		if catalog.ValidSkillName(s.Name) {
+			got.f, got.outcome, got.err = fetchPortalSkill(s, skillsDir)
+		}
+		var files map[string][]byte
+		var skip string
+		var err error
+		if lerr := whileLoggedIn(creds, func() error {
+			files, skip, err = skillFiles(s, stores, dir, &res.Kept, got)
+			return nil
+		}); lerr != nil {
+			return res, lerr
+		}
+		got = fetchResult{} // the downloaded files go now
 		if err != nil {
 			errs = append(errs, fmt.Errorf("skill %s: %w", s.Name, err))
 		}
@@ -429,10 +415,20 @@ func applyFetched(res *applyResult, cfg portalConfig, cwd, dir string, stores []
 	}
 	sort.Strings(res.Applied)
 	res.ExpectHashes = expectHashes(dir, want)
-	if err := writeManaged(dir, want); err != nil {
+	if err := whileLoggedIn(creds, func() error { return writeManaged(dir, want) }); err != nil {
+		if errors.Is(err, errLoginChanged) {
+			return res, err
+		}
 		errs = append(errs, err)
 	}
-	return errs
+	return res, errors.Join(errs...)
+}
+
+// fetchResult is what fetchPortalSkill got for one skill.
+type fetchResult struct {
+	f       *pack.FetchedSkill
+	outcome string
+	err     error
 }
 
 // expectHashes parses each rule file in want as the gate will, and hashes its checks (see expectHash), by rule name.

@@ -428,10 +428,15 @@ type FetchedSkill struct {
 	m               marker
 }
 
-// Install writes the fetched skill into its skills directory.
+// Install writes the fetched skill into its skills directory. A copy the user made their own or edited since the fetch
+// checked is left as it is: BundledKept, as InstallSkillByHash says for one it finds before fetching.
 func (f *FetchedSkill) Install() (string, error) {
-	if _, err := installSkill(f.fsys, f.skillsDir, f.name, f.m); err != nil {
+	installed, err := installSkill(f.fsys, f.skillsDir, f.name, f.m)
+	switch {
+	case err != nil:
 		return "", err
+	case !installed:
+		return BundledKept, nil
 	}
 	return BundledInstalled, nil
 }

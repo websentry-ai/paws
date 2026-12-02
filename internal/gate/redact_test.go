@@ -111,6 +111,9 @@ func TestRedact(t *testing.T) {
 		{"curl -u, empty username", "curl -u :aaaaaaaa https://example.com", "aaaaaaaa", "curl -u "},
 		{"curl -u, quoted empty username", `curl -u ':aaaaaaaa' https://example.com`, "aaaaaaaa", "curl -u "},
 		{"curl -u, separately quoted user with a space", `curl -u 'ad min':correcthorsebattery https://example.com`, "correcthorse", "curl -u "},
+		{"header joined to a quoted part", `curl -H "Cookie: session=abc"'secretvalue' https://x`, "secretvalue", `-H "Cookie: ***" https://x`},
+		{"single-quoted header joined to a part", `curl -H 'Cookie: session=abc'"secretvalue" https://x`, "secretvalue", "-H 'Cookie: ***' https://x"},
+		{"sh -c, escaped curl -u joined to a part", `sh -c "curl -u \"admin:abc\"'secret part' https://x"`, "secret part", "curl -u "},
 		{"env var, escaped quote inside", `export DB_PASSWORD="first\"second"`, "second", "DB_PASSWORD=***"},
 		{"flag, escaped quote inside", `mysql --password="a\"b c" db`, "b c", "--password=***"},
 		{"yaml key, escaped quotes", `printf "password: \"my secret\"\n" > c.yml`, "secret", "password: ***"},
@@ -206,6 +209,8 @@ func TestRedactStable(t *testing.T) {
 		`curl -u 'admin:first second' https://x`,
 		`sh -c "curl -u \"admin:a b\" https://x"`,
 		"DB_PASSWORD=***hunter2 ./run",
+		`curl -H "Cookie: session=abc"'secretvalue' https://x`,
+		`curl -H 'Cookie: s=a'"b c" https://x`,
 		`curl -u 'ad min':pw https://x -d '{"k":1}'`,
 		`export GH_TOKEN="ghp_x y" && curl -H "Cookie: s=abc'def" https://x`,
 	} {

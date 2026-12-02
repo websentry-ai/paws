@@ -41,7 +41,7 @@ var redactPatterns = []struct {
 	// A quoted password runs on through any quoted or plain part the shell joins to it ('admin:abc'"def ghi").
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^:'\n]*:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)"[^:"\n]*:)(?:[^"\\]|\\.)*(?:"` + wordRest + `)?`), "${1}***\""},
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^:"\\\n]*:)(?:[^"\\]|\\[^"])*`), "${1}***"},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)\\"[^:"\\\n]*:)(?:[^"\\]|\\[^"])*(?:\\"` + wordRest + `)?`), "${1}***\\\""},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)[^\s:'"]*:)` + val), "${1}***"},
 	// The user part may be its own quoted piece ('admin':pw): the shell joins it to the password.
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)(?:'[^:'\n]*'|"[^:"\n]*"|[^\s:'"\\])+:)` + val), "${1}***"},
@@ -56,10 +56,10 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+`), "${1}***"},
 	{regexp.MustCompile(`(?i)(x-api-key:\s*)[^\s"']+`), "${1}***"},
 	// Any header named for a secret (X-Auth-Token, Cookie, apikey): a quoted one to its closing quote.
-	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*"` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)(?:[^"\\\n]|\\.)+`), "${1}***"},
-	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*\\"` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)(?:[^"\\\n]|\\[^"])+`), "${1}***"},
-	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*'` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^'\n]+`), "${1}***"},
-	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)[^\s"']+`), "${1}***"},
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*"` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)(?:[^"\\\n]|\\.)+(?:"` + wordRest + `)?`), "${1}***\""},
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*\\"` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)(?:[^"\\\n]|\\[^"])+(?:\\"` + wordRest + `)?`), "${1}***\\\""},
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*'` + headerName + `:[ \t]*(?:(?:bearer|basic|token|digest)[ \t]+)?)[^'\n]+(?:'` + wordRest + `)?`), "${1}***'"},
+	{regexp.MustCompile(`(?i)((?:-H|--header)[= ]?\s*` + headerName + `:[ \t]*)` + val), "${1}***"},
 	// A YAML block scalar (password: | then indented lines), with real newlines (a heredoc) or \n inside a printf.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#[^\n]*)?\n)(?:(?:[ \t]*\n)*[ \t]+[^\n]*(?:\n|$))+`), "${1}  ***\n"},
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `(?:\\?["'])?:[ \t]*[|>][-+0-9]*[ \t]*(?:#(?:[^\\\n'"]|\\[^n])*)?\\n)(?:(?:[ \t]*\\n)*[ \t]+(?:[^\\\n]|\\[^n])*(?:\\n|$))+`), "${1}  ***\\n"},

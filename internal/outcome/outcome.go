@@ -193,43 +193,34 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 	return res
 }
 
-// beforeRetry is the calls in scope logged before the retry's batch began, and the retry itself. A subagent the main
-// conversation launched in the blocked call's batch or in the retry's ran alongside one of them, not before the retry:
-// its calls are left out.
+// beforeRetry is the calls in scope logged before the retry's batch began, and the retry itself. A subagent launched
+// in the retry's batch logs nothing before that batch began. One launched in the blocked call's batch ran alongside
+// it, but the logs don't say which spawn launched which subagent: when the blocked call's batch holds a spawn, no
+// subagent that started after that batch began counts, as it may be that one.
 func beforeRetry(calls, scope []Call, retry int, blocked Call) []Call {
 	r := scope[retry]
 	began := batchBegan(calls, r)
+	blockedBegan := batchBegan(calls, blocked)
+	ambiguous := blocked.Agent == "" && spawns(calls, blocked)
 	starts := agentStarts(calls)
-	alongside := func(c Call) bool {
-		if c.Agent == "" || c.Agent == blocked.Agent || c.Agent == r.Agent {
-			return false
-		}
-		launched := launchBatch(calls, starts[c.Agent])
-		return blocked.Agent == "" && launched.Equal(batchBegan(calls, blocked)) || r.Agent == "" && launched.Equal(began)
-	}
 	var out []Call
 	for _, c := range scope[:retry] {
-		if c.At.Before(began) && !alongside(c) {
+		other := c.Agent != "" && c.Agent != blocked.Agent && c.Agent != r.Agent
+		if c.At.Before(began) && !(other && ambiguous && !starts[c.Agent].Before(blockedBegan)) {
 			out = append(out, c)
 		}
 	}
 	return append(out, r)
 }
 
-// launchBatch is when the main conversation's batch that launched a subagent started at start began: the last main
-// batch holding a spawn (an Agent or Task call) that began at or before it (zero if none). Other calls the main
-// conversation makes before the subagent's first record launch nothing.
-func launchBatch(calls []Call, start time.Time) time.Time {
-	var launched time.Time
-	for _, c := range calls {
-		if c.Agent != "" || c.Tool != "Agent" && c.Tool != "Task" {
-			continue
-		}
-		if began := batchBegan(calls, c); !began.After(start) && began.After(launched) {
-			launched = began
+// spawns reports whether c's batch holds a spawn (an Agent or Task call) of c's agent.
+func spawns(calls []Call, c Call) bool {
+	for _, x := range calls {
+		if x.Agent == c.Agent && (x.Tool == "Agent" || x.Tool == "Task") && (x.ID != "" && x.ID == c.ID || c.Batch != "" && x.Batch == c.Batch) {
+			return true
 		}
 	}
-	return launched
+	return false
 }
 
 // othersBefore is the calls after the block, logged before the retry's batch began, by other agents already running

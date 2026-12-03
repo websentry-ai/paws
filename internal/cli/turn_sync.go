@@ -148,6 +148,24 @@ func lockSyncRound() (unlock func(), ok bool) {
 	return nil, false
 }
 
+// syncWait bounds how long `paws sync` (and login's first sync) waits for a hook round in progress: longer than a
+// round's own deadline (stopHookDeadline). Tests shorten it.
+var syncWait = stopHookDeadline + 3*time.Second
+
+// waitSyncRound takes the round lock, waiting up to syncWait for a round that holds it to finish.
+func waitSyncRound() (unlock func(), ok bool) {
+	deadline := time.Now().Add(syncWait)
+	for {
+		if unlock, ok := lockSyncRound(); ok {
+			return unlock, true
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // syncInterval is PAWS_SYNC_INTERVAL (a Go duration), else the default.
 func syncInterval() time.Duration {
 	return envDuration("PAWS_SYNC_INTERVAL", defaultSyncInterval)

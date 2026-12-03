@@ -29,6 +29,7 @@ func TestDetectInstall(t *testing.T) {
 		"/Users/me/.nvm/versions/node/v22.1.0/lib/node_modules/unbound-paws/bin/paws": "npm install -g --prefix /Users/me/.nvm/versions/node/v22.1.0 unbound-paws@latest",
 		`C:\Users\me\AppData\Roaming\npm\node_modules\unbound-paws\bin\paws.exe`:      "", // npm can't replace a running paws.exe
 		"/Users/me/.npm/_npx/1a2b/node_modules/unbound-paws/bin/paws":                 "",
+		"/Users/me/.bun/install/global/node_modules/unbound-paws/bin/paws":            "", // bun, yarn, pnpm: not npm
 		"/Users/me/.local/bin/unbound-paws":                                           "release",
 		"/opt/tools/unbound-paws":                                                     "release",
 	} {
@@ -523,5 +524,28 @@ func TestUpdateFinishRewritesSettingsLocal(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(local); !strings.Contains(string(data), `"Stop"`) {
 		t.Errorf("settings.local.json after --finish: %s", data)
+	}
+}
+
+// A repo's settings.local.json that links out of the repo is left alone: a checkout may hold any link.
+func TestUpdateFinishSkipsALocalSettingsLinkOutOfTheRepo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	repo := filepath.Join(home, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(repo, ".claude"), 0o755)
+	t.Chdir(repo)
+	outside := filepath.Join(home, "elsewhere.json")
+	old := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"unbound-paws gate","timeout":5}]}]}}`
+	os.WriteFile(outside, []byte(old), 0o644)
+	os.Symlink(outside, filepath.Join(repo, ".claude", "settings.local.json"))
+	if code, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if data, _ := os.ReadFile(outside); string(data) != old {
+		t.Errorf("the file outside the repo changed: %s", data)
 	}
 }

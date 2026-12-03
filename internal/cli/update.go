@@ -45,9 +45,10 @@ type installMethod struct {
 // PAWS_INSTALL_DIR, a copied binary) that paws replaces itself.
 func detectInstall(path string) installMethod {
 	// npm on Windows puts a .cmd (and .ps1) shim on PATH beside node_modules, and the binary stays in the package.
+	windows := runtime.GOOS == "windows"
 	if ext := strings.ToLower(filepath.Ext(path)); ext == ".cmd" || ext == ".ps1" {
 		if pkg := filepath.Join(filepath.Dir(path), "node_modules", "unbound-paws"); fileExists(filepath.Join(pkg, "package.json")) {
-			path = filepath.Join(pkg, "bin", "paws.js")
+			path, windows = filepath.Join(pkg, "bin", "paws.js"), true
 		}
 	}
 	p := strings.ReplaceAll(path, `\`, "/")
@@ -65,10 +66,14 @@ func detectInstall(path string) installMethod {
 		return installMethod{why: "it runs from npx's cache, which keeps one copy per version"}
 	case strings.Contains(p, "/node_modules/unbound-paws/"):
 		mods := p[:strings.Index(p, "/node_modules/unbound-paws/")]
-		if !strings.HasSuffix(mods, "/lib") {
-			// Windows (<prefix>\node_modules): this paws.exe runs from the package folder npm must replace, and
+		windows = windows || len(p) > 1 && p[1] == ':' // C:\...
+		switch {
+		case !strings.HasSuffix(mods, "/lib") && windows:
+			// npm on Windows (<prefix>\node_modules): this paws.exe runs from the package folder npm must replace, and
 			// Windows won't let it while paws runs.
 			return installMethod{why: "npm can't replace the package while its paws.exe runs: run `npm install -g unbound-paws@latest` yourself"}
+		case !strings.HasSuffix(mods, "/lib"):
+			return installMethod{why: "it is under a node_modules folder that isn't npm's global one (yarn, pnpm or bun): update it with that tool"}
 		}
 		prefix := strings.TrimSuffix(mods, "/lib")
 		return installMethod{kind: "npm", cmd: []string{tool(filepath.FromSlash(prefix+"/bin/npm"), "npm"), "install", "-g", "--prefix", filepath.FromSlash(prefix), "unbound-paws@latest"}}
@@ -561,10 +566,12 @@ func updateFinish() int {
 	}
 	cwd, _ := os.Getwd()
 	for _, a := range adapters {
-		files := []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))}
-		if a == defaultAdapter() {
-			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook.
-			files = append(files, filepath.Join(projectRoot(cwd), ".claude", "settings.local.json"))
+		root := projectRoot(cwd)
+		files := []string{a.HookFile(true, ""), a.HookFile(false, root)}
+		if local := filepath.Join(root, ".claude", "settings.local.json"); a == defaultAdapter() && inside(local, root) {
+			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook. A
+			// link from it out of the repo (a checkout may hold any link) is left alone.
+			files = append(files, local)
 		}
 		for _, path := range files {
 			if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -619,6 +626,12 @@ func refreshHookCopy(self string) bool {
 		name = "paws.exe"
 	}
 	copyPath := filepath.Join(dir, "bin", name)
+	// As npm/install.js: never as root (under sudo, the copy and its folder are the user's, and running it as root
+	// would run whatever the user put there).
+	if os.Geteuid() == 0 {
+		fmt.Fprintf(os.Stderr, "paws: left the hook's copy at %s alone under root. Run `%s update` again as its owner, without sudo.\n", tilde(copyPath), cliName)
+		return true
+	}
 	fi, err := os.Lstat(copyPath)
 	if err != nil || !fi.Mode().IsRegular() {
 		return true
@@ -626,9 +639,9 @@ func refreshHookCopy(self string) bool {
 	if same, _ := sameFile(self, copyPath); same {
 		return true
 	}
-	// As install.sh: only a copy this user owns (under sudo, the user's copy is left for a run without sudo).
+	// As install.sh: only a copy this user owns.
 	if !ownedByMe(fi) {
-		fmt.Fprintf(os.Stderr, "paws: left the hook's copy at %s alone: it isn't yours. Run `%s update` again as its owner, without sudo.\n", tilde(copyPath), cliName)
+		fmt.Fprintf(os.Stderr, "paws: left the hook's copy at %s alone: it isn't yours. Run `%s update` again as its owner.\n", tilde(copyPath), cliName)
 		return true
 	}
 	out, err := exec.Command(copyPath, "version").Output()

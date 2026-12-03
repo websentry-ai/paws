@@ -2,6 +2,8 @@
 package gate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -28,6 +31,8 @@ type Result struct {
 	TrustErr error
 	// Trusted are the trust roots of the repo .paws dirs in scope whose rules loaded, nearest-first.
 	Trusted []string
+	// from is "packs" for a rule loaded from a packs folder, "portal" for one from UserDir's portal folder.
+	from map[*rule.Rule]string
 }
 
 type FileError struct {
@@ -85,7 +90,58 @@ func Collect(cwd string) Result {
 		}
 		res.Off[i].Dirs = append(res.Off[i].Dirs, dir)
 	}
+	res.Rules = res.dropShadowed()
 	return res
+}
+
+// dropShadowed is the rules without the pack rules the portal config replaces: a pack binding (from UserDir's packs or
+// a trusted repo's .paws/packs) whose skill and name a portal action has too, as its id. Both would deny the same
+// call, and each would grade and upload its own outcome of the one block. The portal's copy stays: it is what the
+// account set, checks and all.
+func (res Result) dropShadowed() []*rule.Rule {
+	portal := map[string]bool{}
+	for r, from := range res.from {
+		if from == "portal" && r.Action.Type == rule.ActionRequireSkill {
+			portal[r.Action.Skill+"\x00"+r.Name] = true
+		}
+	}
+	if len(portal) == 0 {
+		return res.Rules
+	}
+	return slices.DeleteFunc(res.Rules, func(r *rule.Rule) bool {
+		return res.from[r] == "packs" && r.Name != "" && r.Action.Type == rule.ActionRequireSkill &&
+			portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]
+	})
+}
+
+// PortalRuleName is the file and rule name paws gives a portal action: "<skill>--<action id>", the id cut to file-name
+// characters; the action's position stands in for a missing id. An id that had to change gets a short hash of the
+// original, so two ids that cut to the same text still get different files.
+func PortalRuleName(skill string, id any, i int) string {
+	raw := ""
+	switch v := id.(type) {
+	case float64: // a JSON number
+		raw = strconv.FormatFloat(v, 'f', -1, 64)
+	case string:
+		raw = v
+	}
+	s := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, raw)
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	if s != raw {
+		sum := sha256.Sum256([]byte(raw))
+		s += "-" + hex.EncodeToString(sum[:4])
+	}
+	if s == "" {
+		s = fmt.Sprint(i + 1)
+	}
+	return skill + "--" + s
 }
 
 // countDir counts rule files under a .paws folder for OffRules; a test counts its calls.
@@ -291,7 +347,8 @@ func loadDir(dir string, res *Result) error {
 			}
 			return nil
 		}
-		if rel, _ := filepath.Rel(root, path); !rule.IsRuleFile(rel) {
+		rel, _ := filepath.Rel(root, path)
+		if !rule.IsRuleFile(rel) {
 			return nil
 		}
 		data, err := readRuleFile(path)
@@ -305,6 +362,12 @@ func loadDir(dir string, res *Result) error {
 			return nil
 		}
 		res.Rules = append(res.Rules, r)
+		if top, _, _ := strings.Cut(filepath.ToSlash(rel), "/"); top == "packs" || top == "portal" && dir == UserDir() {
+			if res.from == nil {
+				res.from = map[*rule.Rule]string{}
+			}
+			res.from[r] = top
+		}
 		if r.ExpectErr != nil {
 			res.Warns = append(res.Warns, FileError{path, fmt.Errorf("%v (that check is dropped; the rule still enforces)", r.ExpectErr)})
 		}

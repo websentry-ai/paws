@@ -422,8 +422,7 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 			calls = append(calls, toCall(r, ran))
 		}
 	}
-	subs, _ := filepath.Glob(filepath.Join(filepath.Dir(ledgerPath(t.session, "")), idPart.ReplaceAllString(t.session, "")+".*.jsonl"))
-	for _, p := range subs {
+	for _, p := range t.subLedgers() {
 		recs := readLedger(p)
 		ran := ranCalls(recs)
 		for _, r := range recs {
@@ -434,6 +433,29 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 	}
 	sortCalls(calls)
 	return calls, start, nil
+}
+
+// CallsBetween are the session's calls from since up to, not at, until, across turns: the main thread's and its
+// subagents', oldest first.
+func (t turns) CallsBetween(since, until time.Time) ([]outcome.Call, error) {
+	var calls []outcome.Call
+	for _, p := range append([]string{ledgerPath(t.session, "")}, t.subLedgers()...) {
+		recs := readLedger(p)
+		ran := ranCalls(recs)
+		for _, r := range recs {
+			if r.Kind == "call" && !r.At.Before(since) && r.At.Before(until) {
+				calls = append(calls, toCall(r, ran))
+			}
+		}
+	}
+	sortCalls(calls)
+	return calls, nil
+}
+
+// subLedgers are the ledgers of the session's subagents.
+func (t turns) subLedgers() []string {
+	subs, _ := filepath.Glob(filepath.Join(filepath.Dir(ledgerPath(t.session, "")), idPart.ReplaceAllString(t.session, "")+".*.jsonl"))
+	return subs
 }
 
 // ranCalls are the ids of a ledger's calls whose PostToolUse came back: Codex ran them.

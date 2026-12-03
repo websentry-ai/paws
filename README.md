@@ -229,7 +229,8 @@ hash to the config's content hash.
 A skill's rules are written only once the skill is installed; a skill
 directory you wrote or edited is never replaced. The gate itself stays
 offline: it reads those files like any other rule, and a tool call is never
-held up by the network. `unbound-paws logout`, or a login revoked in the portal,
+held up by the network. A pack binding the portal also sets (same skill, same
+action) is skipped: the portal's copy runs instead, so one call gets one deny. `unbound-paws logout`, or a login revoked in the portal,
 removes those rules.
 
 `unbound-paws login` uses `https://paws-api.getunbound.ai`. An agent can't log

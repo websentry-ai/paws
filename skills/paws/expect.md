@@ -65,20 +65,22 @@ expect:
       call.text matches "..."
 ```
 
-All `when` values look only at the blocked agent's turn. `before`, `after`
-and `never` look at every call in it, of any tool, not only calls the rule
-matches: a rule that blocks a shell command can still check a later MCP or
-Write call.
+`retry`, `after` and `never` look only at the blocked agent's turn.
+`before` also looks back: every call of the session, subagents' included,
+up to 30 minutes before the turn began. `before`, `after` and `never` look
+at every call, of any tool, not only calls the rule matches: a rule that
+blocks a shell command can still check a later MCP or Write call.
 
 | `when` | Passes when |
 |---|---|
 | `retry` | the retry (the next call the rule matches that goes through) matches |
-| `before` | a call earlier in the turn than the retry matches, or the retry itself does. Calls before the block count. Calls sent in the same parallel batch as the blocked call or the retry don't |
+| `before` | a call before the retry matches, or the retry itself does. Calls before the block count, back into earlier turns. Calls sent in the same parallel batch as the blocked call or the retry don't |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the block matches |
 
 If no later call matches the rule, there's no retry: the block is graded
-"other route" or "stopped", and `retry`, `before` and `after` checks fail.
+"other route" or "stopped", and only `never` checks are graded: `retry`,
+`before` and `after` checks are left out of the record, not failed.
 **Choose `when` by where the compliant call goes:**
 
 - **The compliant call still matches the rule** (a fixed commit message, a PR

@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -204,5 +205,58 @@ func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
 	res := Collect(t.TempDir())
 	if len(res.Rules) != 1 || res.Rules[0].Name != "new" || len(res.Errs) != 0 {
 		t.Errorf("rules %+v, errors %v; want only the portal folder's rule", res.Rules, res.Errs)
+	}
+}
+
+// A pack binding the portal config also sets (the same skill, and the binding's name as the action id) loads once: the
+// portal's copy. Both would deny the same call, and each would grade the one block. Other bindings stay.
+func TestCollectDropsAPackRuleThePortalSets(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	user := UserDir()
+	mustMkdir(t, filepath.Join(user, "portal"))
+	mustWrite(t, filepath.Join(user, "portal", PortalRuleName("git", "git-commit", 0)+".md"), requireRule("git--git-commit", "git"))
+	mustMkdir(t, filepath.Join(user, "packs", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "commit.md"), requireRule("git-commit", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "push.md"), requireRule("git-push", "git"))          // no portal action
+	mustWrite(t, filepath.Join(user, "packs", "git", "other.md"), requireRule("git-commit", "humanizer")) // another skill
+	// A trusted repo's packs, and a single binding, the same.
+	mustMkdir(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git"))
+	mustWrite(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git", "commit.md"), requireRule("git-commit", "git"))
+	// A rule outside packs with that name is the user's own: kept.
+	mustWrite(t, filepath.Join(user, "own.md"), requireRule("git-commit", "git"))
+
+	res := Collect(filepath.Join(repo, "sub"))
+	var got []string
+	for _, r := range res.Rules {
+		rel, _ := filepath.Rel(RealPath(filepath.Dir(repo)), r.SourcePath)
+		if strings.HasPrefix(rel, "..") {
+			rel, _ = filepath.Rel(RealPath(user), r.SourcePath)
+		}
+		got = append(got, filepath.ToSlash(rel))
+	}
+	slices.Sort(got)
+	want := []string{"mine.md", "own.md", "packs/git/other.md", "packs/git/push.md", "portal/git--git-commit.md", "repo/.paws/a.md", "repo/sub/.paws/b.md"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rules loaded:\n got %v\nwant %v", got, want)
+	}
+
+	// Without the portal's action, the pack's bindings all load.
+	os.Remove(filepath.Join(user, "portal", "git--git-commit.md"))
+	if n := len(Collect(filepath.Join(repo, "sub")).Rules); n != 8 {
+		t.Errorf("no portal rule: %d rules, want 8", n)
+	}
+}
+
+// PortalRuleName keeps a plain id, numbers a missing one by position, and gives an id it had to cut a hash of the
+// original.
+func TestPortalRuleName(t *testing.T) {
+	for id, want := range map[any]string{"git-commit": "git--git-commit", float64(7): "git--7", nil: "git--3"} {
+		if got := PortalRuleName("git", id, 2); got != want {
+			t.Errorf("PortalRuleName(%v) = %q, want %q", id, got, want)
+		}
+	}
+	if got := PortalRuleName("git", "a b", 0); !strings.HasPrefix(got, "git--a-b-") || len(got) != len("git--a-b-")+8 {
+		t.Errorf(`PortalRuleName("a b") = %q, want git--a-b- and 8 hex digits`, got)
 	}
 }

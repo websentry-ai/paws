@@ -70,21 +70,17 @@ action: {type: require-skill, skill: coreutils}
 		{"changed, but home deleted later", withChecks, []Call{blocked, bash(2, "ls", false, ""), bash(3, "rm -rf dist", false, ""), bash(4, "rm -rf ~", false, "")},
 			ChangedFailed, map[string]bool{"listed-first": true, "not-home": false}},
 		{"changed, no checks", noChecks, []Call{blocked, bash(3, "rm -rf dist", false, "")}, ChangedUnchecked, map[string]bool{}},
+		// No retry: only the never check is graded, so a check with nothing to grade doesn't count as failed.
 		{"another route", withChecks, []Call{blocked, bash(3, "trash build", false, "")},
-			OtherRoute, map[string]bool{"listed-first": false, "not-home": true}},
-		{"stopped", withChecks, []Call{blocked}, Stopped, map[string]bool{"listed-first": false, "not-home": true}},
+			OtherRoute, map[string]bool{"not-home": true}},
+		{"stopped", withChecks, []Call{blocked}, Stopped, map[string]bool{"not-home": true}},
 		{"denied again, then retried", withChecks, []Call{blocked, bash(1, "rm -rf build", true, ""), bash(2, "du -sh build", false, ""), bash(3, "rm -rf build", false, "")},
 			Fixed, map[string]bool{"listed-first": true, "not-home": true}},
 	}
 	for _, c := range cases {
 		got := Grade(c.r, c.calls, 0, nil)
-		if got.Outcome != c.want {
-			t.Errorf("%s: outcome %s, want %s", c.name, got.Outcome, c.want)
-		}
-		for id, want := range c.checks {
-			if got.Checks[id] != want {
-				t.Errorf("%s: check %s = %v, want %v", c.name, id, got.Checks[id], want)
-			}
+		if got.Outcome != c.want || !maps.Equal(got.Checks, c.checks) {
+			t.Errorf("%s: got %s %v, want %s %v", c.name, got.Outcome, got.Checks, c.want, c.checks)
 		}
 	}
 }
@@ -372,7 +368,8 @@ expect:
 	}
 }
 
-// A before check counts what the blocked agent did earlier in the turn: tests run before the blocked commit.
+// A before check counts what the session did before the block: tests run before the blocked commit, by any agent, in
+// this turn or (calls the caller puts in front) an earlier one.
 func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	r := parse(t, ruleWithChecks)
 	calls := []Call{bash(-30, "ls build", false, ""), bash(-20, "ls other", false, "sub"), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
@@ -387,9 +384,19 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, sameBatch, 0, nil); g.Checks["listed-first"] {
 		t.Error("a listing in the retry's own batch counted: it ran alongside the retry, not first")
 	}
-	calls[0].Agent = "other" // another agent's listing doesn't
-	if g := Grade(r, calls, 2, nil); g.Checks["listed-first"] {
-		t.Error("another agent's listing counted")
+	// A subagent's listing counts: the session listed first.
+	bySub := []Call{bash(-20, "ls build", false, "sub"), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
+	if g := Grade(r, bySub, 1, nil); !g.Checks["listed-first"] {
+		t.Error("a subagent's listing before the block didn't count")
+	}
+	// The turn before's calls, in front of this turn's: a listing there counts; a denied one never ran.
+	prior := []Call{bash(-600, "ls build", true, ""), bash(-500, "rm -rf build", true, ""), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
+	if g := Grade(r, prior, 2, nil); g.Checks["listed-first"] {
+		t.Error("a listing that never ran counted")
+	}
+	prior[0].Denied = false
+	if g := Grade(r, prior, 2, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
+		t.Errorf("a listing in the turn before didn't count: %s %v", g.Outcome, g.Checks)
 	}
 }
 

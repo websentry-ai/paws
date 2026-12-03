@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -97,20 +98,35 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 					mine = append(mine, d)
 				}
 			}
-			gradeCalls(cwd, ev, prev, mine, allows, graded)
+			gradeCalls(cwd, ev, prev, priorCalls(turns, prevStart), mine, allows, graded)
 		}
 	}
 	if len(denies) == 0 {
 		return
 	}
-	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
+	if !gradeCalls(cwd, ev, calls, priorCalls(turns, start), denies, allows, graded) {
 		settle = false
 	}
 }
 
-// gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
-// deny's call isn't in the calls (another agent's turn, or the log isn't flushed): that deny is left ungraded.
-func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
+// priorCalls reads the session's calls in the outcome.Lookback before its turn began at start, once, the first time a
+// before check asks: most blocks have none, and then the log isn't read again.
+func priorCalls(turns harness.TurnLog, start time.Time) func() []outcome.Call {
+	var calls []outcome.Call
+	read := start.IsZero()
+	return func() []outcome.Call {
+		if !read {
+			read = true
+			calls, _ = turns.CallsBetween(start.Add(-outcome.Lookback), start)
+		}
+		return calls
+	}
+}
+
+// gradeCalls grades each deny against the calls of its turn and appends the outcome records; prior reads the calls
+// before the turn, for before checks. It reports false when a deny's call isn't in the calls (another agent's turn, or
+// the log isn't flushed): that deny is left ungraded.
+func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
 	complete := true
 	rules := map[string]*rule.Rule{}
 	for _, r := range gate.Collect(cwd).Rules {
@@ -155,7 +171,13 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}
-		res := outcome.Grade(r, calls, i, applied)
+		turn, blocked := calls, i
+		if hasBefore(r) {
+			if p := prior(); len(p) > 0 {
+				turn, blocked = append(slices.Clip(p), calls...), i+len(p)
+			}
+		}
+		res := outcome.Grade(r, turn, blocked, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {
@@ -180,6 +202,11 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		gate.LogOutcome(rec)
 	}
 	return complete
+}
+
+// hasBefore reports whether r has a before check: only those read the calls before the turn.
+func hasBefore(r *rule.Rule) bool {
+	return slices.ContainsFunc(r.Expect, func(e rule.Expect) bool { return e.When == rule.ExpectBefore })
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,10 +45,11 @@ func TurnCalls(transcriptPath string, until time.Time) ([]outcome.Call, time.Tim
 }
 
 // CallsBetween reads the calls Claude Code logged from since up to, not at, until, across turns: the main conversation's
-// and its subagents', oldest first. A subagent log last written before since holds none of them and isn't read.
+// and its subagents', oldest first. A subagent log last written before since holds none of them and isn't read. The logs
+// are read to the end, so a call made before until and refused after it (a subagent still running) still reads as
+// refused.
 func CallsBetween(transcriptPath string, since, until time.Time) ([]outcome.Call, error) {
-	until = until.Add(-time.Nanosecond) // readTurnLog keeps a record at until
-	calls, _, err := readTurnLog(transcriptPath, "", since, until)
+	calls, _, err := readTurnLog(transcriptPath, "", since, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +59,11 @@ func CallsBetween(transcriptPath string, since, until time.Time) ([]outcome.Call
 			continue
 		}
 		agent := strings.TrimPrefix(strings.TrimSuffix(filepath.Base(p), ".jsonl"), "agent-")
-		if sub, _, err := readTurnLog(p, agent, since, until); err == nil {
+		if sub, _, err := readTurnLog(p, agent, since, time.Time{}); err == nil {
 			calls = append(calls, sub...)
 		}
 	}
+	calls = slices.DeleteFunc(calls, func(c outcome.Call) bool { return !c.At.Before(until) })
 	sort.SliceStable(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
 	return calls, nil
 }

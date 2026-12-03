@@ -421,7 +421,7 @@ const trustReason = "paws: only the user turns a repo's own rules on or off. Ask
 // pawsWord is paws or unbound-paws as a word of its own (not a folder in a path, not part of a longer name);
 // trustWord is trust or untrust as a word.
 var (
-	pawsWord  = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?(?:$|[^\w.-])`)
+	pawsWord  = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?(?:$|[^\w./-])`)
 	trustWord = regexp.MustCompile(`(?i)\b(?:un)?trust\b`)
 )
 

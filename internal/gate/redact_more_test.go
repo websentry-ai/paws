@@ -24,6 +24,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"htpasswd -nb", "htpasswd -nbB alice S3cretHt && echo done", "S3cretHt", "&& echo done"},
 		{"curl --cookie", `curl --cookie "sessionid=S3cretCookie" https://x`, "S3cretCookie", "https://x"},
 		{"curl -b", "curl -b sessionid=S3cretCookie https://x", "S3cretCookie", "https://x"},
+		{"curl -b, quoted cookie name", "curl -b 'session'=S3cretCookie https://x", "S3cretCookie", "https://x"},
 		{"curl -b, joined quoted parts", "curl -b session=abc'S3cretPart' https://x", "S3cretPart", "https://x"},
 		{"ini password, spaces", "printf '[client]\\npassword = S3cretIni\\n' > ~/.my.cnf", "S3cretIni", "[client]"},
 		{"ini password in a heredoc", "cat > .pgpass.ini <<EOF\n[db]\npassword = S3cretIni\nEOF", "S3cretIni", "[db]"},

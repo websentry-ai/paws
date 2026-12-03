@@ -145,7 +145,7 @@ func TestGateDeniesAnAgentRunningTrust(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{"unbound-paws init", "cd ~/unbound/paws && grep -rn trust .", "sed -n 1,40p /src/paws-sec/internal/cli/trust.go",
-		"cat ~/.paws/trusted.json", "unbound-paws add trusty"} {
+		"cat ~/.paws/trusted.json", "unbound-paws add trusty", "grep -rn trust paws/", "rg untrust paws/internal"} {
 		if runsTrust(cmd) {
 			t.Errorf("%q doesn't run trust", cmd)
 		}

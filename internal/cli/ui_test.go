@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -127,6 +128,32 @@ func TestUIHandlerNeedsSession(t *testing.T) {
 	}
 	if rec := do("/api/stats", "X-Paws-Session", "x"+got.Session[1:]); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong session: %d", rec.Code)
+	}
+}
+
+// ui opens a private file that redirects to the link, so the link never shows in the browser's
+// arguments; the file goes once the link is used.
+func TestUIRedirectFile(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	auth := newUIAuth()
+	url := "http://127.0.0.1:4242/#t=" + auth.link
+	f, err := writeRedirectFile(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(f)
+	if !strings.Contains(string(data), `content="0;url=`+url+`"`) {
+		t.Errorf("redirect file: %s", data)
+	}
+	if fi, err := os.Stat(f); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
+		t.Errorf("redirect file should be 0600: %v %v", fi.Mode(), err)
+	}
+	auth.redirectFile = f
+	if auth.redeem("wrong"); !fileExists(f) {
+		t.Error("a wrong link must not remove the file")
+	}
+	if !auth.redeem(auth.link) || fileExists(f) {
+		t.Error("using the link should remove the file")
 	}
 }
 

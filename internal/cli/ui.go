@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io/fs"
 	"net"
 	"net/http"
@@ -60,7 +61,14 @@ func UI(args []string) int {
 	url := "http://" + addr + "/#t=" + auth.link
 	fmt.Printf("paws ui on %s (Ctrl-C to stop)\nThe link works once; run unbound-paws ui again to open the page in another browser.\n", url)
 	if open {
-		openBrowser(url)
+		// Open a private file that redirects to the link, never the link itself: a browser's arguments
+		// show in the process list, where another OS user could read the link and use it first.
+		if f, err := writeRedirectFile(url); err != nil {
+			fmt.Fprintf(os.Stderr, "paws: open the link yourself: %v\n", err)
+		} else {
+			auth.redirectFile = f
+			openBrowser(f)
+		}
 	}
 	if err := http.Serve(ln, uiHandler(addr, auth)); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
@@ -90,9 +98,10 @@ func listenUI(port int) (net.Listener, error) {
 // is never a cookie, because browsers send cookies for 127.0.0.1 to every port, so another local
 // server could collect it. The page itself is the public embedded build and holds no data.
 type uiAuth struct {
-	mu      sync.Mutex
-	link    string
-	session string
+	mu           sync.Mutex
+	link         string
+	session      string
+	redirectFile string // the file ui opened, if any; it holds the link, so it goes once the link is used
 }
 
 func newUIAuth() *uiAuth {
@@ -114,7 +123,28 @@ func (a *uiAuth) redeem(t string) bool {
 		return false
 	}
 	a.link = ""
+	if a.redirectFile != "" {
+		os.Remove(a.redirectFile)
+	}
 	return true
+}
+
+// writeRedirectFile writes an HTML file, readable only by this user, that sends the browser to url.
+func writeRedirectFile(url string) (string, error) {
+	f, err := os.CreateTemp("", "paws-ui-*.html") // mode 0600
+	if err != nil {
+		return "", err
+	}
+	u := html.EscapeString(url)
+	_, err = fmt.Fprintf(f, "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=%s\"><title>paws</title><a href=\"%s\">Open paws ui</a>\n", u, u)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 func (a *uiAuth) hasSession(r *http.Request) bool {

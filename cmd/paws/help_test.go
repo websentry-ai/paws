@@ -82,6 +82,11 @@ func TestEveryCommandTakesHelp(t *testing.T) {
 	if entries, _ := os.ReadDir("."); len(entries) != 0 {
 		t.Errorf("--help wrote to the working folder: %v", entries)
 	}
+	for _, args := range [][]string{{"explain", "--tool", "Edit", "--help"}, {"explain", "--event", "pre-tool", "-h"}} {
+		if code, out, _ := output(t, args...); code != 0 || !strings.HasPrefix(out, "Usage:\n") {
+			t.Errorf("%q: exit %d, %q", args, code, out)
+		}
+	}
 	// explain's command is its own: `explain git commit -h` dry-runs `git commit -h`.
 	if code, out, _ := output(t, "explain", "git", "commit", "-h"); code != 0 || strings.HasPrefix(out, "Usage:") {
 		t.Errorf("explain git commit -h: exit %d, %q", code, out)

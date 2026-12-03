@@ -112,14 +112,16 @@ func commandHelp(name string) string {
 }
 
 // wantsHelp reports whether a command's arguments ask for its help (-h or --help) before `--`, or, for explain,
-// before the command to dry-run.
+// before the command to dry-run (its --tool and --event values skipped).
 func wantsHelp(name string, args []string) bool {
-	for _, a := range args {
-		switch {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
 		case a == "--":
 			return false
 		case a == "-h" || a == "--help":
 			return true
+		case name == "explain" && (a == "--tool" || a == "--event"):
+			i++ // the flag's value
 		case name == "explain" && !strings.HasPrefix(a, "-"):
 			return false
 		}

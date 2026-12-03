@@ -171,7 +171,16 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 			t.Errorf("%q: want the trust deny, got %q", cmd, r)
 		}
 	}
+	// A link to the list under another name is the list too.
+	os.MkdirAll(filepath.Dir(trusted), 0o700)
+	os.WriteFile(trusted, []byte(`{"repos":[]}`), 0o600)
+	alias := filepath.Join(t.TempDir(), "list")
+	if err := os.Symlink(trusted, alias); err != nil {
+		t.Fatal(err)
+	}
 	for _, tool := range []map[string]any{
+		{"tool_name": "Write", "tool_input": map[string]any{"file_path": alias, "content": "{}"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo '{}' > " + alias}},
 		{"tool_name": "Write", "tool_input": map[string]any{"file_path": trusted, "content": "{}"}},
 		{"tool_name": "Edit", "tool_input": map[string]any{"file_path": trusted, "old_string": "a", "new_string": "b"}},
 		{"tool_name": "MultiEdit", "tool_input": map[string]any{"file_path": trusted, "edits": []any{map[string]any{"old_string": "a", "new_string": "b"}}}},

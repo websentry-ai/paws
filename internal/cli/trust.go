@@ -540,7 +540,16 @@ func unquote(word string) string {
 // isTrustFile reports whether path is gate.TrustFile(), through symlinks to its folder.
 func isTrustFile(path string) bool {
 	trusted := gate.TrustFile()
-	if trusted == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
+	if trusted == "" {
+		return false
+	}
+	// A link to the list, whatever its name, is the list.
+	if a, err := os.Stat(path); err == nil {
+		if b, err := os.Stat(trusted); err == nil && os.SameFile(a, b) {
+			return true
+		}
+	}
+	if !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
 		return false
 	}
 	dir, want := filepath.Dir(path), filepath.Dir(trusted)

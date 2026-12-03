@@ -61,8 +61,9 @@ var redactPatterns = []struct {
 	// htpasswd -b takes the password as its last word before a redirect or the command's end: htpasswd -b file user
 	// pw, htpasswd -nb user pw > file.
 	{regexp.MustCompile(`(\bhtpasswd\b[^|;&\n]*?\s-[a-zA-Z]*b[a-zA-Z]*(?:\s+[^\s<>|;&]+)*?\s+)(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"<>|;&]+)([ \t]*(?:$|[|;&\n<>]|\d+>))`), "${1}***${2}"},
-	// A cookie given to curl (-b or --cookie) as name=value; a cookie file's name has no =.
-	{regexp.MustCompile(`(\bcurl\b[^|;&\n]*?\s(?:-b|--cookie)(?:=|\s+))(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)`), "${1}***"},
+	// A cookie given to curl (-b or --cookie) as name=value, to the end of its shell word (session=abc'def' is one
+	// value); a cookie file's name has no =.
+	{regexp.MustCompile(`(\bcurl\b[^|;&\n]*?\s(?:-b|--cookie)(?:=|\s+))(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)` + wordRest), "${1}***"},
 	// A password echoed into a --password-stdin login: echo pw | docker login --password-stdin.
 	{regexp.MustCompile(`(\b(?:echo|printf)\s+(?:-\w+\s+)*(?:'%s'\s+|"%s"\s+|%s\s+)?)` + val + `(\s*\|[^|;&\n]*--password-stdin)`), "${1}***${2}"},
 	{regexp.MustCompile(`(\bopenssl\b[^|;&\n]*?\s-k\s+)` + val), "${1}***"},

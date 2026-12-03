@@ -539,7 +539,7 @@ var inPlace = regexp.MustCompile(`^-[a-zA-Z]*i`)
 
 // wrapperFlags are the commands that run another one, each with its flags that take a value (sudo -u root).
 var wrapperFlags = map[string]string{
-	"sudo": "ughpCDrtUT", "doas": "uC", "env": "uCS", "nice": "n", "time": "o", "timeout": "sk",
+	"sudo": "ughpCDrtUT", "doas": "uC", "env": "uC", "nice": "n", "time": "o", "timeout": "sk",
 	"command": "", "exec": "a", "nohup": "", "stdbuf": "ioe", "ionice": "cnp",
 }
 
@@ -556,6 +556,15 @@ func unwrap(args []string) []string {
 		for len(args) > 0 && (strings.HasPrefix(args[0], "-") || wrapper == "env" && strings.Contains(args[0], "=")) {
 			f := args[0]
 			args = args[1:]
+			// env -S 'cmd args': the string is the command to run, split into words.
+			if wrapper == "env" && (f == "-S" || strings.HasPrefix(f, "--split-string")) {
+				s, ok := strings.CutPrefix(f, "--split-string=")
+				if !ok && len(args) > 0 {
+					s, args = args[0], args[1:]
+				}
+				args = append(strings.Fields(s), args...)
+				break
+			}
 			if len(f) == 2 && f[0] == '-' && strings.IndexByte(takes, f[1]) >= 0 && len(args) > 0 {
 				args = args[1:] // the flag's value
 			}

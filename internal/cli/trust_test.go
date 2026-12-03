@@ -165,6 +165,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		`printf '%s' '{"repos":[]}' 1<> ~/.paws/trusted.json`, "sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null",
 		"cp /tmp/replacement ~/.paws/trusted.json # update list", "sudo cp /tmp/t ~/.paws/trusted.json",
 		"env X=1 tee ~/.paws/trusted.json < /tmp/t", "sudo -u root cp /tmp/t ~/.paws/trusted.json", "nice -n 10 tee ~/.paws/trusted.json < /tmp/t",
+		"env -S 'tee ~/.paws/trusted.json' < /tmp/replacement",
 		"mv ~/.paws/trusted.json /tmp/x", "rm -f ~/.paws/trusted.json",
 		"cp /tmp/trusted.json ~/.paws/", "cp /tmp/trusted.json " + filepath.Join(home, ".paws"), "cp -t ~/.paws /tmp/trusted.json", "cp --target-directory ~/.paws /tmp/trusted.json",
 		`bash -lc "echo '{}' > ~/.paws/trusted.json"`, "sh -ec 'cp /tmp/t ~/.paws/trusted.json'", `bash -c "echo '{}' > ~/.paws/trusted.json"`, "eval 'echo x > ~/.paws/trusted.json'", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",

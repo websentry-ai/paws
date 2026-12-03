@@ -58,7 +58,7 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(\b(?:un)?zip\b[^|;&\n]*?\s-P\s*)` + val), "${1}***"},
 	// smbclient -U user%password: the user stays. A quoted user%password ('Alice Smith%pw') to its closing quote.
 	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])'[^'%\n]*%)[^'\n]*`), "${1}***"},
-	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])"[^"%\n]*%)[^"\n]*`), "${1}***"},
+	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])"[^"%\n]*%)(?:[^"\\\n]|\\.)*`), "${1}***"},
 	{regexp.MustCompile(`(\bsmbclient\b[^|;&\n]*?\s(?:-U\s*|--user[= ])[^\s%]*%)` + val), "${1}***"},
 	// htpasswd -b takes the password as its last word before a redirect or the command's end: htpasswd -b file user
 	// pw, htpasswd -nb user pw > file.

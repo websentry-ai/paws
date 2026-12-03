@@ -456,3 +456,26 @@ func TestWriteSettingsLeavesAReadOnlyFile(t *testing.T) {
 		t.Errorf("mode %v, want 0444 kept", st.Mode().Perm())
 	}
 }
+
+// A settings.json that links to a file not there yet (a dotfiles repo not filled in): paws creates that file, and the
+// link stays.
+func TestWriteSettingsFillsADanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "claude", "settings.json")
+	link := filepath.Join(dir, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink("../dotfiles/claude/settings.json", link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	doc := settingsDoc{}
+	ensureHooks(doc, pawsCmd, false)
+	if err := writeSettings(link, doc); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link should stay a link: %v %v", fi, err)
+	}
+	if data, err := os.ReadFile(real); err != nil || !strings.Contains(string(data), "PreToolUse") {
+		t.Errorf("the linked file should hold the hook: %s %v", data, err)
+	}
+}

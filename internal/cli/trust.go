@@ -463,6 +463,7 @@ var (
 	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(\S+)`)
 	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b[^|;&\n]*\s(\S+)[ \t]*(?:$|[|;&\n])`)
 	inPlace       = regexp.MustCompile(`(?:^|\s)-[a-zA-Z]*i`)
+	changesDir    = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\b`)
 )
 
 // writtenPaths are the words a Bash command writes to, as typed.
@@ -524,10 +525,15 @@ func isTrustFile(path string) bool {
 func writesTrustFile(c gate.Event) bool {
 	switch c.Tool {
 	case "Bash":
+		moves := changesDir.MatchString(c.Target)
 		for _, w := range writtenPaths(c.Target) {
 			path, ok := shellPath(w, c.Cwd)
-			// A variable paws can't expand: a write to a file named trusted.json may be the list, so it is denied.
-			if ok && isTrustFile(path) || !ok && filepath.Base(path) == filepath.Base(gate.TrustFile()) {
+			named := filepath.Base(path) == filepath.Base(gate.TrustFile())
+			// Where paws can't be sure of the path, a write to a file named trusted.json may be the list, so it is
+			// denied: a variable it can't expand, or a relative path after the command changes folder (cd ~/.paws &&
+			// echo x > trusted.json).
+			relative := !filepath.IsAbs(strings.Trim(w, `'"`)) && !strings.HasPrefix(strings.Trim(w, `'"`), "~") && !strings.HasPrefix(strings.Trim(w, `'"`), "$")
+			if ok && isTrustFile(path) || named && (!ok || moves && relative) {
 				return true
 			}
 		}

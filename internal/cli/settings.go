@@ -61,6 +61,12 @@ func marshalPlain(v any, indent string) ([]byte, error) {
 func writeSettings(path string, doc settingsDoc) error {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// A link to a file not there yet (a dotfiles repo not filled in): paws writes that file.
+			if target, err = os.Readlink(path); err == nil && !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)
 		}

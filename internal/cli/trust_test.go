@@ -162,6 +162,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
 		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
 		"cd " + filepath.Join(home, ".paws") + " && echo x > " + trusted, "echo x > $SOMEWHERE/trusted.json",
+		"cd ~/.paws && echo '{}' > trusted.json", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
 	} {
 		call := map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 		if r := reasonOf(t, runGate(t, call)); !strings.Contains(r, "only the user turns a repo's own rules on or off") {

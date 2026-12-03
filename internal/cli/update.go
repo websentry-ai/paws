@@ -142,7 +142,7 @@ func Update(args []string) int {
 	switch m.kind {
 	case "brew", "npm":
 		fmt.Printf("Running: %s\n", strings.Join(m.cmd, " "))
-		cmd := exec.Command(m.cmd[0], m.cmd[1:]...)
+		cmd := runnable(m.cmd[0], m.cmd[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "paws: %s failed: %v\n", m.cmd[0], err)
@@ -165,7 +165,7 @@ func Update(args []string) int {
 	}
 	// A release from before `update` doesn't know --finish (an unknown command, exit 2): it has nothing to refresh.
 	var errBuf bytes.Buffer
-	finish := exec.Command(newBin, "update", "--finish")
+	finish := runnable(newBin, "update", "--finish")
 	finish.Stdout, finish.Stderr = os.Stdout, &errBuf
 	if err := finish.Run(); err != nil {
 		var exit *exec.ExitError
@@ -187,7 +187,7 @@ func targetVersion(target string) string {
 	if self, err := selfPath(); err == nil && realPath(self) == target {
 		return strings.TrimPrefix(Version, "v")
 	}
-	out, err := exec.Command(target, "version").Output()
+	out, err := runnable(target, "version").Output()
 	if v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "paws "); err == nil && ok {
 		return strings.TrimPrefix(v, "v")
 	}
@@ -500,11 +500,11 @@ func extract(archive []byte, ext, exe string) ([]byte, error) {
 // differently (an event added, async changed), keeping each file's command. Rules, trust and the login are left as
 // they are.
 func updateFinish() int {
-	if self, err := selfPath(); err == nil {
-		refreshHookCopy(realPath(self))
+	code := 0
+	if self, err := selfPath(); err == nil && !refreshHookCopy(realPath(self)) {
+		code = 1
 	}
 	cwd, _ := os.Getwd()
-	code := 0
 	for _, a := range adapters {
 		for _, path := range []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))} {
 			command := pawsCommandIn(path)
@@ -537,11 +537,12 @@ func updateFinish() int {
 }
 
 // refreshHookCopy replaces the copy `init` made for the hook (<paws home>/bin) with self when that copy is older or
-// no longer runs, as install.sh does: never a newer one, never through a link, and never a source build.
-func refreshHookCopy(self string) {
+// no longer runs, as install.sh does: never a newer one, never through a link, and never a source build. It reports
+// false when the copy needed replacing and couldn't be.
+func refreshHookCopy(self string) bool {
 	dir := gate.UserDir()
 	if dir == "" || strings.Contains(Version, "dev") {
-		return
+		return true
 	}
 	name := "paws"
 	if runtime.GOOS == "windows" {
@@ -550,19 +551,20 @@ func refreshHookCopy(self string) {
 	copyPath := filepath.Join(dir, "bin", name)
 	fi, err := os.Lstat(copyPath)
 	if err != nil || !fi.Mode().IsRegular() {
-		return
+		return true
 	}
 	if same, _ := sameFile(self, copyPath); same {
-		return
+		return true
 	}
 	out, err := exec.Command(copyPath, "version").Output()
 	current := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "paws "))
 	if err == nil && (strings.Contains(current, "dev") || !newerVersion(strings.TrimPrefix(Version, "v"), current)) {
-		return
+		return true
 	}
 	if _, err := installSelf(self, dir); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: couldn't update the hook's copy at %s: %v\n", tilde(copyPath), err)
-		return
+		return false
 	}
 	fmt.Printf("Updated the hook's copy at %s\n", tilde(copyPath))
+	return true
 }

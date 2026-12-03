@@ -299,7 +299,8 @@ func jsonQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 // both passes.
 func TestGateDeniesAnAgentRunningUpdate(t *testing.T) {
 	for _, cmd := range []string{"unbound-paws update", "npx unbound-paws@latest update", "~/.local/bin/unbound-paws update --check",
-		"env -u CLAUDECODE script -q /dev/null unbound-paws update", `bash -c "paws update"`, "/opt/homebrew/bin/unbound-paws update"} {
+		"env -u CLAUDECODE script -q /dev/null unbound-paws update", `bash -c "paws update"`, "/opt/homebrew/bin/unbound-paws update",
+		"P=unbound-paws; env -u CLAUDECODE $P update", "p=paws; ${p} update"} {
 		if !runsUpdate(cmd) {
 			t.Errorf("%q runs update", cmd)
 		}
@@ -379,5 +380,21 @@ func TestUpdateSkipsNpxBin(t *testing.T) {
 	t.Setenv("PATH", npx+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if got := pathCopies(); len(got) != 1 || got[0] != realPath(bin) {
 		t.Errorf("copies %v, want only %s", got, bin)
+	}
+}
+
+// update --finish fails, so the update says to run init again, when the hook's copy needs replacing and can't be.
+func TestUpdateFinishReportsAFailedHookCopy(t *testing.T) {
+	updateEnv(t, "9.9.9")
+	dir := filepath.Join(os.Getenv("PAWS_HOME"), "bin")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "paws"), []byte(script("0.1.0")), 0o755)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); return c })
+	if code != 1 || !strings.Contains(errOut, "couldn't update the hook's copy") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }

@@ -451,7 +451,8 @@ func runsUpdate(command string) bool {
 	for _, c := range rule.Commands(command) {
 		w := strings.Fields(c)
 		for i, x := range w {
-			if !runsPaws(x) {
+			// paws by path or name, or a variable as the command when the line names paws (P=unbound-paws; $P update).
+			if !runsPaws(x) && !(strings.HasPrefix(x, "$") && pawsWord.MatchString(command)) {
 				continue
 			}
 			for _, y := range w[i+1:] {

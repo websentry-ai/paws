@@ -231,7 +231,8 @@ func othersBefore(calls []Call, blocked int, batchStart time.Time, retry Call) [
 	retryBegan := batchBegan(calls, retry)
 	var out []Call
 	for _, c := range calls[blocked+1:] {
-		running := c.Agent == "" || starts[c.Agent].Before(batchStart)
+		// For a subagent's block, the main conversation launched none of them in that batch: any other agent counts.
+		running := c.Agent == "" || calls[blocked].Agent != "" || starts[c.Agent].Before(batchStart)
 		// Logged at the blocked call's own moment, it didn't come after it: only later calls count.
 		if c.Agent != calls[blocked].Agent && running && c.At.After(calls[blocked].At) && c.At.Before(retryBegan) {
 			out = append(out, c)

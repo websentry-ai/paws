@@ -147,10 +147,14 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           # A token that can push to websentry-ai/homebrew-tap, where the cask is committed.
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      # A rerun after the release went out has no dist/; attest from the published checksums.txt,
+      # so an attestation that failed the first time is made on the retry.
+      - name: Fetch checksums.txt from the existing release
+        if: steps.binaries.outputs.exists == 'true'
+        run: gh release download "v$RELEASE_VERSION" --pattern checksums.txt --dir dist --clobber
       # A signed SLSA provenance statement for every archive in checksums.txt, stored by GitHub:
       # `gh attestation verify <archive> --repo websentry-ai/paws` (docs/releases.md).
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: steps.binaries.outputs.exists != 'true'
         with:
           subject-checksums: dist/checksums.txt
       - name: Publish npm package

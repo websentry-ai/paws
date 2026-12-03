@@ -167,6 +167,7 @@ and make a commit. Confirm that the humanizer skill loads before the commit.
 ## Retry a failed npm publication
 
 If binaries were released but npm publication failed, fix the trusted
-publisher setting and rerun the same workflow run. It reuses the existing GitHub release.
+publisher setting and rerun the same workflow run. It reuses the existing GitHub release,
+and makes the provenance attestation again from that release's `checksums.txt`.
 An existing tag must point at the tested commit. After a version has been
 published to npm, bump `npm/package.json` before another release.

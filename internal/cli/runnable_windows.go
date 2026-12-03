@@ -28,3 +28,6 @@ func runnable(name string, args ...string) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `/d /s /c "` + line + `"`}
 	return cmd
 }
+
+// ownedByMe is true on Windows: the user's profile holds the copy, and ACLs decide who may replace it.
+func ownedByMe(os.FileInfo) bool { return true }

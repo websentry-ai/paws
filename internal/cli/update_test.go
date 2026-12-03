@@ -481,3 +481,25 @@ func TestUpdateFinishReportsUnreadableSettingsAndCodexTrust(t *testing.T) {
 		t.Errorf("exit %d, stdout %q", code, out)
 	}
 }
+
+// A hook folder paws can't look into fails the refresh too: its hook file may be there.
+func TestUpdateFinishReportsAnUnreadableHookFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Chdir(home)
+	dir := filepath.Join(home, ".claude")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{}`), 0o644)
+	os.Chmod(dir, 0o000)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); return c })
+	if code != 1 || !strings.Contains(errOut, "can't read "+filepath.Join(dir, "settings.json")) {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}

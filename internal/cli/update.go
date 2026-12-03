@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -560,7 +561,7 @@ func updateFinish() int {
 	cwd, _ := os.Getwd()
 	for _, a := range adapters {
 		for _, path := range []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))} {
-			if !fileExists(path) {
+			if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			// A hook file paws can't read may hold paws's hook: say so, rather than call the refresh done.
@@ -617,6 +618,11 @@ func refreshHookCopy(self string) bool {
 		return true
 	}
 	if same, _ := sameFile(self, copyPath); same {
+		return true
+	}
+	// As install.sh: only a copy this user owns (under sudo, the user's copy is left for a run without sudo).
+	if !ownedByMe(fi) {
+		fmt.Fprintf(os.Stderr, "paws: left the hook's copy at %s alone: it isn't yours. Run `%s update` again as its owner, without sudo.\n", tilde(copyPath), cliName)
 		return true
 	}
 	out, err := exec.Command(copyPath, "version").Output()

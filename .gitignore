@@ -1,14 +1,9 @@
 # built binary
 /paws
 
-# local live-test scaffold
-/testproject/
-
 .DS_Store
 
 # goreleaser output
 /dist/
 /npm/vendor/
-__pycache__/
 /.github/release/node_modules/
-.verify-artifacts/

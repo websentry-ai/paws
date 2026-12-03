@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,32 +41,6 @@ func TurnCalls(transcriptPath string, until time.Time) ([]outcome.Call, time.Tim
 	}
 	sort.SliceStable(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
 	return calls, start, nil
-}
-
-// CallsBetween reads the calls Claude Code logged from since up to, not at, until, across turns: the main conversation's
-// and its subagents', oldest first. A subagent log last written before since holds none of them and isn't read; one
-// that can't be read is an error, as in TurnCalls. The logs are read to the end, so a call made before until and refused
-// after it (a subagent still running) still reads as refused.
-func CallsBetween(transcriptPath string, since, until time.Time) ([]outcome.Call, error) {
-	calls, _, err := readTurnLog(transcriptPath, "", since, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	logs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(transcriptPath, ".jsonl"), "subagents", "*.jsonl"))
-	for _, p := range logs {
-		if st, err := os.Stat(p); err != nil || st.ModTime().Before(since) {
-			continue
-		}
-		agent := strings.TrimPrefix(strings.TrimSuffix(filepath.Base(p), ".jsonl"), "agent-")
-		sub, _, err := readTurnLog(p, agent, since, time.Time{})
-		if err != nil {
-			return nil, fmt.Errorf("subagent log %s: %w", filepath.Base(p), err)
-		}
-		calls = append(calls, sub...)
-	}
-	calls = slices.DeleteFunc(calls, func(c outcome.Call) bool { return !c.At.Before(until) })
-	sort.SliceStable(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
-	return calls, nil
 }
 
 // lastTail is how much of a log's end LastRecordAt and StopRecordAt read: the turn's last records sit in it.
@@ -195,8 +168,7 @@ type turnBlock struct {
 }
 
 // readTurnLog reads one log's calls. With a zero since, the turn starts at the log's last prompt (a user record
-// that isn't a tool result or a meta message); otherwise every call from since on counts, across prompts (a subagent
-// log takes the main conversation's start).
+// that isn't a tool result or a meta message); a subagent log takes the main conversation's start instead.
 func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, time.Time, error) {
 	f, err := os.Open(path)
 	if err != nil {

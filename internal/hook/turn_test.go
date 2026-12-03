@@ -138,39 +138,4 @@ func TestTurnCallsFailsOnAnUnreadableSubagentLog(t *testing.T) {
 	if _, _, err := TurnCalls(path, time.Time{}); err == nil {
 		t.Error("an unreadable subagent log was skipped")
 	}
-	if _, err := CallsBetween(path, time.Now().Add(-time.Hour), time.Now()); err == nil {
-		t.Error("CallsBetween skipped an unreadable subagent log")
-	}
-}
-
-// CallsBetween reads every call in its window across turns, the subagents' too, and nothing at or after until. A call in
-// the window that a hook refused after until (a subagent still running at the turn's start) reads as refused.
-func TestCallsBetweenSpansTurnsAndSeesLaterRefusals(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s.jsonl")
-	writeLog(t, path,
-		`{"type":"user","timestamp":"2026-11-20T09:00:00Z","message":{"content":"long ago"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T09:00:01Z","message":{"content":[{"type":"tool_use","id":"old","name":"Bash","input":{"command":"ls"}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"first prompt"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"go test ./..."}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:01:00Z","message":{"content":"second prompt"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T10:01:01Z","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"git commit"}}]}}`,
-	)
-	writeLog(t, filepath.Join(dir, "s", "subagents", "agent-x1.jsonl"),
-		`{"type":"assistant","timestamp":"2026-11-20T10:00:50Z","message":{"content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"command":"go test ./sub"}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:01:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"s1","is_error":true,"content":"PreToolUse:Bash hook error: refused"}]}}`,
-	)
-	since, _ := time.Parse(time.RFC3339, "2026-11-20T09:30:00Z")
-	until, _ := time.Parse(time.RFC3339, "2026-11-20T10:01:00Z")
-	calls, err := CallsBetween(path, since, until)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, c := range calls {
-		got = append(got, c.ID+":"+c.Agent+":"+map[bool]string{true: "refused", false: "ran"}[c.Denied])
-	}
-	if want := "a::ran s1:x1:refused"; strings.Join(got, " ") != want {
-		t.Errorf("CallsBetween = %v, want %s", got, want)
-	}
 }

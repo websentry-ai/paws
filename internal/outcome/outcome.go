@@ -6,7 +6,6 @@ package outcome
 import (
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,10 +54,6 @@ func (c Call) env(commands func(string) []string) map[string]any {
 	return m
 }
 
-// Lookback is how long before a turn began its session's calls still count for a before check: tests run in the turn
-// before, say, then the commit in this one.
-const Lookback = 30 * time.Minute
-
 // The outcomes, in the order the portal shows them.
 const (
 	Fixed            = "fixed"             // retried, and every check passed
@@ -81,19 +76,16 @@ type Result struct {
 }
 
 // Grade grades the block of calls[blocked] by rule r. calls is the whole turn in time order, every agent's calls
-// together; prior is the session's calls from before the turn (see Lookback), which only before checks read. Only the
-// blocked agent's later calls count, plus, for a block in the main conversation, subagents it started after the block:
-// a subagent already running is a separate task. applied, when set, also decides which calls the rule applied to. A
-// rule's `when` conditions depend on the moment of the call (whether the file existed, say), so they can't be checked
-// afterwards: the caller answers from what the gate logged.
-func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bool) Result {
+// together. Only the blocked agent's later calls count, plus, for a block in the main conversation, subagents it
+// started after the block: a subagent already running is a separate task. applied, when set, also decides which calls
+// the rule applied to. A rule's `when` conditions depend on the moment of the call (whether the file existed, say), so
+// they can't be checked afterwards: the caller answers from what the gate logged.
+func Grade(r *rule.Rule, calls []Call, blocked int, applied func(Call) bool) Result {
 	b := calls[blocked]
 	scope := inScope(calls, blocked)
-	// Every agent's calls before the block: tests a subagent ran, or the main conversation before it started one,
-	// still came first. The blocked call's own batch ran alongside it, not before.
-	earlier := slices.Clip(prior)
+	var earlier []Call // the blocked agent's calls before the block; its own batch ran alongside it, not before
 	for _, c := range calls[:blocked] {
-		if c.At.Before(b.At) {
+		if c.Agent == b.Agent && c.At.Before(b.At) {
 			earlier = append(earlier, c)
 		}
 	}
@@ -139,10 +131,9 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 		var pass bool
 		switch e.When {
 		case rule.ExpectBefore:
-			// Earlier counts too: tests run, or files listed, before the blocked call still came first, and so does
-			// what another agent ran between the block and the retry. The retry's own parallel batch ran alongside it,
-			// not first: only calls logged before it count, and it.
-			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e) || seen(othersBefore(calls, blocked, scope[retry]), e)
+			// Earlier in the turn counts too: tests run, or files listed, before the blocked call still came first.
+			// The retry's own parallel batch ran alongside it, not first: only calls logged before it count, and it.
+			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -197,17 +188,6 @@ func beforeRetry(scope []Call, retry int) []Call {
 		}
 	}
 	return append(out, scope[retry])
-}
-
-// othersBefore is the calls after the block by agents other than the blocked one, logged before the retry.
-func othersBefore(calls []Call, blocked int, retry Call) []Call {
-	var out []Call
-	for _, c := range calls[blocked+1:] {
-		if c.Agent != calls[blocked].Agent && c.At.Before(retry.At) {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 // afterRetry is the calls in scope logged after the retry: its own parallel batch ran alongside it, not after.

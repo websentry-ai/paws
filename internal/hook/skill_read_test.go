@@ -33,11 +33,11 @@ func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
 	if read.SkillLoad != "git" {
 		t.Fatalf("a sed -n read of git's SKILL.md should load git, got %q", read.SkillLoad)
 	}
-	res := outcome.Grade(r, nil, []outcome.Call{at(0, blocked), at(1, read), at(2, push)}, 0, nil)
+	res := outcome.Grade(r, []outcome.Call{at(0, blocked), at(1, read), at(2, push)}, 0, nil)
 	if res.Outcome != outcome.SameRetry || res.Retry == nil || res.Retry.Target != "git push" {
 		t.Errorf("read then retry: want same_retry on git push, got %s %+v", res.Outcome, res.Retry)
 	}
-	if res := outcome.Grade(r, nil, []outcome.Call{at(0, blocked), at(1, read)}, 0, nil); res.Outcome != outcome.Stopped {
+	if res := outcome.Grade(r, []outcome.Call{at(0, blocked), at(1, read)}, 0, nil); res.Outcome != outcome.Stopped {
 		t.Errorf("read then nothing: want stopped, got %s", res.Outcome)
 	}
 	// Graded at Stop after the file was removed: the read still answered the deny.

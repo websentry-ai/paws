@@ -206,15 +206,14 @@ the grade instead of passing, so a commit-message check isn't counted on a `gh p
 
 Quote an expression that holds `#` or `: ` in single quotes, as above: unquoted, YAML reads ` #` as a comment.
 
-`when` picks the calls the check looks at. After the deny, they come from the same turn and the blocked agent; for a
-deny in the main conversation, subagents it starts after the deny count too, and one already running doesn't (a
-subagent can't start subagents of its own in Claude Code). Before the deny, `before` counts every call of the session
-back to 30 minutes before the turn began, subagents' included: tests run in the turn before still came first. A
-compaction summary or a task notification mid-turn doesn't end the turn; only a prompt you type does:
+`when` picks the calls the check looks at. All of them come from the same turn and the blocked agent; for a deny in
+the main conversation, subagents it starts after the deny count too, and one already running doesn't (a subagent
+can't start subagents of its own in Claude Code). A compaction summary or a task notification mid-turn doesn't end
+the turn; only a prompt you type does:
 
 | `when` | Passes when |
 |---|---|
-| `before` | a call before the retry, the retry included, matches (before the deny, and in earlier turns, counts) |
+| `before` | a call earlier in the turn than the retry, the retry included, matches (before the deny counts) |
 | `retry` | the retry (the next call the rule matches that goes through) matches |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the deny matches |

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,9 +18,6 @@ import (
 	"github.com/websentry-ai/paws/internal/outcome"
 	"github.com/websentry-ai/paws/internal/rule"
 )
-
-// maxTurnsBack bounds how many earlier turns one Stop reads for denies an earlier Stop left eligible.
-const maxTurnsBack = 5
 
 // outcomeTail bounds how much of the audit log's end the turn grader reads: a turn's records, many times over.
 const outcomeTail = 4 << 20
@@ -91,72 +87,30 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 			earlier = append(earlier, d)
 		}
 	}
-	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet), or whose before check
-	// couldn't read the calls before it, belong to earlier turns: read those turns back from this one, each ending when
-	// the next began, until none is older. Past maxTurnsBack turns, the rest are given up.
-	for cur, n := start, 0; !cur.IsZero() && n < maxTurnsBack && slices.ContainsFunc(earlier, func(d auditRecord) bool {
-		return denyIn(d, time.Time{}, cur.Add(-time.Nanosecond))
-	}); n++ {
-		end := cur.Add(-time.Nanosecond)
-		prev, prevStart, err := turns.TurnCalls(end)
-		if err != nil {
-			settle = false // that turn can't be read now: a later Stop reads back again
-			break
-		}
-		if !prevStart.Before(cur) {
-			break // no turn before this one
-		}
-		if len(prev) == 0 {
-			// No calls: an interrupt marker reads as a prompt, so the turn before it was interrupted. Its blocks
-			// stay ungraded (Claude Code fires no Stop for it), as do older ones.
-			break
-		}
-		cur = prevStart
-		var mine []auditRecord
-		for _, d := range all {
-			if denyIn(d, prevStart, end) {
-				mine = append(mine, d)
+	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet) belong to the turn before
+	// this one: read that turn, which ended when this one began.
+	if len(earlier) > 0 && !start.IsZero() {
+		if prev, prevStart, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
+			var mine []auditRecord
+			for _, d := range all {
+				if denyIn(d, prevStart, start.Add(-time.Nanosecond)) {
+					mine = append(mine, d)
+				}
 			}
+			gradeCalls(cwd, ev, prev, mine, allows, graded)
 		}
-		// Graded once more, unless the calls before that turn couldn't be read: then a later Stop tries again, as a
-		// before check graded without them would fail for a call it can't see.
-		read := priorCalls(turns, prevStart)
-		prior := func() ([]outcome.Call, error) {
-			calls, err := read()
-			if err != nil {
-				settle = false
-			}
-			return calls, err
-		}
-		gradeCalls(cwd, ev, prev, prior, mine, allows, graded)
 	}
 	if len(denies) == 0 {
 		return
 	}
-	if !gradeCalls(cwd, ev, calls, priorCalls(turns, start), denies, allows, graded) {
+	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
 		settle = false
 	}
 }
 
-// priorCalls reads the session's calls in the outcome.Lookback before its turn began at start, once, the first time a
-// before check that failed on the turn alone asks: most blocks have none, and then the log isn't read at all.
-func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, error) {
-	var calls []outcome.Call
-	var err error
-	read := start.IsZero()
-	return func() ([]outcome.Call, error) {
-		if !read {
-			read = true
-			calls, err = turns.CallsBetween(start.Add(-outcome.Lookback), start)
-		}
-		return calls, err
-	}
-}
-
-// gradeCalls grades each deny against the calls of its turn and appends the outcome records; prior reads the calls
-// before the turn, for before checks. It reports false when a deny's call isn't in the calls (another agent's turn, or
-// the log isn't flushed), or its before checks can't read the calls before the turn: that deny is left ungraded.
-func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([]outcome.Call, error), denies, allows []auditRecord, graded map[string]int) bool {
+// gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
+// deny's call isn't in the calls (another agent's turn, or the log isn't flushed): that deny is left ungraded.
+func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
 	complete := true
 	rules := map[string]*rule.Rule{}
 	for _, r := range gate.Collect(cwd).Rules {
@@ -201,18 +155,7 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}
-		res := outcome.Grade(r, nil, calls, i, applied)
-		if beforeFailed(r, res.Checks) {
-			// Only a before check that failed on the turn alone needs the calls before it: most blocks never read them.
-			before, perr := prior()
-			if perr != nil {
-				complete = false // graded with no history, the check would fail for a call it can't see
-				continue
-			}
-			if len(before) > 0 {
-				res = outcome.Grade(r, before, calls, i, applied)
-			}
-		}
+		res := outcome.Grade(r, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {
@@ -237,14 +180,6 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 		gate.LogOutcome(rec)
 	}
 	return complete
-}
-
-// beforeFailed reports whether one of r's before checks was graded and failed: only those read the calls before the turn.
-func beforeFailed(r *rule.Rule, checks map[string]bool) bool {
-	return slices.ContainsFunc(r.Expect, func(e rule.Expect) bool {
-		pass, graded := checks[e.ID]
-		return e.When == rule.ExpectBefore && graded && !pass
-	})
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

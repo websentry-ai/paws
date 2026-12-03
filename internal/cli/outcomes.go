@@ -481,7 +481,8 @@ const (
 	catchUpTail     = 1 << 20
 	catchUpWindow   = 7 * 24 * time.Hour
 	catchUpSessions = 3
-	catchUpTries    = 2 // a grader holds the lock under a second; a cut-off one's goes stale and is taken over
+	catchUpTries    = 2         // a grader holds the lock under a second; a cut-off one's goes stale and is taken over
+	catchUpGiveUp   = time.Hour // a turn still not gradable this long after it ended never will be (its log is gone)
 )
 
 // turnEndFields are the turn_end record's fields beyond the session: when the Stop hook started, the agent's working
@@ -502,27 +503,30 @@ type turnEndRecord struct {
 	TurnRef map[string]string `json:"turn_ref"`
 }
 
-// catchUpGrades grades each recent session's last finished turn whose Stop hook didn't: a turn_end after its denies,
-// none graded since. A turn graded already, or settled by a later Stop, is left alone.
+// catchUpGrades grades the turns whose Stop hook didn't, session by session (oldest first, so a backlog drains). It walks a session's
+// turn_ends forward from its graded mark, oldest first: a turn with no deny left ungraded is passed, one it grades in
+// full is passed, and the first it can't (the log not flushed, the lock busy) stops that session, to be tried again
+// later. A turn still not gradable an hour after it ended is passed with no outcome: its log is gone. At most
+// catchUpSessions sessions are graded a run; passing a turn with nothing to grade, or giving one up, costs no slot.
 func catchUpGrades() {
 	log := gate.AuditPath()
 	if log == "" {
 		return
 	}
 	type session struct {
-		end    turnEndRecord
-		at     time.Time
+		ends   []turnEndRecord
+		ats    []time.Time
 		denies []auditRecord
-		graded map[string]int
 	}
 	sessions := map[string]*session{}
 	get := func(id string) *session {
 		if sessions[id] == nil {
-			sessions[id] = &session{graded: map[string]int{}}
+			sessions[id] = &session{}
 		}
 		return sessions[id]
 	}
-	since := time.Now().Add(-catchUpWindow)
+	now := time.Now()
+	since := now.Add(-catchUpWindow)
 	// The log may have rotated between a deny and its turn_end: the rotated file's end first, then the live one.
 	read := func(line []byte) {
 		var rec turnEndRecord
@@ -531,16 +535,10 @@ func catchUpGrades() {
 		}
 		switch {
 		case rec.Event == "turn_end" && len(rec.TurnRef) > 0:
-			at, err := time.Parse(time.RFC3339Nano, rec.At)
-			if err != nil || at.Before(since) {
-				return
+			if at, err := time.Parse(time.RFC3339Nano, rec.At); err == nil && !at.Before(since) {
+				s := get(rec.Session)
+				s.ends, s.ats = append(s.ends, rec), append(s.ats, at)
 			}
-			if s := get(rec.Session); at.After(s.at) {
-				s.end, s.at = rec, at
-			}
-		case rec.Event == "outcome":
-			r := rec.auditRecord
-			get(rec.Session).graded[denyKey(r.Source, r.Rule, r.AgentID, blockedWhen(r.BlockedExact, r.BlockedAt))]++
 		case rec.Verdict == "deny" && rec.Rule != "":
 			s := get(rec.Session)
 			s.denies = append(s.denies, rec.auditRecord)
@@ -549,44 +547,72 @@ func catchUpGrades() {
 	for _, path := range []string{log + ".1", log} {
 		tailLines(path, catchUpTail, read)
 	}
-	ids := make([]string, 0, len(sessions))
+	var ids []string
 	for id, s := range sessions {
-		if !s.at.IsZero() {
+		if len(s.ends) > 0 {
 			ids = append(ids, id)
 		}
 	}
-	slices.SortFunc(ids, func(a, b string) int { return sessions[b].at.Compare(sessions[a].at) })
-	done := 0
+	newest := func(id string) time.Time { return slices.MaxFunc(sessions[id].ats, time.Time.Compare) }
+	slices.SortFunc(ids, func(a, b string) int { return newest(a).Compare(newest(b)) })
+	graded := 0
 	for _, id := range ids {
-		if done == catchUpSessions {
+		if graded == catchUpSessions {
 			return
 		}
 		s := sessions[id]
-		settled := gradedThrough(id)
-		if !settled.Before(s.at) {
-			continue // that turn's Stop, or a later one, settled it
+		order := make([]int, len(s.ends))
+		for i := range order {
+			order[i] = i
 		}
-		var due []auditRecord
-		for _, d := range s.denies {
-			if denyIn(d, settled, s.at) {
-				due = append(due, d)
+		slices.SortFunc(order, func(a, b int) int { return s.ats[a].Compare(s.ats[b]) })
+		used := false // a slot: a turn graded, or one young enough to wait for
+		for _, i := range order {
+			end, at := s.ends[i], s.ats[i]
+			mark := gradedThrough(id)
+			if !mark.Before(at) {
+				continue // passed already
 			}
+			if !denyLeft(id, s.denies, mark, at) {
+				markGraded(id, at)
+				continue
+			}
+			if a := harness.Find(adapters, cmp.Or(end.Agent, end.Harness)); a != nil {
+				gradeTurnWith(a.TurnsAt(id, end.TurnRef), gate.Event{Agent: a.Name(), Session: id, Cwd: end.Cwd}, end.Cwd, at, catchUpTries)
+			}
+			// Settled when no deny of the turn is left without an outcome, whatever the grader said: a transcript that
+			// ends before the deny reads as a turn with nothing to grade.
+			switch {
+			case !denyLeft(id, s.denies, mark, at):
+				used = true
+				markGraded(id, at)
+				continue
+			case now.Sub(at) > catchUpGiveUp: // never gradable: passed with no outcome, and no slot
+				markGraded(id, at)
+				continue
+			}
+			used = true
+			break
 		}
-		if !ungraded(due, s.graded) {
-			continue
+		if used {
+			graded++
 		}
-		a := harness.Find(adapters, cmp.Or(s.end.Agent, s.end.Harness))
-		if a == nil {
-			continue
-		}
-		ev := gate.Event{Agent: a.Name(), Session: id, Cwd: s.end.Cwd}
-		// Settled: marked through the turn_end, so a deny it graded or can never grade isn't read again. Not settled (the
-		// transcript not flushed, a deny's call not found, the lock busy): left eligible, for the next catch-up or Stop.
-		if gradeTurnWith(a.TurnsAt(id, s.end.TurnRef), ev, s.end.Cwd, s.at, catchUpTries) {
-			markGraded(id, s.at)
-		}
-		done++
 	}
+}
+
+// denyLeft reports whether any of a session's denies from since to until has no outcome record yet.
+func denyLeft(session string, denies []auditRecord, since, until time.Time) bool {
+	var due []auditRecord
+	for _, d := range denies {
+		if denyIn(d, since, until) {
+			due = append(due, d)
+		}
+	}
+	if len(due) == 0 {
+		return false
+	}
+	_, _, graded := turnDenies(session, since, until)
+	return ungraded(due, graded)
 }
 
 // tailLines calls fn with each whole line of the last max bytes of path.

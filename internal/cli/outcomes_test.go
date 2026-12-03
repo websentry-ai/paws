@@ -1176,14 +1176,80 @@ func blockedTurn(t *testing.T, home, cwd, session string) (stop map[string]any) 
 // turn_end record is logged, nothing is graded.
 func cutOffStop(t *testing.T, stop map[string]any) {
 	t.Helper()
+	// A moment after the turn (blockedTurn's log ends 15 s ago), so a next turn can come after it.
+	cutOffStopAt(t, stop, time.Now().Add(-10*time.Second))
+}
+
+// cutOffStopAt is cutOffStop for a Stop hook that started at at.
+func cutOffStopAt(t *testing.T, stop map[string]any, at time.Time) {
+	t.Helper()
 	data, _ := json.Marshal(stop)
 	a := harness.Pick(adapters, "", data)
 	h, err := a.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A moment after the turn (blockedTurn's log ends 15 s ago), so a next turn can come after it.
-	gate.LogTelemetry("turn_end", h.Calls[0], turnEndFields(a, h, time.Now().Add(-10*time.Second)))
+	gate.LogTelemetry("turn_end", h.Calls[0], turnEndFields(a, h, at))
+}
+
+// setDenyAt moves the n-th deny in the audit log (0 first) to at, as if paws denied the call then.
+func setDenyAt(t *testing.T, home string, n int, at time.Time) {
+	t.Helper()
+	path := filepath.Join(home, "audit.log")
+	data, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for i, seen := 0, 0; i < len(lines); i++ {
+		var rec map[string]any
+		if json.Unmarshal([]byte(lines[i]), &rec) != nil || rec["verdict"] != "deny" {
+			continue
+		}
+		if seen == n {
+			rec["ts"], rec["at"] = at.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339Nano)
+			b, _ := json.Marshal(rec)
+			lines[i] = string(b)
+		}
+		seen++
+	}
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+// twoBlockedTurns is a session with two finished turns, each with paws's deny of `rm -rf build`, then the listing
+// and the retry: turn A from 60 s ago, turn B from 40 s ago. Both Stops were cut off. a and b are the transcripts
+// their turn_end records name; full holds both turns, as the session's log does once flushed.
+func twoBlockedTurns(t *testing.T, home, cwd, session, a, b string) (full []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	for range 2 {
+		in := map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "transcript_path": filepath.Join(dir, "none.jsonl"),
+			"cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}}
+		if out := runGate(t, in); !strings.Contains(out, `"deny"`) {
+			t.Fatalf("the rule didn't deny: %s", out)
+		}
+	}
+	calls := []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{
+		{"rm -rf build", "PreToolUse:Bash hook error: paws (rm-gate): load coreutils first", true},
+		{"ls build", "a.o b.o", false},
+		{"rm -rf build", "", false},
+	}
+	now := time.Now()
+	turnA, turnB := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	transcriptLines(t, turnA, now.Add(-60*time.Second), calls)
+	transcriptLines(t, turnB, now.Add(-40*time.Second), calls)
+	ra, _ := os.ReadFile(turnA)
+	rb, _ := os.ReadFile(turnB)
+	full = append(ra, rb...)
+	setDenyAt(t, home, 0, now.Add(-58900*time.Millisecond)) // just after each turn's first call
+	setDenyAt(t, home, 1, now.Add(-38900*time.Millisecond))
+	stop := func(path string) map[string]any {
+		return map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": path, "cwd": cwd}
+	}
+	cutOffStopAt(t, stop(a), now.Add(-50*time.Second))
+	cutOffStopAt(t, stop(b), now.Add(-30*time.Second))
+	return full
 }
 
 // A turn whose Stop hook was cut off is graded at the next session start, and at the next portal round (whose upload
@@ -1245,7 +1311,7 @@ func TestCatchUpGradesATurnOnce(t *testing.T) {
 	}
 }
 
-// A backlog is graded a few sessions per run, newest first, so one session start never pays for all of it.
+// A backlog is graded a few sessions per run, oldest first, so one run never pays for all of it.
 func TestCatchUpIsBounded(t *testing.T) {
 	home, _ := syncEnv(t)
 	cwd, _ := os.Getwd()
@@ -1304,5 +1370,78 @@ func TestCatchUpReadsTheRotatedLog(t *testing.T) {
 	catchUpGrades()
 	if got := outcomesIn(t, home); len(got) != 1 {
 		t.Errorf("outcomes %v; want the turn graded across the rotation", got)
+	}
+}
+
+// Catch-up walks a session's turns in order from its graded mark: every cut-off turn is graded, and the first it
+// can't read stops the session there (nothing after it is graded or passed) until it can.
+func TestCatchUpWalksASessionsTurnsInOrder(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	full := twoBlockedTurns(t, home, cwd, "sess-two", a, b)
+	os.WriteFile(b, full, 0o600) // turn B's log is there, turn A's isn't yet
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("graded past a turn it couldn't read: %v", got)
+	}
+	os.WriteFile(a, full, 0o600)
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 2 {
+		t.Errorf("outcomes %v; want both turns graded, in one run", got)
+	}
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 2 {
+		t.Errorf("a second run graded again: %v", got)
+	}
+}
+
+// A transcript that ends before the turn's deny (not flushed yet) reads as a turn with nothing to grade: catch-up
+// doesn't take that as settled, and grades the turn once the log has it.
+func TestCatchUpWaitsForATranscriptThatEndsBeforeTheDeny(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	full := twoBlockedTurns(t, home, cwd, "sess-short", path, path)
+	turnA := full[:len(full)/2] // only turn A is in the log so far
+	os.WriteFile(path, turnA, 0o600)
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Fatalf("outcomes %v; want turn A graded and turn B left for later", got)
+	}
+	if mark := gradedThrough("sess-short"); !mark.Before(time.Now().Add(-31 * time.Second)) {
+		t.Errorf("the mark %v passed turn B, which wasn't graded", mark)
+	}
+	os.WriteFile(path, full, 0o600)
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 2 {
+		t.Errorf("outcomes %v; want turn B graded once its log landed", got)
+	}
+}
+
+// A turn still not gradable an hour after it ended (its log is gone) is passed with no outcome, and it takes none of
+// the run's slots: the newer sessions after it are still graded in the same run.
+func TestCatchUpGivesUpOnAnOldUngradableTurn(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	old := blockedTurn(t, home, cwd, "sess-gone")
+	setDenyAt(t, home, 0, time.Now().Add(-2*time.Hour))
+	os.Remove(old["transcript_path"].(string))
+	cutOffStopAt(t, old, time.Now().Add(-2*time.Hour+10*time.Second))
+	for i := 0; i < catchUpSessions; i++ {
+		cutOffStop(t, blockedTurn(t, home, cwd, fmt.Sprintf("sess-%d", i)))
+		setDenyAt(t, home, 0, time.Now().Add(-2*time.Hour)) // blockedTurn moved every deny; put the old one back
+	}
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != catchUpSessions {
+		t.Errorf("one run graded %d turns, want the %d new ones", len(got), catchUpSessions)
+	}
+	if mark := gradedThrough("sess-gone"); mark.IsZero() {
+		t.Error("the old ungradable turn should be passed")
 	}
 }

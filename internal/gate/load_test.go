@@ -9,7 +9,7 @@ import (
 
 func TestPawsDirsStopsAtRepoRoot(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
 	root := t.TempDir()
 	mustMkdir(t, filepath.Join(root, ".paws")) // above the repo — must be ignored
@@ -34,7 +34,7 @@ func TestPawsDirsStopsAtRepoRoot(t *testing.T) {
 // Outside a repo (and outside $HOME), the walk must not ascend past cwd — no trusting shared parents like /tmp.
 func TestPawsDirsOutsideRepoStopsAtCwd(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
 	shared := t.TempDir()
 	mustMkdir(t, filepath.Join(shared, ".paws"))
@@ -49,7 +49,7 @@ func TestPawsDirsOutsideRepoStopsAtCwd(t *testing.T) {
 
 func TestPawsDirsIncludesHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	mustMkdir(t, filepath.Join(home, ".paws"))
 
 	repo := filepath.Join(t.TempDir(), "repo")
@@ -97,7 +97,7 @@ func TestLoadDirFollowsSymlinkedRoot(t *testing.T) {
 
 func TestCollectMergesAllScopes(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	mustMkdir(t, filepath.Join(home, ".paws"))
 	mustWrite(t, filepath.Join(home, ".paws", "home.md"), skillRule("home"))
 
@@ -115,7 +115,7 @@ func TestCollectMergesAllScopes(t *testing.T) {
 }
 
 func TestPawsDirsHonorsPawsHome(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	custom := filepath.Join(t.TempDir(), "paws-home")
 	mustMkdir(t, custom)
 	t.Setenv("PAWS_HOME", custom)
@@ -131,7 +131,7 @@ func TestPawsDirsHonorsPawsHome(t *testing.T) {
 
 func TestPawsHomeReplacesHomeOutsideRepo(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	mustMkdir(t, filepath.Join(home, ".paws"))
 	custom := filepath.Join(t.TempDir(), "paws-home")
 	mustMkdir(t, custom)
@@ -148,7 +148,7 @@ func TestPawsHomeReplacesHomeOutsideRepo(t *testing.T) {
 
 func TestRelativePawsHomeIgnored(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", "relative/paws")
 	if got, want := UserDir(), filepath.Join(home, ".paws"); got != want {
 		t.Errorf("relative PAWS_HOME should fall back to %s, got %s", want, got)
@@ -156,7 +156,7 @@ func TestRelativePawsHomeIgnored(t *testing.T) {
 }
 
 func TestLoadSkipsSkillsDigestsAndReadmes(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	dir := filepath.Join(t.TempDir(), ".paws")
 	for path, body := range map[string]string{
 		"aws/s3.md":                  skillRule("s3"),
@@ -192,7 +192,7 @@ func TestLoadDirWarnsOnUnknownKeys(t *testing.T) {
 
 // A previous login's portal rules, set aside in PAWS_HOME while login swaps them out, are never loaded.
 func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	home := filepath.Join(t.TempDir(), "paws-home")
 	t.Setenv("PAWS_HOME", home)
 	mustMkdir(t, filepath.Join(home, "portal"))

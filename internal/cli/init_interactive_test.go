@@ -13,7 +13,7 @@ import (
 func askEnv(t *testing.T, input string, raw bool) (home, repo string) {
 	t.Helper()
 	home = t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))

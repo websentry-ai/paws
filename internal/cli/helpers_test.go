@@ -74,3 +74,10 @@ func withStdin(t *testing.T, input string) {
 	os.Stdin = r
 	t.Cleanup(func() { os.Stdin = old; r.Close() })
 }
+
+// setHome makes dir the home folder until the test ends: HOME, and USERPROFILE, which os.UserHomeDir reads on Windows.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}

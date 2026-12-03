@@ -65,7 +65,7 @@ func TestRequireSkillUnlocksOnSkillLoad(t *testing.T) {
 
 func TestRequireSkillReasonTellsAgentToRetry(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
 	dryRun(t)
 
@@ -80,7 +80,7 @@ func TestRequireSkillReasonTellsAgentToRetry(t *testing.T) {
 
 func TestRequireSkillReasonMergesMissingSkills(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
 	dryRun(t)
 
@@ -102,7 +102,7 @@ func TestRequireSkillReasonMergesMissingSkills(t *testing.T) {
 
 func TestRequireSkillOnSessionStartAddsContext(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
 	dryRun(t)
 

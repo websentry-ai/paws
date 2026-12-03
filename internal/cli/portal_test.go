@@ -26,7 +26,7 @@ import (
 func portalEnv(t *testing.T, h http.Handler) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "paws-home")
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "") // skills install under the temp HOME, never a real config dir
 	t.Setenv("PAWS_HOME", home)
 	t.Setenv("PAWS_SYNC_INTERVAL", "")

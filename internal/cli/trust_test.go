@@ -33,7 +33,7 @@ func trustRulesAt(t *testing.T, path string) {
 func hostileRepo(t *testing.T) (home, repo string) {
 	t.Helper()
 	home = t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))

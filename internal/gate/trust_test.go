@@ -27,7 +27,7 @@ func trust(t *testing.T, roots ...string) {
 // its .paws and one in a sub-folder's .paws.
 func trustEnv(t *testing.T) (repo string) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	mustMkdir(t, UserDir())
 	mustWrite(t, filepath.Join(UserDir(), "mine.md"), skillRule("mine"))
@@ -106,7 +106,7 @@ func TestTrustFollowsTheRealPath(t *testing.T) {
 
 // Outside a git repo, trust is keyed on the folder holding the .paws.
 func TestTrustRootOutsideARepo(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	work := filepath.Join(t.TempDir(), "work")
 	mustMkdir(t, filepath.Join(work, ".paws"))
@@ -191,7 +191,7 @@ func TestNodeModulesNeverLoadsInAnyBranch(t *testing.T) {
 
 // A home folder that is a git repo (dotfiles) is no repo for trust: a folder under it with a .paws is its own root.
 func TestHomeRepoIsNoRepo(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	home := os.Getenv("HOME")
 	mustMkdir(t, filepath.Join(home, ".git"))
@@ -252,7 +252,7 @@ func TestRootRulesStopsAtNestedRepos(t *testing.T) {
 // Every symlink shape (and a .paws inside a .paws), run through RootRules (does trusting the outer repo list the rule?) and Collect (does the rule
 // load once the outer repo is trusted?): the two always agree, so a trust never turns on a rule it didn't show.
 func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	repo := filepath.Join(t.TempDir(), "repo")
 	outside := filepath.Join(t.TempDir(), "outside") // no repo around it

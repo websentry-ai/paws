@@ -152,6 +152,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// setHome makes dir the home folder until the test ends: HOME, and USERPROFILE, which os.UserHomeDir reads on Windows.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 // mustWrite writes data to path, making its folder first.
 func mustWrite(t *testing.T, path, data string) {
 	t.Helper()
@@ -167,7 +174,7 @@ func mustWrite(t *testing.T, path, data string) {
 func ledgerEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("PAWS_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	ledgerCache = map[string][]record{}
 	old := gate.SkillRoots
 	gate.SkillRoots = func(cwd string) ([]string, []string) { return Adapter{}.SkillDirs(cwd), nil }
@@ -523,7 +530,7 @@ func TestShellPatchAliasAndCdDashDash(t *testing.T) {
 
 // A bare cd goes home.
 func TestShellPatchAfterBareCd(t *testing.T) {
-	t.Setenv("HOME", "/home/u")
+	setHome(t, "/home/u")
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
 		"command": "cd && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch\nEOF"}}))
 	if !gated(h.Calls, "/home/u/notes.md") {

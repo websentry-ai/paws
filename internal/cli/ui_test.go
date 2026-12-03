@@ -107,7 +107,7 @@ func TestListenUIDefaultPortFallsBack(t *testing.T) {
 // In $HOME outside a repo the project and user targets are both ~/.paws: list each pack once.
 func TestInstalledViewListsHomePacksOnce(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Chdir(home)

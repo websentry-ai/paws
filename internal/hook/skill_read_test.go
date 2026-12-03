@@ -13,7 +13,7 @@ import (
 // A read of a skill's SKILL.md answers a deny the way the Skill tool does: it is neither the retry of a catch-all
 // Bash rule nor another route.
 func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	md := filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git", "SKILL.md")
 	writeLog(t, md, "# git")

@@ -114,7 +114,7 @@ func TestCodexPatchMatchesFileRules(t *testing.T) {
 
 func TestCodexInitUninstallAndSkill(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	repo := enterRepo(t, filepath.Join(home, "repo"))
@@ -219,7 +219,7 @@ func TestScanRefusesCodex(t *testing.T) {
 // to install it, and init and uninstall still know the entry as paws's.
 func TestCodexProjectHookIsGuarded(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	bin := filepath.Join(home, "bin")
@@ -258,7 +258,7 @@ func TestPortalSkillInACodexFolderIsInstalled(t *testing.T) {
 // The full uninstall takes out the Codex hook and the skill copies paws made for Codex too.
 func TestFullUninstallRemovesCodex(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
@@ -285,7 +285,7 @@ func TestFullUninstallRemovesCodex(t *testing.T) {
 // paws skill fails when another harness's copy can't be written, after installing its own.
 func TestSkillReportsAFailedCodexCopy(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))

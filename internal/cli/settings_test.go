@@ -391,7 +391,7 @@ func TestInitGuardsOnlyTheUnboundPawsOnPathCommand(t *testing.T) {
 		t.Skip("no guard on this OS")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PATH", "") // off PATH: init copies the binary and registers "$HOME/.paws/bin/paws" gate

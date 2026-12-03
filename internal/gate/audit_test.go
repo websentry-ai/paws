@@ -11,7 +11,7 @@ import (
 
 func TestLogAuditWritesJSONL(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
 	r := mustRule(t, skillRule("audited"))
 	logAudit(Event{Agent: "claude-code", Tool: "Bash", Target: "ls"}, r, outcome{verdict: Allow, fired: true})
@@ -29,7 +29,7 @@ func TestLogAuditWritesJSONL(t *testing.T) {
 func TestLogAuditDryRunWritesNothing(t *testing.T) {
 	dryRun(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
 	r := mustRule(t, skillRule("audited"))
 	logAudit(Event{}, r, outcome{verdict: Allow, fired: true})
@@ -41,7 +41,7 @@ func TestLogAuditDryRunWritesNothing(t *testing.T) {
 
 func TestDecideLogsADeny(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
 	r := mustRule(t, skillRule("a"))
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "ls", Agent: "claude-code"}
@@ -55,7 +55,7 @@ func TestDecideLogsADeny(t *testing.T) {
 }
 
 func TestLogAuditHonorsPawsHome(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	custom := filepath.Join(t.TempDir(), "paws-home")
 	t.Setenv("PAWS_HOME", custom)
 
@@ -69,7 +69,7 @@ func TestLogAuditHonorsPawsHome(t *testing.T) {
 
 func TestAuditMarksContextAdded(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	r := mustRule(t, "---\nname: s\nevent: session-start\naction:\n  type: require-skill\n  skill: k\n---\n")
 	Decide(Event{Kind: rule.KindSession, Target: "startup"}, []*rule.Rule{r})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
@@ -80,7 +80,7 @@ func TestAuditMarksContextAdded(t *testing.T) {
 
 func TestLogTelemetryIsCountOnly(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	LogTelemetry("tool_result", Event{Agent: "claude-code", Session: "s1", Target: "rm -rf /secret"}, map[string]any{"tool": "Bash"})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
 	line := string(data)
@@ -94,7 +94,7 @@ func TestLogTelemetryIsCountOnly(t *testing.T) {
 
 func TestAuditRotates(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	old := maxAuditBytes
 	maxAuditBytes = 100
 	defer func() { maxAuditBytes = old }()
@@ -112,7 +112,7 @@ func TestAuditRotates(t *testing.T) {
 
 func TestAuditCapsTarget(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	r := mustRule(t, skillRule("a"))
 	logAudit(Event{Tool: "Bash", Target: strings.Repeat("x", 10000)}, r, outcome{verdict: Allow, fired: true})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
@@ -123,7 +123,7 @@ func TestAuditCapsTarget(t *testing.T) {
 
 func TestRotationSkipsWhenAnotherProcessRotated(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	old := maxAuditBytes
 	maxAuditBytes = 10
 	defer func() { maxAuditBytes = old }()

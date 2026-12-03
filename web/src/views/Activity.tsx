@@ -2,9 +2,9 @@ import type { Load } from "../api";
 import type { StatsResponse } from "../types";
 import { Empty, Loaded } from "../ui";
 
-export function Activity({ load }: { load: Load<StatsResponse> }) {
+export function Activity({ stats }: { stats: Load<StatsResponse> }) {
   return (
-    <Loaded load={load}>
+    <Loaded load={stats}>
       {({ stats: s }) => {
         const rules = s.rules ?? [];
         const dormant = s.dormant ?? [];

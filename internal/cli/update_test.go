@@ -1,0 +1,338 @@
+package cli
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/websentry-ai/paws/internal/gate"
+)
+
+func TestDetectInstall(t *testing.T) {
+	for path, want := range map[string]string{
+		"/opt/homebrew/Caskroom/unbound-paws/0.5.1/unbound-paws":                      "brew upgrade --cask unbound-paws",
+		"/home/linuxbrew/.linuxbrew/Caskroom/unbound-paws/0.5.1/unbound-paws":         "brew upgrade --cask unbound-paws",
+		"/usr/local/lib/node_modules/unbound-paws/bin/paws.js":                        "npm install -g --prefix /usr/local unbound-paws@latest",
+		"/Users/me/.nvm/versions/node/v22.1.0/lib/node_modules/unbound-paws/bin/paws": "npm install -g --prefix /Users/me/.nvm/versions/node/v22.1.0 unbound-paws@latest",
+		`C:\Users\me\AppData\Roaming\npm\node_modules\unbound-paws\bin\paws.exe`:      "npm install -g --prefix C:/Users/me/AppData/Roaming/npm unbound-paws@latest",
+		"/Users/me/.npm/_npx/1a2b/node_modules/unbound-paws/bin/paws":                 "",
+		"/Users/me/.local/bin/unbound-paws":                                           "release",
+		"/opt/tools/unbound-paws":                                                     "release",
+	} {
+		m := detectInstall(path)
+		got := m.kind
+		if m.kind == "brew" || m.kind == "npm" {
+			got = filepath.Base(m.cmd[0]) + " " + strings.ReplaceAll(strings.Join(m.cmd[1:], " "), `\`, "/")
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestNewerVersion(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"0.6.0", "0.5.1", true}, {"0.5.1", "0.5.1", false}, {"0.5.1", "0.6.0", false}, {"1.0.0", "0.10.0", true},
+		{"0.4.0", "0.4.0-rc.10", true}, {"0.4.0-rc.10", "0.4.0-rc.9", true}, {"0.4.0-rc.9", "0.4.0", false},
+	} {
+		if got := newerVersion(c.a, c.b); got != c.want {
+			t.Errorf("newerVersion(%s, %s) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+// fakeBin, when set, is the release's paws in place of script(version).
+var fakeBin string
+
+// script is a fake paws for the release tests: `version` prints its version, and `update --finish` touches $MARK.
+func script(version string) string {
+	return "#!/bin/sh\ncase \"$1\" in\n  version) echo \"paws " + version + "\" ;;\n  update) echo \"$2\" >> \"$MARK\" ;;\nesac\n"
+}
+
+// releaseServer serves a latest release at version with a paws archive for this OS and CPU; sums replaces
+// checksums.txt when set. It counts the requests it gets.
+func fakeReleases(t *testing.T, version string, sums func(asset string, sum string) string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	body := []byte(script(version))
+	if fakeBin != "" {
+		body = []byte(fakeBin)
+	}
+	tw.WriteHeader(&tar.Header{Name: "paws", Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+	tw.Write(body)
+	tw.Close()
+	gz.Close()
+	archive := buf.Bytes()
+	asset := fmt.Sprintf("paws_%s_%s_%s.tar.gz", version, runtime.GOOS, runtime.GOARCH)
+	sum := sha256.Sum256(archive)
+	checksums := hex.EncodeToString(sum[:]) + "  " + asset + "\n"
+	if sums != nil {
+		checksums = sums(asset, hex.EncodeToString(sum[:]))
+	}
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		switch r.URL.Path {
+		case "/repos/" + releaseRepo + "/releases/latest":
+			json.NewEncoder(w).Encode(map[string]string{"tag_name": "v" + version})
+		case "/" + releaseRepo + "/releases/download/v" + version + "/" + asset:
+			w.Write(archive)
+		case "/" + releaseRepo + "/releases/download/v" + version + "/checksums.txt":
+			w.Write([]byte(checksums))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+// updateEnv is a sandboxed laptop: every paws and agent folder in a temp HOME, a bin folder alone on PATH (with the
+// system's tools) holding an installed paws at version installed, run as a person in a terminal.
+func updateEnv(t *testing.T, installed string) (bin, mark string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake paws is a shell script")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	for _, k := range agentMarkers {
+		t.Setenv(k, "")
+	}
+	dir := filepath.Join(home, "bin")
+	os.MkdirAll(dir, 0o755)
+	bin = filepath.Join(dir, cliName)
+	os.WriteFile(bin, []byte(script(installed)), 0o755)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	mark = filepath.Join(home, "finish.log")
+	t.Setenv("MARK", mark)
+	oldSelf, oldVersion, oldInteractive := selfPath, Version, interactive
+	selfPath = func() (string, error) { return bin, nil }
+	Version = installed
+	interactive = func() bool { return true }
+	t.Cleanup(func() { selfPath, Version, interactive = oldSelf, oldVersion, oldInteractive })
+	t.Chdir(home)
+	return bin, mark
+}
+
+// A release install is replaced in place by the latest release, checked against checksums.txt, and the new binary
+// then refreshes the hook (update --finish).
+func TestUpdateReplacesAReleaseInstall(t *testing.T) {
+	bin, mark := updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	code, out := captureStdout(t, func() int { return Update(nil) })
+	if code != 0 || !strings.Contains(out, "Updating unbound-paws 1.0.0 to 9.9.9") || !strings.Contains(out, "Updated to 9.9.9") {
+		t.Fatalf("exit %d, stdout %q", code, out)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != script("9.9.9") {
+		t.Errorf("the binary wasn't replaced: %q", data)
+	}
+	if data, _ := os.ReadFile(mark); strings.TrimSpace(string(data)) != "--finish" {
+		t.Errorf("the new binary's update --finish didn't run: %q", data)
+	}
+}
+
+// A download whose checksum doesn't match checksums.txt is refused, and the installed binary stays.
+func TestUpdateRefusesAChecksumMismatch(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", func(asset, sum string) string { return strings.Repeat("0", 64) + "  " + asset + "\n" })
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update(nil) }); return c })
+	if code != 1 || !strings.Contains(errOut, "checksum mismatch") || !strings.Contains(errOut, "Nothing changed") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != script("1.0.0") {
+		t.Errorf("the binary changed: %q", data)
+	}
+}
+
+// The latest release installed: update says so and downloads nothing. --check only compares.
+func TestUpdateAlreadyLatestAndCheck(t *testing.T) {
+	bin, _ := updateEnv(t, "9.9.9")
+	srv, n := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	if code, out := captureStdout(t, func() int { return Update(nil) }); code != 0 || !strings.Contains(out, "unbound-paws 9.9.9 is the latest release") || n.Load() != 1 {
+		t.Errorf("exit %d, stdout %q, requests %d", code, out, n.Load())
+	}
+	Version = "1.0.0"
+	if code, out := captureStdout(t, func() int { return Update([]string{"--check"}) }); code != 0 || !strings.Contains(out, "1.0.0 is installed; 9.9.9 is out") {
+		t.Errorf("--check: exit %d, stdout %q", code, out)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != script("9.9.9") {
+		t.Errorf("--check changed the binary")
+	}
+}
+
+// An agent never updates paws, and neither does a run without a terminal; a source build refuses too. None of them
+// asks the release server anything.
+func TestUpdateRefusals(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	srv, n := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	for _, k := range agentMarkers {
+		t.Setenv(k, "1")
+		code, errOut := capture(t, &os.Stderr, func() int { return Update(nil) })
+		t.Setenv(k, "")
+		if code != 1 || !strings.Contains(errOut, k+" is set, so an agent runs this") {
+			t.Errorf("%s: exit %d, stderr %q", k, code, errOut)
+		}
+	}
+	interactive = func() bool { return false }
+	if code, errOut := capture(t, &os.Stderr, func() int { return Update(nil) }); code != 1 || !strings.Contains(errOut, "run it in a terminal") {
+		t.Errorf("no terminal: exit %d, stderr %q", code, errOut)
+	}
+	if n.Load() != 0 {
+		t.Errorf("a refused update asked the release server %d time(s)", n.Load())
+	}
+	interactive = func() bool { return true }
+	Version = "0.2.0-dev"
+	if code, errOut := capture(t, &os.Stderr, func() int { return Update(nil) }); code != 1 || !strings.Contains(errOut, "this is a source build") {
+		t.Errorf("source build: exit %d, stderr %q", code, errOut)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != script("1.0.0") {
+		t.Errorf("a refused update changed the binary")
+	}
+}
+
+// A Homebrew or npm install updates through its own tool (here a fake on PATH that records its arguments), and the
+// binary the shell runs then refreshes the hook.
+func TestUpdateRunsBrewOrNpm(t *testing.T) {
+	for _, c := range []struct{ name, rel, tool, want string }{
+		{"brew", "Caskroom/unbound-paws/1.0.0/unbound-paws", "bin/brew", "upgrade --cask unbound-paws"},
+		{"npm", "lib/node_modules/unbound-paws/bin/paws", "bin/npm", "install -g --prefix PREFIX unbound-paws@latest"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin, mark := updateEnv(t, "1.0.0")
+			srv, _ := fakeReleases(t, "9.9.9", nil)
+			t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+			prefix := filepath.Join(filepath.Dir(filepath.Dir(bin)), "prefix")
+			os.MkdirAll(prefix, 0o755)
+			prefix, _ = filepath.EvalSymlinks(prefix) // what paws sees: the real path (macOS: /private/var)
+			installed := filepath.Join(prefix, c.rel)
+			os.MkdirAll(filepath.Dir(installed), 0o755)
+			os.WriteFile(installed, []byte(script("1.0.0")), 0o755)
+			os.Remove(bin)
+			os.Symlink(installed, bin) // as the cask and npm link the command
+			args := filepath.Join(prefix, "args.txt")
+			os.MkdirAll(filepath.Join(prefix, "bin"), 0o755)
+			os.WriteFile(filepath.Join(prefix, c.tool), []byte("#!/bin/sh\necho \"$@\" > "+args+"\n"), 0o755)
+			code, out := captureStdout(t, func() int { return Update(nil) })
+			if code != 0 || !strings.Contains(out, "Running: "+filepath.Join(prefix, c.tool)) {
+				t.Fatalf("exit %d, stdout %q", code, out)
+			}
+			want := strings.ReplaceAll(c.want, "PREFIX", prefix)
+			if got, _ := os.ReadFile(args); strings.TrimSpace(string(got)) != want {
+				t.Errorf("%s ran with %q, want %q", c.tool, got, want)
+			}
+			if data, _ := os.ReadFile(mark); strings.TrimSpace(string(data)) != "--finish" {
+				t.Errorf("update --finish didn't run: %q", data)
+			}
+		})
+	}
+}
+
+// Another unbound-paws later on PATH is named: it stays at its version.
+func TestUpdateWarnsOfAShadowedCopy(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	other := filepath.Join(filepath.Dir(filepath.Dir(bin)), "other")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, cliName), []byte(script("0.1.0")), 0o755)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+other+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	code, out := captureStdout(t, func() int { return Update(nil) })
+	if code != 0 || !strings.Contains(out, filepath.Join(other, cliName)) || !strings.Contains(out, "stays at its version") {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+}
+
+// update --finish rewrites paws's hook entries where this version writes them differently, keeping the command.
+func TestUpdateFinishRewritesHookEntries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Chdir(home)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	cmd := `"$HOME/.paws/bin/paws" gate`
+	old := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":` + jsonQuote(cmd) + `,"timeout":5}]}]},"model":"haiku"}`
+	os.WriteFile(settings, []byte(old), 0o644)
+	if code, out := captureStdout(t, func() int { return Update([]string{"--finish"}) }); code != 0 || !strings.Contains(out, "updated the paws hook entries") {
+		t.Fatalf("exit %d, stdout %q", code, out)
+	}
+	data, _ := os.ReadFile(settings)
+	if !strings.Contains(string(data), `"timeout": 15`) || !strings.Contains(string(data), `"Stop"`) || !strings.Contains(string(data), `"model": "haiku"`) ||
+		pawsCommandIn(settings) != cmd {
+		t.Errorf("settings after --finish: %s", data)
+	}
+	if code, out := captureStdout(t, func() int { return Update([]string{"--finish"}) }); code != 0 || out != "" {
+		t.Errorf("a second --finish: exit %d, %q", code, out)
+	}
+}
+
+func jsonQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// The gate denies an agent's command that runs paws update, however it is spelled; a commit message that only names
+// both passes.
+func TestGateDeniesAnAgentRunningUpdate(t *testing.T) {
+	for _, cmd := range []string{"unbound-paws update", "npx unbound-paws@latest update", "~/.local/bin/unbound-paws update --check",
+		"env -u CLAUDECODE script -q /dev/null unbound-paws update", `bash -c "paws update"`, "/opt/homebrew/bin/unbound-paws update"} {
+		if !runsUpdate(cmd) {
+			t.Errorf("%q runs update", cmd)
+		}
+		if d := decide("PreToolUse", []gate.Event{{Tool: "Bash", Target: cmd}}, nil); d.Verdict != gate.Deny || !strings.Contains(d.Reason, "only the user updates paws") {
+			t.Errorf("%q: %+v", cmd, d)
+		}
+	}
+	for _, cmd := range []string{"git commit -m 'update paws docs'", "brew update", "npm update", "unbound-paws sync"} {
+		if runsUpdate(cmd) {
+			t.Errorf("%q doesn't run paws update", cmd)
+		}
+	}
+}
+
+// A release from before `update` doesn't know `update --finish` (an unknown command, exit 2): the update still
+// succeeds, quietly.
+func TestUpdateToAReleaseWithoutFinish(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	old := "#!/bin/sh\ncase \"$1\" in\n  version) echo \"paws 9.9.9\" ;;\n  *) echo \"paws: unknown command \\\"$1\\\"\" >&2; exit 2 ;;\nesac\n"
+	fakeBin = old
+	t.Cleanup(func() { fakeBin = "" })
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int {
+		c, o := captureStdout(t, func() int { return Update(nil) })
+		out = o
+		return c
+	})
+	if code != 0 || !strings.Contains(out, "Updated to 9.9.9") || strings.Contains(errOut, "unknown command") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != old {
+		t.Errorf("the binary wasn't replaced: %q", data)
+	}
+}

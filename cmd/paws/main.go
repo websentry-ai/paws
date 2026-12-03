@@ -70,6 +70,8 @@ func run(args []string) int {
 		return cli.Sync(args[1:])
 	case "scan":
 		return cli.Scan(args[1:])
+	case "update":
+		return cli.Update(args[1:])
 	case "version", "--version", "-v":
 		fmt.Println("paws " + version)
 		return 0
@@ -167,6 +169,9 @@ Usage:
   unbound-paws scan [--days 30|90] [--dry-run]           Count the tool calls of past Claude Code sessions against the catalog and send
                                                          the counts (never prompts, output, arguments or paths) so the portal can pick
                                                          skills; --dry-run prints exactly what would be sent.
+  unbound-paws update [--check]                          Update paws to the latest release, the way it was installed
+                                                         (Homebrew, npm or install.sh); --check only compares versions.
+                                                         Run it in your terminal: an agent can't update paws.
   unbound-paws version                                   Print version.
 
 Rules are .paws/**/*.md files; paws reads every .paws/ from the working

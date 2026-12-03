@@ -65,7 +65,7 @@ func TestHelpGoesToStdout(t *testing.T) {
 func TestEveryCommandTakesHelp(t *testing.T) {
 	home := sandbox(t)
 	for _, c := range []string{"gate", "init", "uninstall", "skill", "trust", "untrust", "explain", "add", "remove", "list", "search",
-		"ui", "login", "logout", "sync", "scan", "validate", "index", "pin"} {
+		"ui", "login", "logout", "sync", "scan", "validate", "index", "pin", "update"} {
 		for _, flag := range []string{"--help", "-h"} {
 			code, out, errOut := output(t, c, flag)
 			if code != 0 || !strings.Contains(out, "unbound-paws "+c) || !strings.HasPrefix(out, "Usage:\n") || errOut != "" {

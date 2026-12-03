@@ -436,6 +436,34 @@ var (
 	trustWord = regexp.MustCompile(`(?i)\b(?:un)?trust\b`)
 )
 
+// updateReason is the deny for an agent's command that runs paws update.
+const updateReason = "paws: only the user updates paws, since it gates the agent. Ask them to run `" + cliName + " update` in their terminal."
+
+// pawsUpdate is paws or unbound-paws as a command word, then update.
+var pawsUpdate = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?\s+['"]?update\b`)
+
+// runsUpdate reports whether a Bash command may run `paws update`: paws then update as words, or update after a paws
+// command (a path to it, npx with a version, env and the like) in the same command.
+func runsUpdate(command string) bool {
+	if pawsUpdate.MatchString(command) {
+		return true
+	}
+	for _, c := range rule.Commands(command) {
+		w := strings.Fields(c)
+		for i, x := range w {
+			if !runsPaws(x) {
+				continue
+			}
+			for _, y := range w[i+1:] {
+				if strings.Trim(y, `'"`) == "update" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // runsTrust reports whether a Bash command may run `paws trust` or `paws untrust`, however it is wrapped (env, script,
 // npx, a variable): any command with paws and trust as words, and any where trust follows a paws or unbound-paws
 // command (a path to it included). Broad on purpose: a command that only mentions both is denied too.

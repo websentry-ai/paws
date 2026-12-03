@@ -31,6 +31,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"export PASS", "export PASS=S3cretPass && ./deploy.sh", "S3cretPass", "./deploy.sh"},
 		{"export DB_PASSWORD", "export DB_PASSWORD=S3cretPass", "S3cretPass", "DB_PASSWORD="},
 		{"echo into --password-stdin", "echo S3cretDocker | docker login -u bot --password-stdin ghcr.io", "S3cretDocker", "--password-stdin ghcr.io"},
+		{"printf %s\\n into --password-stdin", `printf '%s\n' 'S3cretDocker' | docker login --password-stdin -u bot ghcr.io`, "S3cretDocker", "ghcr.io"},
 		{"printf into --password-stdin", "printf '%s' 'S3cretDocker' | podman login --password-stdin -u bot quay.io", "S3cretDocker", "quay.io"},
 		{"url password with @", "curl https://admin:p@ssw0rd123@host.example/api", "ssw0rd123", "@host.example/api"},
 		{"url password with /", "git clone https://oauth2:abc/def+ghi@gitlab.com/x.git", "def+ghi", "@gitlab.com/x.git"},

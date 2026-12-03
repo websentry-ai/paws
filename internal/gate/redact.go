@@ -65,7 +65,7 @@ var redactPatterns = []struct {
 	// value); a cookie file's name has no =.
 	{regexp.MustCompile(`(\bcurl\b[^|;&\n]*?\s(?:-b|--cookie)(?:=|\s+))(?:'[^'\n]*=[^'\n]*'|"[^"\n]*=[^"\n]*"|[^\s'"]*=[^\s'"]*)` + wordRest), "${1}***"},
 	// A password echoed into a --password-stdin login: echo pw | docker login --password-stdin.
-	{regexp.MustCompile(`(\b(?:echo|printf)\s+(?:-\w+\s+)*(?:'%s'\s+|"%s"\s+|%s\s+)?)` + val + `(\s*\|[^|;&\n]*--password-stdin)`), "${1}***${2}"},
+	{regexp.MustCompile(`(\b(?:echo|printf)\s+(?:-\w+\s+)*(?:'[^'\n]*%s[^'\n]*'\s+|"[^"\n]*%s[^"\n]*"\s+|[^\s'"]*%s[^\s'"]*\s+)?)` + val + `(\s*\|[^|;&\n]*--password-stdin)`), "${1}***${2}"},
 	{regexp.MustCompile(`(\bopenssl\b[^|;&\n]*?\s-k\s+)` + val), "${1}***"},
 	{regexp.MustCompile(`(\s-pass(?:in|out)?\s+pass:)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)(\bconfigure\s+set\s+[\w.-]*(?:secret|token|password|key)[\w.-]*\s+)` + val), "${1}***"},

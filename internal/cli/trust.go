@@ -505,16 +505,17 @@ func shellWrites(command string) (words []string, moves, parsed bool) {
 							words = append(words, v)
 						}
 					}
-				case "cp", "ln", "install", "rsync":
-					if ops := operands(args[1:]); len(ops) > 0 {
-						words = append(words, ops[len(ops)-1])
+				case "cp", "ln", "install", "rsync", "mv":
+					words = append(words, copyTargets(args[1:])...)
+					if filepath.Base(args[0]) == "mv" {
+						// Moving the list away empties it, as untrust would: the sources count too.
+						words = append(words, operands(args[1:])...)
 					}
-				case "mv", "rm", "unlink", "shred":
-					// Moving the list away or deleting it empties it, as untrust would: every operand counts.
+				case "rm", "unlink", "shred":
 					words = append(words, operands(args[1:])...)
 				case "sh", "bash", "zsh", "dash", "ksh":
 					for i, a := range args[:len(args)-1] {
-						if a == "-c" && depth < 4 {
+						if i > 0 && len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'c') && depth < 4 { // -c, -lc, -ec
 							if nested, err := syntax.NewParser().Parse(strings.NewReader(args[i+1]), ""); err == nil {
 								visit(nested, depth+1)
 							}
@@ -564,6 +565,38 @@ func unwrap(args []string) []string {
 		}
 	}
 	return args
+}
+
+// copyTargets are the paths a cp, mv, ln, install or rsync writes: the destination, and when it is a folder (or
+// named by -t), each source's name inside it. A destination that isn't a folder never resolves to the trust file
+// with a name added, so both are offered.
+func copyTargets(args []string) []string {
+	var dir string
+	var ops []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-t" && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--target-directory="):
+			dir = strings.TrimPrefix(a, "--target-directory=")
+		case !strings.HasPrefix(a, "-") || a == "-":
+			ops = append(ops, a)
+		}
+	}
+	sources := ops
+	if dir == "" {
+		if len(ops) < 2 {
+			return ops
+		}
+		dir, sources = ops[len(ops)-1], ops[:len(ops)-1]
+	}
+	out := []string{dir}
+	for _, s := range sources {
+		out = append(out, strings.TrimSuffix(dir, "/")+"/"+filepath.Base(s))
+	}
+	return out
 }
 
 // operands are the arguments that aren't flags.

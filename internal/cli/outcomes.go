@@ -171,13 +171,11 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() []
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}
-		turn, blocked := calls, i
+		var before []outcome.Call
 		if hasBefore(r) {
-			if p := prior(); len(p) > 0 {
-				turn, blocked = append(slices.Clip(p), calls...), i+len(p)
-			}
+			before = prior()
 		}
-		res := outcome.Grade(r, turn, blocked, applied)
+		res := outcome.Grade(r, before, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {

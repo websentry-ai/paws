@@ -851,15 +851,3 @@ func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 		}
 	}
 }
-
-// A Stop's TurnRef reads the same turns again later, for catch-up grading.
-func TestTurnRefReadsTheStopsTurnAgain(t *testing.T) {
-	h := parse(t, stdin(t, "Stop", "t2", nil))
-	ref := Adapter{}.TurnRef(h)
-	if got, want := (Adapter{}).TurnsAt(h.Calls[0].Session, ref), (Adapter{}).Turns(h); got == nil || got != want {
-		t.Errorf("TurnsAt(%q, %v) = %#v, want %#v", h.Calls[0].Session, ref, got, want)
-	}
-	if (Adapter{}).TurnsAt("", ref) != nil || (Adapter{}).TurnsAt("s", nil) != nil {
-		t.Error("TurnsAt without a session or a turn should be nil")
-	}
-}

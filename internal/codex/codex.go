@@ -662,21 +662,6 @@ func (Adapter) Turns(h *harness.Hook) harness.TurnLog {
 	return turns{session: p.in.SessionID, turn: p.in.TurnID}
 }
 
-func (Adapter) TurnRef(h *harness.Hook) map[string]string {
-	if p, _ := h.Native.(*parsed); p != nil && p.in.SessionID != "" && p.in.TurnID != "" {
-		return map[string]string{"turn": p.in.TurnID}
-	}
-	return nil
-}
-
-// TurnsAt is the session's ledger, from the turn id ref names.
-func (Adapter) TurnsAt(session string, ref map[string]string) harness.TurnLog {
-	if session == "" || ref["turn"] == "" {
-		return nil
-	}
-	return turns{session: session, turn: ref["turn"]}
-}
-
 // SkillDirs are where Codex finds skills: ~/.agents/skills, the repo's .agents/skills and $CODEX_HOME/skills; then
 // Claude Code's folders, whose skills the agent can read just the same when paws names the file.
 //

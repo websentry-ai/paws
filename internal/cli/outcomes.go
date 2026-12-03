@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,21 +28,13 @@ func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
 	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
 }
 
-// gradeTurnIn runs in the Stop hook (async: the agent isn't waiting), and in catchUpGrades for a Stop cut off before it. For each call a require-skill rule denied in the
+// gradeTurnIn runs in the Stop hook (async: the agent isn't waiting). For each call a require-skill rule denied in the
 // turn that just ended, it reads what followed in the harness's log of the turn and appends an outcome record: the
 // outcome and each expect check's result, and the one call that answered the block (see gate.DescribeCall), never the
 // rest of the turn. Best effort: anything it can't read, it leaves ungraded.
 func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt time.Time) {
-	gradeTurnWith(turns, ev, cwd, stoppedAt, gradeWait)
-}
-
-// gradeTurnWith is gradeTurnIn, waiting for another grader of the session at most tries times 100 ms. It reports
-// whether it settled the turn (graded, or nothing left to grade): false when it had no turns to read, another grader
-// kept the lock, or the turn couldn't be read in full (the log not flushed yet, a deny's call not found). An unsettled
-// turn's denies stay eligible for the session's next Stop.
-func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt time.Time, tries int) bool {
 	if turns == nil || ev.Session == "" {
-		return false
+		return
 	}
 	// The hook starts a moment after the harness fires Stop, and the next turn may already have made a call by then.
 	// The turn ended when the harness's log says it did (Claude Code: the final message the Stop names, else the log's
@@ -52,9 +43,9 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 		stoppedAt = at
 	}
 	// Stop hooks run async and can overlap: one grader at a time, so two never grade the same block.
-	unlock, ok := lockGrading(ev.Session, tries)
+	unlock, ok := lockGrading(ev.Session)
 	if !ok {
-		return false
+		return
 	}
 	defer unlock()
 	// The session's denies up to the Stop, from the audit log's end. Most turns have none left to grade: then the
@@ -80,7 +71,7 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 		}
 	}
 	if !ungraded(fresh, graded) {
-		return true
+		return
 	}
 	// The turn that stopped: a prompt the user sends while this async hook runs belongs to the next turn.
 	// No calls since the last prompt: that prompt came after the Stop, and the denies before it are the turn before's,
@@ -88,7 +79,7 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 	calls, start, err := turns.TurnCalls(stoppedAt)
 	if err != nil {
 		settle = false
-		return false
+		return
 	}
 	// From the turn's own start: a deny from the turn before isn't this turn's.
 	var denies, earlier []auditRecord
@@ -104,10 +95,8 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 	}
 	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet) belong to the turn before
 	// this one: read that turn, which ended when this one began.
-	var prevStart time.Time // zero: the turn before wasn't read
 	if len(earlier) > 0 && !start.IsZero() {
-		if prev, ps, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
-			prevStart = ps
+		if prev, prevStart, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
 			var mine []auditRecord
 			for _, d := range all {
 				if denyIn(d, prevStart, start.Add(-time.Nanosecond)) {
@@ -117,24 +106,12 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 			gradeCalls(cwd, ev, prev, mine, allows, graded)
 		}
 	}
-	// Denies from before the turn before (a run of Stops cut off) aren't read here: while one has no outcome, the
-	// session isn't settled through this Stop, so catch-up, which walks the session's turns in order, still grades it.
-	var missed []auditRecord
-	for _, d := range earlier {
-		if prevStart.IsZero() || !denyIn(d, prevStart, start) {
-			missed = append(missed, d)
-		}
-	}
-	if ungraded(missed, graded) {
-		settle = false
-	}
 	if len(denies) == 0 {
-		return true
+		return
 	}
 	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
 		settle = false
 	}
-	return settle
 }
 
 // gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
@@ -253,12 +230,9 @@ func portalSent(r *rule.Rule, st portalState) bool {
 // gradeLockStale is when a grader's lock is taken over: past the Stop hook's 15 s timeout its holder is gone.
 const gradeLockStale = 16 * time.Second
 
-// gradeWait is how many times a Stop's grader tries for the lock, 100 ms apart: up to 2 s.
-const gradeWait = 20
-
-// lockGrading takes ~/.paws/outcomes-<session>.lock by creating it (portable: no flock on Windows), trying up to tries
-// times, 100 ms apart. ok is false when it couldn't: that turn stays ungraded rather than graded twice.
-func lockGrading(session string, tries int) (unlock func(), ok bool) {
+// lockGrading takes ~/.paws/outcomes.lock by creating it (portable: no flock on Windows), waiting up to 12 s for
+// another grader. ok is false when it couldn't: that turn stays ungraded rather than graded twice.
+func lockGrading(session string) (unlock func(), ok bool) {
 	dir := gate.UserDir()
 	if dir == "" {
 		return nil, false
@@ -266,7 +240,7 @@ func lockGrading(session string, tries int) (unlock func(), ok bool) {
 	// One lock per session: graders of different sessions never touch the same denies, so they never wait on each
 	// other. A grader takes well under a second, so the wait is short and leaves the Stop hook time to sync.
 	path := filepath.Join(dir, "outcomes-"+lockName(session)+".lock")
-	for i := 0; i < tries; i++ {
+	for i := 0; i < 20; i++ { // up to 2 s
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			f.Close()
@@ -276,9 +250,7 @@ func lockGrading(session string, tries int) (unlock func(), ok bool) {
 			os.Remove(path)
 			continue
 		}
-		if i < tries-1 {
-			time.Sleep(100 * time.Millisecond)
-		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
 }
@@ -483,171 +455,4 @@ func blockedWhen(exact, ts string) string {
 		return exact
 	}
 	return ts
-}
-
-// Catch-up grading. A Stop hook is async, and `claude -p` and `codex exec` exit without waiting for it, so a hook can
-// be cut off before it grades its turn. It logs its turn_end record first, naming the turn (see turnEndFields), and a
-// later process grades the turn from it: the background sync a session start or a Stop spawns, or `paws sync`. Never
-// a hook's own process. Bounded: the audit log's last 4 MB (and its rotated file's), the last week, and a few sessions a
-// run.
-const (
-	catchUpTail     = outcomeTail // what the Stop's own grader reads (turnDenies), so a deny it can see isn't missed
-	catchUpWindow   = 7 * 24 * time.Hour
-	catchUpSessions = 3
-	catchUpTries    = 2         // a grader holds the lock under a second; a cut-off one's goes stale and is taken over
-	catchUpGiveUp   = time.Hour // a turn still not gradable this long after it ended never will be (its log is gone)
-)
-
-// turnEndFields are the turn_end record's fields beyond the session: when the Stop hook started, the agent's working
-// directory and what the adapter needs to read the session's turns again (TurnRef).
-func turnEndFields(a harness.Adapter, h *harness.Hook, at time.Time) map[string]any {
-	fields := map[string]any{"at": at.UTC().Format(time.RFC3339Nano), "cwd": h.Cwd}
-	if ref := a.TurnRef(h); len(ref) > 0 {
-		fields["turn_ref"] = ref
-	}
-	return fields
-}
-
-// turnEndRecord is a turn_end record with the fields catch-up reads.
-type turnEndRecord struct {
-	auditRecord
-	Agent   string            `json:"agent"`
-	Cwd     string            `json:"cwd"`
-	TurnRef map[string]string `json:"turn_ref"`
-}
-
-// catchUpGrades grades the turns whose Stop hook didn't, session by session (oldest first, so a backlog drains). It walks a session's
-// turn_ends forward from its graded mark, oldest first: a turn with no deny left ungraded is passed, one it grades in
-// full is passed, and the first it can't (the log not flushed, the lock busy) stops that session, to be tried again
-// later. A turn still not gradable an hour after it ended is passed with no outcome: its log is gone. At most
-// catchUpSessions sessions are graded a run; passing a turn with nothing to grade, or giving one up, costs no slot.
-func catchUpGrades() {
-	log := gate.AuditPath()
-	if log == "" {
-		return
-	}
-	type session struct {
-		ends   []turnEndRecord
-		ats    []time.Time
-		denies []auditRecord
-	}
-	sessions := map[string]*session{}
-	get := func(id string) *session {
-		if sessions[id] == nil {
-			sessions[id] = &session{}
-		}
-		return sessions[id]
-	}
-	now := time.Now()
-	since := now.Add(-catchUpWindow)
-	// The log may have rotated between a deny and its turn_end: the rotated file's end first, then the live one.
-	read := func(line []byte) {
-		var rec turnEndRecord
-		if json.Unmarshal(line, &rec) != nil || rec.Session == "" {
-			return
-		}
-		switch {
-		case rec.Event == "turn_end" && len(rec.TurnRef) > 0:
-			if at, err := time.Parse(time.RFC3339Nano, rec.At); err == nil && !at.Before(since) {
-				s := get(rec.Session)
-				s.ends, s.ats = append(s.ends, rec), append(s.ats, at)
-			}
-		case rec.Verdict == "deny" && rec.Rule != "":
-			s := get(rec.Session)
-			s.denies = append(s.denies, rec.auditRecord)
-		}
-	}
-	for _, path := range []string{log + ".1", log} {
-		tailLines(path, catchUpTail, read)
-	}
-	var ids []string
-	for id, s := range sessions {
-		if len(s.ends) > 0 {
-			ids = append(ids, id)
-		}
-	}
-	newest := func(id string) time.Time { return slices.MaxFunc(sessions[id].ats, time.Time.Compare) }
-	slices.SortFunc(ids, func(a, b string) int { return newest(a).Compare(newest(b)) })
-	graded := 0
-	for _, id := range ids {
-		if graded == catchUpSessions {
-			return
-		}
-		s := sessions[id]
-		order := make([]int, len(s.ends))
-		for i := range order {
-			order[i] = i
-		}
-		slices.SortFunc(order, func(a, b int) int { return s.ats[a].Compare(s.ats[b]) })
-		used := false // a slot: a turn graded, or one young enough to wait for
-		for _, i := range order {
-			end, at := s.ends[i], s.ats[i]
-			mark := gradedThrough(id)
-			if !mark.Before(at) {
-				continue // passed already
-			}
-			if !denyLeft(id, s.denies, mark, at) {
-				markGraded(id, at)
-				continue
-			}
-			if a := harness.Find(adapters, cmp.Or(end.Agent, end.Harness)); a != nil {
-				gradeTurnWith(a.TurnsAt(id, end.TurnRef), gate.Event{Agent: a.Name(), Session: id, Cwd: end.Cwd}, end.Cwd, at, catchUpTries)
-			}
-			// Settled when no deny of the turn is left without an outcome, whatever the grader said: a transcript that
-			// ends before the deny reads as a turn with nothing to grade.
-			switch {
-			case !denyLeft(id, s.denies, mark, at):
-				used = true
-				markGraded(id, at)
-				continue
-			case now.Sub(at) > catchUpGiveUp: // never gradable: passed with no outcome, and no slot
-				markGraded(id, at)
-				continue
-			}
-			used = true
-			break
-		}
-		if used {
-			graded++
-		}
-	}
-}
-
-// denyLeft reports whether any of a session's denies from since to until has no outcome record yet.
-func denyLeft(session string, denies []auditRecord, since, until time.Time) bool {
-	var due []auditRecord
-	for _, d := range denies {
-		if denyIn(d, since, until) {
-			due = append(due, d)
-		}
-	}
-	if len(due) == 0 {
-		return false
-	}
-	_, _, graded := turnDenies(session, since, until)
-	return ungraded(due, graded)
-}
-
-// tailLines calls fn with each whole line of the last max bytes of path.
-func tailLines(path string, max int64, fn func(line []byte)) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	cut := false
-	if st, err := f.Stat(); err == nil && st.Size() > max {
-		f.Seek(st.Size()-max, io.SeekStart)
-		cut = true
-	}
-	r := bufio.NewReaderSize(f, 1<<20)
-	for first := true; ; first = false {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 && !(first && cut) { // a partial line where the read began
-			fn(line)
-		}
-		if err != nil {
-			return
-		}
-	}
 }

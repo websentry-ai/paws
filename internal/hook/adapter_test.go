@@ -1,7 +1,6 @@
 package hook
 
 import (
-	"github.com/websentry-ai/paws/internal/harness"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,18 +121,5 @@ func TestTelemetryHooksAreAsync(t *testing.T) {
 	pre := SettingsEntry("PreToolUse", "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
 	if _, ok := pre["async"]; ok {
 		t.Error("PreToolUse decides; it must not be async")
-	}
-}
-
-// A Stop's TurnRef names its transcript, and TurnsAt reads that transcript again later, for catch-up grading.
-func TestClaudeTurnRefNamesTheTranscript(t *testing.T) {
-	h := &harness.Hook{Native: &Input{HookEventName: "Stop", TranscriptPath: "/t/s.jsonl", LastAssistantMessage: "done"}}
-	ref := Claude{}.TurnRef(h)
-	turns := Claude{}.TurnsAt("s", ref)
-	if got, ok := turns.(transcriptTurns); !ok || got.path != "/t/s.jsonl" {
-		t.Errorf("TurnsAt(%v) = %#v", ref, turns)
-	}
-	if (Claude{}).TurnRef(&harness.Hook{Native: &Input{}}) != nil || (Claude{}).TurnsAt("s", nil) != nil {
-		t.Error("no transcript: no ref, no turns")
 	}
 }

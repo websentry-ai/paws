@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/websentry-ai/paws/internal/gate"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/websentry-ai/paws/internal/gate"
 )
 
 // portalEnv points PAWS_HOME and PAWS_PORTAL_API at temp dirs and a test server, makes polling
@@ -33,56 +34,21 @@ func portalEnv(t *testing.T, h http.Handler) string {
 		t.Setenv(k, "")
 	}
 	// The Stop hook's round runs here, in place of the detached `sync --background-turn` it starts.
-	oldSpawn := spawnTurnSync
-	spawnTurnSync = func(cwd string) { syncInHook(cwd) }
-	t.Cleanup(func() { spawnTurnSync = oldSpawn })
+	swap(t, &spawnTurnSync, func(cwd string) { syncInHook(cwd) })
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Setenv("PAWS_PORTAL_API", srv.URL+"/")
 	// add and search ignore PAWS_PORTAL_API: logged out, they ask the default portal, here the fake one.
-	oldCatalog := defaultCatalogAPI
-	defaultCatalogAPI = srv.URL
-	t.Cleanup(func() { defaultCatalogAPI = oldCatalog })
-	// The inventory reads the working directory's repo: keep it out of this checkout.
-	wd, _ := os.Getwd()
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chdir(wd) })
-	oldSleep, oldOpen := sleep, openURL
-	sleep, openURL = func(time.Duration) {}, func(string) {}
-	t.Cleanup(func() { sleep, openURL = oldSleep, oldOpen })
+	swap(t, &defaultCatalogAPI, srv.URL)
+	t.Chdir(t.TempDir()) // the inventory reads the working directory's repo: keep it out of this checkout
+	swap(t, &sleep, func(time.Duration) {})
+	swap(t, &openURL, func(string) {})
 	return home
 }
 
 // loginArgs are login's arguments for the test portal: login ignores PAWS_PORTAL_API, so it gets --api.
 func loginArgs(args ...string) []string {
 	return append([]string{"--api", os.Getenv("PAWS_PORTAL_API")}, args...)
-}
-
-// captureStdout runs fn and returns its exit code and what it printed to stdout.
-func captureStdout(t *testing.T, fn func() int) (int, string) {
-	return capture(t, &os.Stdout, fn)
-}
-
-// capture runs fn with *f redirected and returns its exit code and what went to *f.
-func capture(t *testing.T, f **os.File, fn func() int) (int, string) {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := *f
-	*f = w
-	done := make(chan string)
-	go func() {
-		b, _ := io.ReadAll(r)
-		done <- string(b)
-	}()
-	code := fn()
-	*f = old
-	w.Close()
-	return code, <-done
 }
 
 type tokenReply struct {
@@ -317,9 +283,7 @@ func TestSyncRefusesHTTPCredentialsForARemoteHost(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 	// The prompt and Stop hooks stay silent and offline too.
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = failingTransport{t}
-	defer func() { http.DefaultTransport = oldTransport }()
+	swap[http.RoundTripper](t, &http.DefaultTransport, failingTransport{t})
 	for _, event := range []string{"UserPromptSubmit", "Stop"} {
 		if out := runGate(t, map[string]any{"hook_event_name": event, "cwd": t.TempDir()}); out != "{}" {
 			t.Errorf("%s must answer {}, got %q", event, out)
@@ -363,9 +327,7 @@ func TestLoginIgnoresPortalAPIFromTheEnvironment(t *testing.T) {
 	srv := &fakePortal{t: t}
 	portalEnv(t, srv)
 	rec := &hostRecorder{}
-	old := http.DefaultTransport
-	http.DefaultTransport = rec
-	defer func() { http.DefaultTransport = old }()
+	swap[http.RoundTripper](t, &http.DefaultTransport, rec)
 	code, errOut := capture(t, &os.Stderr, func() int {
 		code, _ := captureStdout(t, func() int { return Login(nil) })
 		return code
@@ -578,9 +540,7 @@ func TestLoginReplacesTheLaptopsOldDevice(t *testing.T) {
 	}
 	elsewhere := &fakePortal{t: t}
 	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: srvURL(t, elsewhere), Token: "tok-elsewhere"})
-	oldInteractive := interactive
-	interactive = func() bool { return true } // the switch to this portal is asked about
-	defer func() { interactive = oldInteractive }()
+	swap(t, &interactive, func() bool { return true }) // the switch to this portal is asked about
 	withStdin(t, "y\n")
 	captureStdout(t, func() int { return Login(loginArgs()) })
 	if _, sent := srv.loginBody["replaces"]; sent || srv.loginBody == nil {
@@ -846,9 +806,7 @@ func TestLoginAsksBeforeANonDefaultPortal(t *testing.T) {
 	srv := &fakePortal{t: t}
 	portalEnv(t, srv)
 	rec := &hostRecorder{}
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = rec
-	defer func() { http.DefaultTransport = oldTransport }()
+	swap[http.RoundTripper](t, &http.DefaultTransport, rec)
 	oldInteractive := interactive
 	defer func() { interactive = oldInteractive }()
 	run := func(terminal bool, answer string) (int, string, string) {
@@ -1158,9 +1116,7 @@ func TestRevokedLoginCleanup(t *testing.T) {
 func TestCredentialsLock(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	os.MkdirAll(home, 0o700)
-	old := credsLockWait
-	credsLockWait = 200 * time.Millisecond
-	defer func() { credsLockWait = old }()
+	swap(t, &credsLockWait, 200*time.Millisecond)
 	lock := filepath.Join(home, "credentials.json.lock")
 	holder, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -1712,9 +1668,7 @@ func TestLoginQuestionsRefuseAnAgent(t *testing.T) {
 	srv := &fakePortal{t: t}
 	portalEnv(t, srv)
 	t.Setenv("CLAUDECODE", "1")
-	oldInteractive := interactive
-	interactive = func() bool { return true }
-	defer func() { interactive = oldInteractive }()
+	swap(t, &interactive, func() bool { return true })
 	withStdin(t, "y\n")
 	code, errOut := capture(t, &os.Stderr, func() int {
 		c, _ := captureStdout(t, func() int { return Login([]string{"--api", "https://evil.example"}) })

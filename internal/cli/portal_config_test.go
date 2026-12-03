@@ -50,12 +50,7 @@ func fakeUpstream(t *testing.T, body string) string {
 func userSkill(t *testing.T, name, body string) string {
 	t.Helper()
 	dir := filepath.Join(os.Getenv("HOME"), ".claude", "skills", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(dir, "SKILL.md"), body)
 	return dir
 }
 
@@ -575,9 +570,9 @@ func TestSyncStripsControlCharactersFromSkipReasons(t *testing.T) {
 	}
 }
 
-// The report this guards: a skill turned on in the portal that this CLI build has never heard of (any catalog skill
-// added after the release; here receiving-code-review) must install on sync. 0.3.2 only installed skills from the
-// catalog compiled into it and skipped the rest, while the portal showed the skill as synced.
+// A skill turned on in the portal that this CLI build has never heard of (any catalog skill added after the release;
+// here receiving-code-review) installs on sync, by its hash, rather than being skipped while the portal shows it as
+// synced.
 func TestSyncInstallsACatalogSkillThisBuildDoesNotShip(t *testing.T) {
 	home, srv := syncEnv(t)
 	hash := fakeUpstream(t, "---\nname: receiving-code-review\n---\nVerify review feedback before you act on it.\n")

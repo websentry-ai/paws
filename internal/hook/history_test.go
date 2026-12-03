@@ -11,7 +11,7 @@ import (
 	"github.com/websentry-ai/paws/internal/history"
 )
 
-// writeLog writes lines as a JSONL log under dir.
+// writeLog writes lines as a JSONL log at path, making its folder first.
 func writeLog(t *testing.T, path string, lines ...string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -149,17 +149,10 @@ func TestTranscriptsSkipCallsStillRunning(t *testing.T) {
 		`{"tool_use_id":"big2","type":"tool_result","content":"echo \"tool_use_id\": \"running\""}]}}`
 	// A result written 30 seconds before the scan: its async PostToolUse hook may still be writing the record.
 	fresh := `{"type":"user","timestamp":"2026-11-19T11:59:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"fresh","content":"x"}]}}`
-	log := strings.Join([]string{use("old", "2026-11-10T10:00:00Z"), use("done", "2026-11-19T11:00:00Z"), result("done"),
-		use("big", "2026-11-19T11:10:00Z"), use("big2", "2026-11-19T11:10:01Z"), huge, use("running", "2026-11-19T11:30:00Z"),
-		use("fresh", "2026-11-19T11:59:00Z"), fresh}, "\n") + "\n"
 	projects := t.TempDir()
-	dir := filepath.Join(projects, "p")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(log), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeLog(t, filepath.Join(projects, "p", "s.jsonl"), use("old", "2026-11-10T10:00:00Z"), use("done", "2026-11-19T11:00:00Z"),
+		result("done"), use("big", "2026-11-19T11:10:00Z"), use("big2", "2026-11-19T11:10:01Z"), huge,
+		use("running", "2026-11-19T11:30:00Z"), use("fresh", "2026-11-19T11:59:00Z"), fresh)
 	var got []string
 	if _, err := (Transcripts{Dir: projects}).Calls(time.Time{}, time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC), func(c history.Call) { got = append(got, c.ID) }); err != nil {
 		t.Fatal(err)

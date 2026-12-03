@@ -23,7 +23,7 @@ func hostileFiles(t *testing.T, dir string) {
 	if err := syscall.Mkfifo(filepath.Join(p, "fifo.md"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustWrite(t, filepath.Join(p, "big.md"), "---\nname: big\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n"+strings.Repeat("x", MaxRuleFile))
+	mustWrite(t, filepath.Join(p, "big.md"), skillRule("big")+strings.Repeat("x", MaxRuleFile))
 	mustWrite(t, filepath.Join(p, "good.md"), "---\nname: good\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n  on_miss: digest\n  digest: digests/d.md\n---\n")
 	if err := os.Symlink("/dev/zero", filepath.Join(p, "digests", "d.md")); err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestRootRulesReportsAFolderItCantRead(t *testing.T) {
 	repo := trustEnv(t)
 	locked := filepath.Join(repo, "locked")
 	mustMkdir(t, filepath.Join(locked, ".paws"))
-	mustWrite(t, filepath.Join(locked, ".paws", "hidden.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(locked, ".paws", "hidden.md"), skillRule("hidden"))
 	if err := os.Chmod(locked, 0o111); err != nil {
 		t.Fatal(err)
 	}

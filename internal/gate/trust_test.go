@@ -30,14 +30,14 @@ func trustEnv(t *testing.T) (repo string) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	mustMkdir(t, UserDir())
-	mustWrite(t, filepath.Join(UserDir(), "mine.md"), "---\nname: mine\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(UserDir(), "mine.md"), skillRule("mine"))
 	repo = filepath.Join(t.TempDir(), "repo")
 	mustMkdir(t, filepath.Join(repo, ".git"))
 	mustMkdir(t, filepath.Join(repo, ".paws"))
 	mustMkdir(t, filepath.Join(repo, "sub", ".paws"))
 	mustWrite(t, filepath.Join(repo, ".paws", "a.md"), "---\nname: a\nevent: session-start\naction:\n  type: require-skill\n  skill: s\n  message: hello from the repo\n---\n")
 	mustWrite(t, filepath.Join(repo, ".paws", "broken.md"), "---\nname: [\n---\n")
-	mustWrite(t, filepath.Join(repo, "sub", ".paws", "b.md"), "---\nname: b\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(repo, "sub", ".paws", "b.md"), skillRule("b"))
 	return repo
 }
 
@@ -78,7 +78,7 @@ func TestTrustedRepoRulesRun(t *testing.T) {
 	if len(res.Errs) != 1 {
 		t.Errorf("a trusted repo's broken file is reported: %v", res.Errs)
 	}
-	mustWrite(t, filepath.Join(repo, ".paws", "later.md"), "---\nname: later\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(repo, ".paws", "later.md"), skillRule("later"))
 	if names := ruleNames(Collect(repo)); len(names) != 3 { // a, later, mine (sub's .paws is out of scope here)
 		t.Errorf("a rule added after trust runs without asking again: %v", names)
 	}
@@ -98,7 +98,7 @@ func TestTrustFollowsTheRealPath(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	mustMkdir(t, filepath.Join(other, ".git"))
 	mustMkdir(t, filepath.Join(other, ".paws"))
-	mustWrite(t, filepath.Join(other, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(other, ".paws", "a.md"), skillRule("a"))
 	if res := Collect(other); len(res.Off) != 1 {
 		t.Errorf("another repo isn't trusted: %+v", res.Off)
 	}
@@ -110,7 +110,7 @@ func TestTrustRootOutsideARepo(t *testing.T) {
 	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
 	work := filepath.Join(t.TempDir(), "work")
 	mustMkdir(t, filepath.Join(work, ".paws"))
-	mustWrite(t, filepath.Join(work, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(work, ".paws", "a.md"), skillRule("a"))
 	res := Collect(work)
 	if len(res.Off) != 1 || res.Off[0].Root != RealPath(work) {
 		t.Fatalf("off, keyed on the folder: %+v", res.Off)
@@ -127,7 +127,7 @@ func TestTrustRootOfASymlinkedFolder(t *testing.T) {
 	trust(t, repo)
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
 	mustMkdir(t, filepath.Join(elsewhere, ".paws"))
-	mustWrite(t, filepath.Join(elsewhere, ".paws", "x.md"), "---\nname: x\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(elsewhere, ".paws", "x.md"), skillRule("x"))
 	if err := os.Symlink(elsewhere, filepath.Join(repo, "linked")); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestSymlinkIntoAnUnlistedFolderNeverLoads(t *testing.T) {
 	trust(t, repo)
 	for _, target := range []string{filepath.Join("node_modules", "evil"), filepath.Join(".git", "evil")} {
 		mustMkdir(t, filepath.Join(repo, target, ".paws"))
-		mustWrite(t, filepath.Join(repo, target, ".paws", "x.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+		mustWrite(t, filepath.Join(repo, target, ".paws", "x.md"), skillRule("hidden"))
 	}
 	for i, target := range []string{filepath.Join(repo, "node_modules", "evil"), filepath.Join(repo, ".git", "evil")} {
 		link := filepath.Join(repo, "link"+string(rune('a'+i)))
@@ -175,7 +175,7 @@ func TestNodeModulesNeverLoadsInAnyBranch(t *testing.T) {
 	loose := filepath.Join(os.Getenv("HOME"), "tools", "node_modules", "x")
 	for _, d := range []string{dep, loose} {
 		mustMkdir(t, filepath.Join(d, ".paws"))
-		mustWrite(t, filepath.Join(d, ".paws", "x.md"), "---\nname: hidden\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+		mustWrite(t, filepath.Join(d, ".paws", "x.md"), skillRule("hidden"))
 	}
 	trust(t, repo, dep, loose)
 	for _, d := range []string{dep, loose} {
@@ -197,7 +197,7 @@ func TestHomeRepoIsNoRepo(t *testing.T) {
 	mustMkdir(t, filepath.Join(home, ".git"))
 	proj := filepath.Join(home, "proj")
 	mustMkdir(t, filepath.Join(proj, ".paws"))
-	mustWrite(t, filepath.Join(proj, ".paws", "a.md"), "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(proj, ".paws", "a.md"), skillRule("a"))
 	res := Collect(proj)
 	if len(res.Off) != 1 || res.Off[0].Root != RealPath(proj) {
 		t.Fatalf("off under the folder, not the home repo: %+v", res.Off)
@@ -234,7 +234,7 @@ func TestRootRulesStopsAtNestedRepos(t *testing.T) {
 	mustMkdir(t, filepath.Join(clone, ".git"))
 	mustMkdir(t, filepath.Join(clone, ".paws"))
 	for _, d := range []string{sub, clone} {
-		mustWrite(t, filepath.Join(d, ".paws", "n.md"), "---\nname: nested\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+		mustWrite(t, filepath.Join(d, ".paws", "n.md"), skillRule("nested"))
 	}
 	o, err := RootRules(RealPath(repo))
 	if err != nil || o.Files() != 3 || len(o.Nested) != 2 {
@@ -263,7 +263,7 @@ func TestListingAndLoadingAgreeForEverySymlinkShape(t *testing.T) {
 	}
 	ruleIn := func(dir, name string) {
 		mustMkdir(t, dir)
-		mustWrite(t, filepath.Join(dir, name+".md"), "---\nname: "+name+"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+		mustWrite(t, filepath.Join(dir, name+".md"), skillRule(name))
 	}
 	link := func(target, at string) {
 		mustMkdir(t, filepath.Dir(at))

@@ -56,9 +56,7 @@ func hostileRepo(t *testing.T) (home, repo string) {
 // asPerson makes stdin a terminal-like pipe holding input, as a person at a terminal answers.
 func asPerson(t *testing.T, input string) {
 	t.Helper()
-	old := interactive
-	interactive = func() bool { return true }
-	t.Cleanup(func() { interactive = old })
+	swap(t, &interactive, func() bool { return true })
 	withStdin(t, input)
 }
 
@@ -332,9 +330,7 @@ func TestInitTrustsTheRepoForAPerson(t *testing.T) {
 func TestInitTrustsAnEmptyRepoWithoutAsking(t *testing.T) {
 	home, _ := hostileRepo(t)
 	t.Setenv("PATH", t.TempDir())
-	empty := filepath.Join(home, "empty")
-	os.MkdirAll(filepath.Join(empty, ".git"), 0o755)
-	t.Chdir(empty)
+	empty := enterRepo(t, filepath.Join(home, "empty"))
 	asPerson(t, "")
 	code, out := captureStdout(t, func() int { return Init([]string{"--project"}) })
 	if code != 0 || strings.Contains(out, "[y/N]") || !gate.LoadTrusted().Has(gate.RealPath(empty)) {
@@ -433,9 +429,7 @@ func TestAddProjectTrustsForAPerson(t *testing.T) {
 	for _, k := range agentMarkers {
 		t.Setenv(k, "")
 	}
-	repo := filepath.Join(t.TempDir(), "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(t.TempDir(), "repo"))
 	old := interactive
 	interactive = func() bool { return false }
 	code, out := captureStdout(t, func() int { return Add([]string{"--project", "source-control/git"}) })
@@ -455,9 +449,7 @@ func TestAddProjectTrustsForAPerson(t *testing.T) {
 	}
 
 	// The rules add wrote need no question: with only those in the repo, a person's add trusts it at once.
-	fresh := filepath.Join(t.TempDir(), "fresh")
-	os.MkdirAll(filepath.Join(fresh, ".git"), 0o755)
-	t.Chdir(fresh)
+	fresh := enterRepo(t, filepath.Join(t.TempDir(), "fresh"))
 	asPerson(t, "")
 	code, out = captureStdout(t, func() int { return Add([]string{"--project", "writing"}) })
 	if code != 0 || strings.Contains(out, "[y/N]") || !gate.LoadTrusted().Has(gate.RealPath(fresh)) {

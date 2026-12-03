@@ -23,12 +23,15 @@ func write(t *testing.T, path, data string) {
 
 // upstreamRepo is a fake upstream checkout served by the test Fetch.
 func upstreamRepo(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "SKILL.md"), "---\nname: humanizer\n---\nWrite like a person.\n")
 	write(t, filepath.Join(dir, "references", "patterns.md"), "patterns\n")
 	write(t, filepath.Join(dir, ".github", "ci.yml"), "ignored\n")
 	write(t, filepath.Join(dir, "scripts", "run.sh"), "#!/bin/sh\n")
-	os.Chmod(filepath.Join(dir, "scripts", "run.sh"), 0o755)
+	if err := os.Chmod(filepath.Join(dir, "scripts", "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -82,6 +85,7 @@ func fakeFetch(t *testing.T, repos map[string]string) {
 // testCatalog builds a catalog with an upstream binding (pinned to hash), an org binding with a
 // local skill, placeholders and a digest, and a pack with a pick_one group.
 func testCatalog(t *testing.T, hash string) *catalog.Catalog {
+	t.Helper()
 	root := t.TempDir()
 	up := "upstream:\n  repo: github.com/example/humanizer\n  path: SKILL.md\n  ref: 0123456789abcdef0123456789abcdef01234567\n  content_hash: " + hash + "\n"
 	write(t, filepath.Join(root, "catalog/writing/humanizer-pr.md"), "---\nname: humanizer-pr\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: gh pr create\naction:\n  type: require-skill\n  skill: humanizer\n"+up+"tags: [writing]\n---\nHumanize PRs.\n")
@@ -100,13 +104,23 @@ func testCatalog(t *testing.T, hash string) *catalog.Catalog {
 	return c
 }
 
+// goodHash is the upstream repo and its content hash.
 func goodHash(t *testing.T) (string, string) {
+	t.Helper()
 	repo := upstreamRepo(t)
 	h, err := HashSkill(os.DirFS(repo))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return repo, h
+}
+
+// fetchedCatalog is the test catalog pinned to the good upstream repo, which the test Fetch serves.
+func fetchedCatalog(t *testing.T) *catalog.Catalog {
+	t.Helper()
+	repo, hash := goodHash(t)
+	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
+	return testCatalog(t, hash)
 }
 
 func add(t *testing.T, c *catalog.Catalog, name string, picks map[string]string, tg Target) *Result {
@@ -123,9 +137,7 @@ func add(t *testing.T, c *catalog.Catalog, name string, picks map[string]string,
 }
 
 func TestAddInstallsBindingsAndUpstreamSkill(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 
 	res := add(t, c, "writing", nil, tg)
@@ -227,9 +239,7 @@ func TestPickAndSingleBinding(t *testing.T) {
 }
 
 func TestRemoveKeepsSkillsOtherPacksNeed(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)
 	add(t, c, "writing/humanizer-pr", nil, tg) // a second install that also needs humanizer
@@ -249,9 +259,7 @@ func TestRemoveKeepsSkillsOtherPacksNeed(t *testing.T) {
 }
 
 func TestRemoveKeepsSkillsInUseElsewhere(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	tg.Mirrors = []string{t.TempDir()}
 	tg.InUse = func(s string) bool { return s == "humanizer" } // the portal turns humanizer on too
@@ -268,9 +276,7 @@ func TestRemoveKeepsSkillsInUseElsewhere(t *testing.T) {
 }
 
 func TestReAddReplacesPack(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)
 	add(t, c, "writing", map[string]string{"prose": "plain"}, tg)
@@ -283,9 +289,7 @@ func TestReAddReplacesPack(t *testing.T) {
 }
 
 func TestPackAndSameNamedCategoryDontCollide(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing/humanizer-pr", nil, tg)
 	add(t, c, "writing", nil, tg)
@@ -301,9 +305,7 @@ func TestPackAndSameNamedCategoryDontCollide(t *testing.T) {
 }
 
 func TestEditedSkillIsKept(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)
 	skill := filepath.Join(tg.SkillsDir, "humanizer", "SKILL.md")
@@ -322,9 +324,7 @@ func TestEditedSkillIsKept(t *testing.T) {
 }
 
 func TestRePickRemovesOrphanedSkill(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)
 	add(t, c, "writing", map[string]string{"prose": "plain"}, tg)
@@ -342,9 +342,7 @@ func TestUnknownPickGroupFails(t *testing.T) {
 }
 
 func TestUpstreamExecBitKept(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)
 	st, err := os.Stat(filepath.Join(tg.SkillsDir, "humanizer", "scripts", "run.sh"))
@@ -381,13 +379,11 @@ func TestFetchStopsWithItsContext(t *testing.T) {
 // A failed add takes back the copies it made in other harnesses' folders, also for a skill that was
 // already in its own folder (added before the other harness was set up).
 func TestFailedAddRemovesItsMirrorCopies(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg) // no mirrors yet
 	good, bad := t.TempDir(), filepath.Join(t.TempDir(), "file")
-	os.WriteFile(bad, []byte("not a folder"), 0o644) // copying into it fails
+	write(t, bad, "not a folder") // copying into it fails
 	tg.Mirrors = []string{good, bad}
 	pk, bindings, picks, _ := Resolve(c, "writing", nil, nil)
 	if _, err := Add(c, pk, bindings, picks, tg); err == nil {
@@ -403,16 +399,16 @@ func TestFailedAddRemovesItsMirrorCopies(t *testing.T) {
 
 // A failed add keeps a copy in another harness's folder that was there before it, even when its own copy is new.
 func TestFailedAddKeepsMirrorCopiesFromBefore(t *testing.T) {
-	repo, hash := goodHash(t)
-	fakeFetch(t, map[string]string{"github.com/example/humanizer": repo})
-	c := testCatalog(t, hash)
+	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	good := t.TempDir()
 	tg.Mirrors = []string{good}
 	add(t, c, "writing", nil, tg) // humanizer in both folders
-	os.RemoveAll(filepath.Join(tg.SkillsDir, "humanizer"))
+	if err := os.RemoveAll(filepath.Join(tg.SkillsDir, "humanizer")); err != nil {
+		t.Fatal(err)
+	}
 	bad := filepath.Join(t.TempDir(), "file")
-	os.WriteFile(bad, []byte("not a folder"), 0o644) // copying into it fails
+	write(t, bad, "not a folder") // copying into it fails
 	tg.Mirrors = []string{good, bad}
 	pk, bindings, picks, _ := Resolve(c, "writing", nil, nil)
 	if _, err := Add(c, pk, bindings, picks, tg); err == nil {

@@ -177,18 +177,7 @@ func TestStopGradesWhatFollowedTheBlock(t *testing.T) {
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync exit %d: %s", code, out)
 	}
-	var sent []map[string]any
-	for _, body := range srv.bodies {
-		var b struct {
-			Records []map[string]any `json:"records"`
-		}
-		json.Unmarshal([]byte(body), &b)
-		for _, r := range b.Records {
-			if r["kind"] == "outcome" {
-				sent = append(sent, r)
-			}
-		}
-	}
+	sent := uploadedOutcomes(srv)
 	if len(sent) != 2 {
 		t.Fatalf("uploaded outcomes %v", sent)
 	}
@@ -367,11 +356,7 @@ func TestAnOutcomeWithoutCheckDefsStillSyncs(t *testing.T) {
 	}
 	var sent []map[string]any
 	for _, body := range srv.bodies {
-		var b struct {
-			Records []map[string]any `json:"records"`
-		}
-		json.Unmarshal([]byte(body), &b)
-		sent = append(sent, b.Records...)
+		sent = append(sent, decodeSync(t, body)...)
 	}
 	if len(sent) != 1 || sent[0]["outcome"] != "fixed" || !reflect.DeepEqual(sent[0]["checks"], map[string]any{"listed-first": true}) {
 		t.Fatalf("uploaded %v; want the old outcome with its checks", sent)

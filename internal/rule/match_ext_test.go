@@ -38,7 +38,7 @@ func TestMCPActionClassifiesRealToolNames(t *testing.T) {
 		// browsers: navigation is not an action class
 		"mcp__playwright__browser_click":  "",
 		"mcp__claude-in-chrome__navigate": "",
-		// review findings: leftmost verb wins, objects don't promote
+		// the leftmost verb wins, and an object word never promotes the class
 		"mcp__plugin_slack_slack__slack_create_list":         "create",
 		"mcp__plugin_slack_slack__slack_update_list":         "update",
 		"mcp__plugin_slack_slack__slack_add_list_record":     "create",

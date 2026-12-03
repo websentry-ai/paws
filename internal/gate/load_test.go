@@ -81,7 +81,7 @@ func TestLoadDirSkipsBadRules(t *testing.T) {
 
 func TestLoadDirFollowsSymlinkedRoot(t *testing.T) {
 	real := t.TempDir()
-	mustWrite(t, filepath.Join(real, "rule.md"), "---\nname: shared\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(real, "rule.md"), skillRule("shared"))
 
 	link := filepath.Join(t.TempDir(), ".paws")
 	if err := os.Symlink(real, link); err != nil {
@@ -99,32 +99,18 @@ func TestCollectMergesAllScopes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	mustMkdir(t, filepath.Join(home, ".paws"))
-	mustWrite(t, filepath.Join(home, ".paws", "home.md"), "---\nname: home\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(home, ".paws", "home.md"), skillRule("home"))
 
 	repo := filepath.Join(t.TempDir(), "repo")
 	mustMkdir(t, filepath.Join(repo, ".git"))
 	mustMkdir(t, filepath.Join(repo, ".paws"))
-	mustWrite(t, filepath.Join(repo, ".paws", "repo.md"), "---\nname: repo\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	mustWrite(t, filepath.Join(repo, ".paws", "repo.md"), skillRule("repo"))
 	t.Setenv("PAWS_HOME", "")
 	trust(t, repo)
 
 	res := Collect(repo)
 	if len(res.Rules) != 2 {
 		t.Fatalf("expected rules from both repo and home scope, got %+v", res.Rules)
-	}
-}
-
-func mustMkdir(t *testing.T, p string) {
-	t.Helper()
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func mustWrite(t *testing.T, p, content string) {
-	t.Helper()
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -173,15 +159,12 @@ func TestLoadSkipsSkillsDigestsAndReadmes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	dir := filepath.Join(t.TempDir(), ".paws")
 	for path, body := range map[string]string{
-		"aws/s3.md":                  "---\nname: s3\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n",
+		"aws/s3.md":                  skillRule("s3"),
 		"aws/digests/aws-s3.md":      "Block public access.\n",
 		"aws/skills/aws-s3/SKILL.md": "---\nname: aws-s3\n---\n",
 		"README.md":                  "# my rules\n",
 	} {
-		mustMkdir(t, filepath.Dir(filepath.Join(dir, path)))
-		if err := os.WriteFile(filepath.Join(dir, path), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWrite(t, filepath.Join(dir, path), body)
 	}
 	var res Result
 	loadDir(dir, &res)
@@ -212,12 +195,11 @@ func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	home := filepath.Join(t.TempDir(), "paws-home")
 	t.Setenv("PAWS_HOME", home)
-	body := "---\nname: %s\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n"
 	mustMkdir(t, filepath.Join(home, "portal"))
-	mustWrite(t, filepath.Join(home, "portal", "new.md"), strings.ReplaceAll(body, "%s", "new"))
+	mustWrite(t, filepath.Join(home, "portal", "new.md"), skillRule("new"))
 	aside := filepath.Join(home, PortalAsidePrefix+"abc")
 	mustMkdir(t, aside)
-	mustWrite(t, filepath.Join(aside, "old.md"), strings.ReplaceAll(body, "%s", "old"))
+	mustWrite(t, filepath.Join(aside, "old.md"), skillRule("old"))
 
 	res := Collect(t.TempDir())
 	if len(res.Rules) != 1 || res.Rules[0].Name != "new" || len(res.Errs) != 0 {

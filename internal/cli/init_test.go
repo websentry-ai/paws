@@ -105,9 +105,7 @@ func TestInitRegistersHookOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if code := Init(nil); code != 0 {
 		t.Fatalf("init exit %d", code)
 	}
@@ -203,9 +201,7 @@ func TestProjectAndGlobalHookCommandsMatch(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	Init(nil)
 	Init([]string{"--global"})
 	cmd := func(path string) string {
@@ -240,9 +236,7 @@ func TestInitOnPathWritesTheCommandName(t *testing.T) {
 		t.Skip(err)
 	}
 	t.Setenv("PATH", bin)
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if code := Init(nil); code != 0 {
 		t.Fatalf("init exit %d", code)
 	}
@@ -295,9 +289,7 @@ func TestInitKeepsProjectAndGlobalOnOneLine(t *testing.T) {
 	doc := settingsDoc{}
 	ensureHooks(doc, "unbound-paws gate", hookGuard())
 	writeSettings(filepath.Join(cfg, "settings.json"), doc)
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if code := Init(nil); code != 0 {
 		t.Fatalf("init exit %d", code)
 	}
@@ -345,7 +337,6 @@ func TestCliPathLooksPastNpxBin(t *testing.T) {
 	}
 }
 
-// Off PATH and not installed anywhere, init says how to install unbound-paws.
 // A project init next to a global hook from 0.3.0 names the init that fixes it, not the old line.
 func TestInitPointsAtGlobalInitForAnOldGlobalHook(t *testing.T) {
 	home := t.TempDir()
@@ -357,24 +348,21 @@ func TestInitPointsAtGlobalInitForAnOldGlobalHook(t *testing.T) {
 	doc := settingsDoc{}
 	ensureHooks(doc, `PAWS_MANAGED=1 '`+filepath.Join(home, ".paws", "bin", "paws")+`' gate`, false)
 	writeSettings(filepath.Join(cfg, "settings.json"), doc)
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	enterRepo(t, filepath.Join(home, "repo"))
 	code, out := captureStdout(t, func() int { return Init(nil) })
 	if code != 0 || !strings.Contains(out, "has a different paws hook. Run `unbound-paws init --global` too") || strings.Contains(out, "PAWS_MANAGED") {
 		t.Errorf("project init should point at init --global without echoing the old line: %d %q", code, out)
 	}
 }
 
+// Off PATH and not installed anywhere, init says how to install unbound-paws.
 func TestInitOffPathSaysHowToInstall(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", "")
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	enterRepo(t, filepath.Join(home, "repo"))
 	code, out := captureStdout(t, func() int { return Init(nil) })
 	if code != 0 || !strings.Contains(out, "install.sh | bash") {
 		t.Errorf("init off PATH should say how to install: %d %q", code, out)

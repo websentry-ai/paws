@@ -13,11 +13,7 @@ import (
 
 func TestUIHandler(t *testing.T) {
 	t.Setenv("PAWS_HOME", t.TempDir())
-	wd, _ := os.Getwd()
-	if err := os.Chdir(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chdir(wd) })
+	t.Chdir(t.TempDir())
 	h := uiHandler("127.0.0.1:4242")
 	do := func(method, path, host string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
@@ -39,7 +35,7 @@ func TestUIHandler(t *testing.T) {
 	if rec := do("GET", "/"+script[1], "127.0.0.1:4242"); rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
 		t.Errorf("bundle %s: %d %q", script[1], rec.Code, rec.Header().Get("Content-Type"))
 	}
-	// The catalog is browsed on the website; this page no longer serves one.
+	// The catalog is browsed on the website; this page serves none.
 	if rec := do("GET", "/api/catalog", "localhost:4242"); rec.Code == 200 && json.Valid(rec.Body.Bytes()) {
 		t.Errorf("catalog: %d %s", rec.Code, rec.Body)
 	}

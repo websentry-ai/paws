@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,20 +9,10 @@ import (
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
-func mustRule(t *testing.T, md string) *rule.Rule {
-	t.Helper()
-	r, err := rule.Parse([]byte(md), "test.md")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	return r
-}
-
 func TestResolveAnyDenyWins(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
-	skill := mustRule(t, "---\nname: s\nevent: pre-tool\naction:\n  type: require-skill\n  skill: foo\n---\n")
+	skill := mustRule(t, requireRule("s", "foo"))
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "x"}
 
 	if d := resolve(ev, []*rule.Rule{skill}); d.Verdict != Deny || !strings.Contains(d.Reason, `"foo"`) {
@@ -35,8 +24,7 @@ func TestResolveAnyDenyWins(t *testing.T) {
 }
 
 func TestDecideEndToEnd(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
 	rules := []*rule.Rule{
 		mustRule(t, "---\nname: aws\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^terraform apply\naction:\n  type: require-skill\n  skill: aws-tagging\n---\n"),
@@ -52,8 +40,7 @@ func TestDecideEndToEnd(t *testing.T) {
 }
 
 func TestRequireSkillUnlocksOnSkillLoad(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
 	rules := []*rule.Rule{mustRule(t, "---\nname: s\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^echo release-\naction:\n  type: require-skill\n  skill: release-checklist\n---\n")}
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "echo release-1.2.0"}
@@ -80,11 +67,10 @@ func TestRequireSkillReasonTellsAgentToRetry(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "x"}
-	rules := []*rule.Rule{mustRule(t, "---\nname: s\nevent: pre-tool\naction:\n  type: require-skill\n  skill: foo\n---\n")}
+	rules := []*rule.Rule{mustRule(t, requireRule("s", "foo"))}
 
 	want := `paws (rule s): this needs the "foo" skill. Load or read it (the foo skill's SKILL.md), then run the command again.`
 	if got := Decide(ev, rules).Reason; got != want {
@@ -96,12 +82,9 @@ func TestRequireSkillReasonMergesMissingSkills(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
-	gate := func(name, skill string) *rule.Rule {
-		return mustRule(t, "---\nname: "+name+"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: "+skill+"\n---\n")
-	}
+	gate := func(name, skill string) *rule.Rule { return mustRule(t, requireRule(name, skill)) }
 	custom := mustRule(t, "---\nname: c\nevent: pre-tool\naction:\n  type: require-skill\n  skill: house\n  deny_message: Load house first.\n---\n")
 	rules := []*rule.Rule{gate("git--git", "git"), gate("humanizer-commit", "humanizer"), gate("git--again", "git"), custom}
 
@@ -121,8 +104,7 @@ func TestRequireSkillOnSessionStartAddsContext(t *testing.T) {
 	// A temp HOME: no SKILL.md is found, so the deny names the fallback, whatever is installed on this machine.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PAWS_HOME", t.TempDir())
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
 	rules := []*rule.Rule{mustRule(t, "---\nname: s\nevent: session-start\naction:\n  type: require-skill\n  skill: release-checklist\n---\n")}
 	ev := Event{Kind: rule.KindSession, Target: "startup"}
@@ -148,12 +130,7 @@ func digestRule(t *testing.T, digest string) *rule.Rule {
 	t.Helper()
 	dir := t.TempDir()
 	if digest != "" {
-		if err := os.MkdirAll(filepath.Join(dir, "digests"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "digests", "s3.md"), []byte(digest), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWrite(t, filepath.Join(dir, "digests", "s3.md"), digest)
 	}
 	md := "---\nname: s3-create\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: aws s3 mb\naction:\n  type: require-skill\n  skill: aws-s3\n  on_miss: digest\n  digest: digests/s3.md\n---\n"
 	r, err := rule.Parse([]byte(md), filepath.Join(dir, "s3.md"))
@@ -164,8 +141,7 @@ func digestRule(t *testing.T, digest string) *rule.Rule {
 }
 
 func TestDigestDenyThenRetryPasses(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
 	r := digestRule(t, "Block public access. Tag created-by=ai-agent.")
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "aws s3 mb s3://x"}
@@ -217,8 +193,7 @@ func TestDigestDenyThenRetryPasses(t *testing.T) {
 }
 
 func TestDigestFallsBackToLoadRequired(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "aws s3 mb s3://x"}
 
 	for name, r := range map[string]*rule.Rule{
@@ -246,11 +221,10 @@ func lnSkillOKFor(skill string) string {
 }
 
 func TestRetryDeniesJoinReasons(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 	rules := []*rule.Rule{
-		mustRule(t, "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: one\n---\n"),
-		mustRule(t, "---\nname: b\nevent: pre-tool\naction:\n  type: require-skill\n  skill: two\n---\n"),
+		mustRule(t, requireRule("a", "one")),
+		mustRule(t, requireRule("b", "two")),
 	}
 	d := Decide(Event{Kind: rule.KindTool, Tool: "Bash", Target: "x"}, rules)
 	if d.Verdict != Deny || !strings.Contains(d.Reason, `"one"`) || !strings.Contains(d.Reason, `"two"`) {
@@ -266,15 +240,12 @@ func TestCapText(t *testing.T) {
 	}
 }
 
-// The report this guards: one `git commit && git push` matched a commit rule and a push rule that both require
-// verification-before-completion, and the deny listed that skill twice. Each skill is named once, in one message.
+// One `git commit && git push` can match a commit rule and a push rule that both require
+// verification-before-completion: the deny names each skill once, in one message.
 func TestRequireSkillReasonNamesEachSkillOnce(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 
-	gate := func(name, skill string) *rule.Rule {
-		return mustRule(t, "---\nname: "+name+"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: "+skill+"\n---\n")
-	}
+	gate := func(name, skill string) *rule.Rule { return mustRule(t, requireRule(name, skill)) }
 	rules := []*rule.Rule{gate("git--commit", "git"), gate("secret-scan--commit", "secret-scan"),
 		gate("verification-before-completion--commit", "verification-before-completion"),
 		gate("verification-before-completion--push", "verification-before-completion")}

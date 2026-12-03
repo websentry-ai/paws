@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// Secrets the re-check of v0.5.1 found uploaded as typed: paws's own device token, and passwords given to commands
-// in the shapes below. Each value must go; the readable part stays.
+// paws's own device token, and passwords given to commands in the shapes below: each value must go, and the readable
+// part stays.
 func TestRedactMoreSecrets(t *testing.T) {
 	tok := "paws_" + "Zq3vN8xK1mP0aB7cD9eF2gH4iJ6kL5nO8pQ1rS3tU0w" // token_urlsafe(32): 43 characters
 	for _, c := range []struct{ name, in, gone, kept string }{

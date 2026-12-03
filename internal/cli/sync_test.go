@@ -180,14 +180,10 @@ func ruleRecord(ts, name, verdict, satisfiedBy, session, source, skill string) s
 	return string(b)
 }
 
+// writeRule writes a rule file with this frontmatter and trusts the repo it's in.
 func writeRule(t *testing.T, path, frontmatter string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("---\n"+frontmatter+"---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, "---\n"+frontmatter+"---\n")
 	trustRulesAt(t, path)
 }
 

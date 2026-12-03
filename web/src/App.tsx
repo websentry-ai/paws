@@ -93,7 +93,7 @@ export function App() {
           </button>
         ))}
       </nav>
-      <main className="page" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <main className="page" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={0}>
         {tab === "installed" && <Installed packs={installed} portal={portal} />}
         {tab === "activity" && <Activity stats={stats} />}
       </main>

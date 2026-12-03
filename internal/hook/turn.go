@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -75,7 +74,7 @@ func tailLines(path string) ([][]byte, bool) {
 // moment late, so a call the next turn makes in that gap is after this time, not part of the turn. ok is false when the
 // log can't be read or holds no timestamp. StopRecordAt, which names the turn's final message, comes first.
 func LastRecordAt(path string, until time.Time) (at time.Time, ok bool) {
-	lines, ok := tailLines(path)
+	lines, _ := tailLines(path)
 	for i := len(lines) - 1; i >= 0; i-- {
 		var rec struct {
 			Timestamp time.Time `json:"timestamp"`
@@ -251,11 +250,8 @@ func hookDenied(content json.RawMessage) bool {
 	// Refused by a hook, or rejected by the user at the permission prompt: either way the call never ran. Anchored
 	// at the start, so a command that ran and printed these words isn't read as one that didn't.
 	s = strings.TrimPrefix(s, "<tool_use_error>")
-	return refusedPrefix.MatchString(s) || strings.HasPrefix(s, "The user doesn't want to proceed with this tool use")
+	return gate.IsHookDeny(s) || strings.HasPrefix(s, "The user doesn't want to proceed with this tool use")
 }
-
-// refusedPrefix opens a refused call's result, as Claude Code writes it (gate.blobDenyPrefix).
-var refusedPrefix = regexp.MustCompile(`^PreToolUse:\S+ hook error: `)
 
 // CallOf is a tool call as expect checks see it, from its name and input (unbound-paws explain tries checks on one).
 func CallOf(tool string, input map[string]any) outcome.Call {
@@ -300,33 +296,7 @@ func mainText(tool string, input map[string]any, target string) string {
 		}
 		return strings.Join(parts, "\n")
 	case strings.HasPrefix(tool, "mcp__"):
-		return strings.Join(strings_(input), "\n")
+		return outcome.InputText(input)
 	}
 	return target
-}
-
-// strings_ is every string value in v, keys in order, depth first.
-func strings_(v any) []string {
-	switch x := v.(type) {
-	case string:
-		return []string{x}
-	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var out []string
-		for _, k := range keys {
-			out = append(out, strings_(x[k])...)
-		}
-		return out
-	case []any:
-		var out []string
-		for _, e := range x {
-			out = append(out, strings_(e)...)
-		}
-		return out
-	}
-	return nil
 }

@@ -17,20 +17,12 @@ type Lines struct{ From, To int }
 // AllLines is a read of the whole file.
 var AllLines = Lines{From: 1}
 
-// PlainRead returns the one file a Bash line does nothing but print, and the lines it prints: cat, head, tail, nl
-// or bat on it, a sed -n print of a line range or an awk print of it, alone on the line. A line that
-// chains, pipes, redirects, assigns or expands anything is not a plain read, so `cat f && git push` never passes for
-// one; nor is a read whose lines can't be told (head -c, an awk program that filters).
-func PlainRead(line string) (string, Lines, bool) {
-	files, lines, ok := PlainReads(line)
-	if !ok || len(files) != 1 {
-		return "", Lines{}, false
-	}
-	return files[0], lines, true
-}
-
-// PlainReads is PlainRead for a line that prints several files, each the same lines: cat a b, head -n 50 a b. sed
-// and awk count lines across their files, so with more than one file they count only when they print them whole.
+// PlainReads returns the files a Bash line does nothing but print, and the lines it prints of each: cat, head, tail,
+// nl or bat on them, a sed -n print of a line range or an awk print of it, alone on the line. A line that chains,
+// pipes, redirects, assigns or expands anything is not a plain read, so `cat f && git push` never passes for one; nor
+// is a read whose lines can't be told (head -c, an awk program that filters). Several files each print the same
+// lines (cat a b, head -n 50 a b); sed and awk count lines across their files, so with more than one file they count
+// only when they print them whole.
 func PlainReads(line string) ([]string, Lines, bool) {
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(line), "")
 	if err != nil || len(f.Stmts) != 1 {
@@ -101,8 +93,8 @@ var (
 	// can write (sed -i, gawk -i inplace, less -o), run a program (bat --pager, sed -f) or print lines that can't be
 	// told (head -c).
 	readFlags = map[string]*regexp.Regexp{
-		"cat":  regexp.MustCompile(`^-[nbAeEstTuv]+$`),
-		"nl":   regexp.MustCompile(`^-ba$`),
+		"cat": regexp.MustCompile(`^-[nbAeEstTuv]+$`),
+		"nl":  regexp.MustCompile(`^-ba$`),
 		// No -v: its "==> file <==" header would count as a line of a cut read.
 		"head": regexp.MustCompile(`^(-n|-q|-\d+|-n\d+|--lines=\d+)$`),
 		"tail": regexp.MustCompile(`^(-n|-q|-\d+|-n\+?\d+|--lines=\+?\d+)$`),

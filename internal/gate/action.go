@@ -38,15 +38,18 @@ const maxCommand = 4096
 // RedactCommand masks secrets in a command and cuts it to maxCommand bytes: the form a command
 // leaves the machine in.
 func RedactCommand(s string) string {
-	s = redact(s)
-	if len(s) <= maxCommand {
+	return cutUTF8(redact(s), maxCommand)
+}
+
+// cutUTF8 cuts s to at most n bytes, ending before a character rather than inside one.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	cut := maxCommand
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
-	return s[:cut]
+	return s[:n]
 }
 
 // DescribeCall is the text paws keeps for the call Claude made after a block: a Bash command, redacted and cut like

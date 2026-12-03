@@ -97,7 +97,8 @@ func TestEnsureHooksRegistersAsyncPromptHook(t *testing.T) {
 	if len(up) != 2 || !containsCommand(up, pawsCmd) || !containsCommand(up, "/x/other.sh") {
 		t.Fatalf("want the paws entry and the other hook, got %s", hooks["UserPromptSubmit"])
 	}
-	if !jsonEqual(up[pawsEntryIndex(up)], hook.RawEntry("UserPromptSubmit", pawsCmd)) ||
+	want, _ := json.Marshal(hook.SettingsEntry("UserPromptSubmit", pawsCmd))
+	if !jsonEqual(up[pawsEntryIndex(up)], want) ||
 		!strings.Contains(string(up[pawsEntryIndex(up)]), `"async":true`) {
 		t.Errorf("the paws UserPromptSubmit entry should be the async one, got %s", up[pawsEntryIndex(up)])
 	}

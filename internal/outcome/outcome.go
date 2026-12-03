@@ -6,6 +6,7 @@ package outcome
 import (
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ type Call struct {
 	Denied     bool // it never ran: a hook (paws or another) refused it, or the user rejected it
 	// DeniedAt is when paws denied the call, if known: a little after At, since a call is logged before its hooks run.
 	DeniedAt time.Time
-	// SkillLoad names the skill the call loads: the Skill tool, or a read of the skill's SKILL.md (gate.SkillRead).
+	// SkillLoad names the skill the call loads: the Skill tool, or a read of the skill's SKILL.md (gate.PastSkillRead).
 	SkillLoad string
 }
 
@@ -74,15 +75,10 @@ type Result struct {
 
 // Grade grades the block of calls[blocked] by rule r. calls is the whole turn in time order, every agent's calls
 // together. Only the blocked agent's later calls count, plus, for a block in the main conversation, subagents it
-// started after the block: a subagent already running is a separate task.
-func Grade(r *rule.Rule, calls []Call, blocked int) Result {
-	return GradeWhere(r, calls, blocked, nil)
-}
-
-// GradeWhere is Grade where applied, when set, also decides which calls the rule applied to. A rule's `when`
-// conditions depend on the moment of the call (whether the file existed, say), so they can't be checked afterwards:
-// the caller answers from what the gate logged.
-func GradeWhere(r *rule.Rule, calls []Call, blocked int, applied func(Call) bool) Result {
+// started after the block: a subagent already running is a separate task. applied, when set, also decides which calls
+// the rule applied to. A rule's `when` conditions depend on the moment of the call (whether the file existed, say), so
+// they can't be checked afterwards: the caller answers from what the gate logged.
+func Grade(r *rule.Rule, calls []Call, blocked int, applied func(Call) bool) Result {
 	b := calls[blocked]
 	scope := inScope(calls, blocked)
 	var earlier []Call // the blocked agent's calls before the block; its own batch ran alongside it, not before
@@ -308,4 +304,33 @@ func squeeze(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// InputText is an MCP call's text as expect checks see it: every string value in its input, keys in order, depth
+// first, one per line.
+func InputText(input any) string { return strings.Join(stringsIn(input), "\n") }
+
+func stringsIn(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return []string{x}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var out []string
+		for _, k := range keys {
+			out = append(out, stringsIn(x[k])...)
+		}
+		return out
+	case []any:
+		var out []string
+		for _, e := range x {
+			out = append(out, stringsIn(e)...)
+		}
+		return out
+	}
+	return nil
 }

@@ -57,7 +57,7 @@ func TestWindowCountsUserMessagesNotToolCalls(t *testing.T) {
 		for _, l := range lines {
 			all = append(all, l...)
 		}
-		return SkillLoaded(write(t, all...), "release-checklist", DefaultSkillWindow)
+		return skillLoaded(write(t, all...), "release-checklist", DefaultSkillWindow, "")
 	}
 	load := []string{lnPrompt, lnSkillOK, lnSkillBody}
 	if !loaded(load, responses(200)) {
@@ -117,7 +117,7 @@ func TestSkillLoaded(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := SkillLoaded(write(t, c.lines...), "release-checklist", c.window); got != c.want {
+			if got := skillLoaded(write(t, c.lines...), "release-checklist", c.window, ""); got != c.want {
 				t.Fatalf("SkillLoaded = %v, want %v", got, c.want)
 			}
 		})
@@ -140,7 +140,7 @@ func TestSkillLoadedFailsClosed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if SkillLoaded(c.path, c.skill, c.window) {
+			if skillLoaded(c.path, c.skill, c.window, "") {
 				t.Fatal("SkillLoaded = true, want false")
 			}
 		})
@@ -160,7 +160,7 @@ func TestSkillLoadedReadsBackAsFarAsTheWindow(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Size() < 5<<20 {
 		t.Fatalf("fixture must be over 5 MB: %v %v", fi, err)
 	}
-	if !SkillLoaded(p, "release-checklist", DefaultSkillWindow) {
+	if !skillLoaded(p, "release-checklist", DefaultSkillWindow, "") {
 		t.Fatal("a load 5 MB back in the current turn was not found")
 	}
 }
@@ -177,7 +177,7 @@ func BenchmarkSkillLoaded(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		SkillLoaded(p, "release-checklist", 20)
+		skillLoaded(p, "release-checklist", 20, "")
 	}
 }
 
@@ -191,7 +191,7 @@ func TestSkillLoadedStopsAtTheReadLimit(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		lines = append(lines, pad)
 	}
-	if SkillLoaded(write(t, lines...), "release-checklist", DefaultSkillWindow) {
+	if skillLoaded(write(t, lines...), "release-checklist", DefaultSkillWindow, "") {
 		t.Error("a load past the read limit was found")
 	}
 }
@@ -210,7 +210,7 @@ const (
 )
 
 func TestRequestBlobs(t *testing.T) {
-	skill := func(lines ...string) bool { return SkillLoaded(write(t, lines...), "release-checklist", 1) }
+	skill := func(lines ...string) bool { return skillLoaded(write(t, lines...), "release-checklist", 1, "") }
 	if !skill(lnDenyStr, lnBlobSkillCall, lnBlobSkillOK) {
 		t.Error("a skill result recorded only as a request blob counts")
 	}
@@ -226,7 +226,7 @@ func TestRequestBlobs(t *testing.T) {
 	if skill(lnBlobSkillCall, lnBlobSkillOK, lnPrompt, lnAssistant) {
 		t.Error("the blob is subject to the window like any other record")
 	}
-	if SkillLoaded(write(t, lnBlobSkillCall, lnBlobSkillOK), "other-skill", 20) {
+	if skillLoaded(write(t, lnBlobSkillCall, lnBlobSkillOK), "other-skill", 20, "") {
 		t.Error("a different skill's result must not count")
 	}
 
@@ -251,10 +251,10 @@ func TestSkillLoadedInSubagentLog(t *testing.T) {
 	if err := os.WriteFile(p, []byte(lnSkillSide+"\n"+sideAssistant+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !SkillLoaded(p, "release-checklist", 20) {
+	if !skillLoaded(p, "release-checklist", 20, "") {
 		t.Error("a load in the subagent's own log should count")
 	}
-	if SkillLoaded(write(t, lnSkillSide, sideAssistant), "release-checklist", 20) {
+	if skillLoaded(write(t, lnSkillSide, sideAssistant), "release-checklist", 20, "") {
 		t.Error("sidechain records in the main log must still not count")
 	}
 }

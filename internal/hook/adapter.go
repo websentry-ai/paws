@@ -1,14 +1,13 @@
 package hook
 
 import (
-	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/websentry-ai/paws/internal/gate"
+	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
@@ -119,7 +118,7 @@ func EventName(e string) string {
 
 // SettingsEntry is the hooks-array element `paws init` writes; Claude Code timeouts are seconds, matcher is tool-events-only.
 func SettingsEntry(event, command string) map[string]any {
-	inner := []any{map[string]any{"type": "command", "command": command, "timeout": 15}}
+	inner := []any{map[string]any{"type": "command", "command": command, "timeout": harness.HookTimeout}}
 	if event == "UserPromptSubmit" || event == "PostToolUse" || event == "Stop" {
 		// Telemetry and the portal round: nothing waits on the answer, so the agent never pays for it.
 		inner[0].(map[string]any)["async"] = true
@@ -128,14 +127,4 @@ func SettingsEntry(event, command string) map[string]any {
 		return map[string]any{"matcher": "*", "hooks": inner}
 	}
 	return map[string]any{"hooks": inner}
-}
-
-// RawEntry is SettingsEntry marshaled, for splicing into a settings document.
-func RawEntry(event, command string) json.RawMessage {
-	// Not json.Marshal: it would write the guard command's > and & as \u003e and \u0026.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.Encode(SettingsEntry(event, command))
-	return bytes.TrimRight(buf.Bytes(), "\n")
 }

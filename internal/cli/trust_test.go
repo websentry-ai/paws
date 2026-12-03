@@ -162,7 +162,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
 		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
 		"cd " + filepath.Join(home, ".paws") + " && echo x > " + trusted, "echo x > $SOMEWHERE/trusted.json",
-		"sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null",
+		`printf '%s' '{"repos":[]}' 1<> ~/.paws/trusted.json`, "sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null",
 		"cp /tmp/replacement ~/.paws/trusted.json # update list", "sudo cp /tmp/t ~/.paws/trusted.json",
 		"env X=1 tee ~/.paws/trusted.json < /tmp/t", "sudo -u root cp /tmp/t ~/.paws/trusted.json", "nice -n 10 tee ~/.paws/trusted.json < /tmp/t",
 		"mv ~/.paws/trusted.json /tmp/x", "rm -f ~/.paws/trusted.json",

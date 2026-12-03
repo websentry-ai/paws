@@ -505,3 +505,29 @@ func TestWriteSettingsFollowsADanglingChain(t *testing.T) {
 		t.Errorf("the last file should hold the hook: %s %v", data, err)
 	}
 }
+
+// A repo's settings.json that links outside the repo is left alone: a cloned repo can't make init write elsewhere.
+func TestWriteSettingsRefusesARepoLinkOutsideTheRepo(t *testing.T) {
+	repo, elsewhere := t.TempDir(), t.TempDir()
+	target := filepath.Join(elsewhere, "rc")
+	os.WriteFile(target, []byte("keep me\n"), 0o600)
+	link := filepath.Join(repo, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	for _, dangling := range []bool{false, true} {
+		if dangling {
+			os.Remove(target)
+		}
+		doc := settingsDoc{}
+		ensureHooks(doc, pawsCmd, false)
+		err := writeSettings(link, doc)
+		if err == nil || !strings.Contains(err.Error(), "outside the repo") {
+			t.Errorf("dangling %v: err = %v; want a refusal", dangling, err)
+		}
+		if data, _ := os.ReadFile(target); dangling && len(data) != 0 || !dangling && string(data) != "keep me\n" {
+			t.Errorf("dangling %v: the target changed: %q", dangling, data)
+		}
+	}
+}

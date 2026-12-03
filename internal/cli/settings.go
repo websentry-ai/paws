@@ -56,6 +56,37 @@ func marshalPlain(v any, indent string) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// userSettings reports whether path is a harness's user settings file (~/.claude/settings.json, ~/.codex/hooks.json).
+func userSettings(path string) bool {
+	for _, a := range adapters {
+		if filepath.Clean(a.HookFile(true, "")) == filepath.Clean(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// inside reports whether path is in the folder root, through symlinks to either.
+func inside(path, root string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	// The deepest folder of path that exists, resolved; the rest (not created yet) joined back on.
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if d, err := filepath.EvalSymlinks(dir); err == nil {
+			path = filepath.Join(d, rest)
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // danglingTarget follows a chain of links from path to the file at its end that isn't there yet.
 func danglingTarget(path string) (string, error) {
 	for range 40 {
@@ -93,6 +124,11 @@ func writeSettings(path string, doc settingsDoc) error {
 		}
 		if err != nil {
 			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)
+		}
+		// A repo's settings file comes with the repo: a link in it may point anywhere on this laptop. paws follows it
+		// only to a file inside the repo; the user's own settings (a dotfiles link) it follows anywhere.
+		if root := filepath.Dir(filepath.Dir(path)); !userSettings(path) && !inside(target, root) {
+			return fmt.Errorf("%s is a link to %s, outside the repo; paws doesn't write through a repo's link to another place, and left it as it is", path, target)
 		}
 		path = target
 	}

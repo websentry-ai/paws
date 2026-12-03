@@ -473,7 +473,7 @@ func shellWrites(command string) (words []string, moves, parsed bool) {
 			case *syntax.Stmt:
 				for _, r := range x.Redirs {
 					switch r.Op {
-					case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
+					case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
 						if r.Word != nil {
 							words = append(words, wordText(r.Word))
 						}

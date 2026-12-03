@@ -267,6 +267,20 @@ func TestDecideUsesThePortalCopy(t *testing.T) {
 	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git--git-commit)") {
 		t.Errorf("portal skill installed: %v %q; want one deny, by the portal rule", d.Verdict, d.Reason)
 	}
+	// The portal copy left out of the rules, or not applying to the call (a when that doesn't hold): the binding gates.
+	var packOnly []*rule.Rule
+	for _, r := range rules {
+		if r.PortalCopy != nil {
+			packOnly = append(packOnly, r)
+		}
+	}
+	if d := Decide(ev, packOnly); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal copy not in the rules: %v %q; want the binding to deny", d.Verdict, d.Reason)
+	}
+	packOnly[0].PortalCopy.When = []rule.Condition{{Kind: rule.WhenRepoMarker, Arg: "no-such-marker"}}
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal copy's when doesn't hold: %v %q; want the binding to deny", d.Verdict, d.Reason)
+	}
 }
 
 // PortalRuleName keeps a plain id, numbers a missing one by position, and gives an id it had to cut a hash of the

@@ -314,6 +314,55 @@ func TestInitKeepsProjectAndGlobalOnOneLine(t *testing.T) {
 	}
 }
 
+// With unbound-paws on PATH, init and init --global write one command, guard included, for every agent: Claude Code
+// runs a command both files name once. A global hook from an older paws, plain, differs: init says so.
+func TestInitOnPathWritesOneCommandInBothScopes(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(bin, 0o755)
+	if err := os.Symlink(self, filepath.Join(bin, "unbound-paws")); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("PATH", bin)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
+	for _, agent := range []string{"claude", "codex"} {
+		a := findAgent(agent)
+		project, user := a.HookFile(false, repo), a.HookFile(true, "")
+		Init([]string{"--agent", agent})
+		_, out := captureStdout(t, func() int { return Init([]string{"--agent", agent, "--global"}) })
+		want := a.HookCommand("unbound-paws gate")
+		if hookGuard() {
+			want = guardedCommand(want, "PreToolUse")
+		}
+		if p, g := pawsCommandIn(project), pawsCommandIn(user); p != want || g != want {
+			t.Errorf("%s: project %q and global %q, want both %q", agent, p, g, want)
+		}
+		if strings.Contains(out, "different paws hook") {
+			t.Errorf("%s: the same command in both scopes is no different hook:\n%s", agent, out)
+		}
+		if !hookGuard() {
+			continue
+		}
+		// An older paws wrote the global hook plain: a different string, so Claude Code ran both.
+		doc := settingsDoc{}
+		ensureHooksFor(a, doc, a.HookCommand("unbound-paws gate"), false)
+		writeSettings(user, doc)
+		os.Remove(project)
+		_, out = captureStdout(t, func() int { return Init([]string{"--agent", agent}) })
+		if !strings.Contains(out, "has a different paws hook. Run `unbound-paws init --global"+agentFlag(a)+"` too") {
+			t.Errorf("%s: project init should point at init --global for a plain global hook:\n%s", agent, out)
+		}
+	}
+}
+
 // npx puts its own node_modules/.bin first on PATH; an installed unbound-paws further along still
 // counts, so a project init through npx reuses the global `unbound-paws gate`.
 func TestCliPathLooksPastNpxBin(t *testing.T) {

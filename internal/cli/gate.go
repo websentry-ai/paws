@@ -2,9 +2,15 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +50,7 @@ func Gate(args []string) (code int) {
 	}()
 
 	data, err := io.ReadAll(os.Stdin)
-	if err != nil {
+	if err != nil || takenAlready(data) {
 		return allow()
 	}
 	a := harness.Pick(adapters, agentArg(args), data)
@@ -151,6 +157,52 @@ func agentArg(args []string) string {
 		}
 	}
 	return ""
+}
+
+// hookCallWindow is how long a hook call's mark holds. The harness starts every copy of a hook at the same time, so a
+// copy that comes later than this is a call of its own.
+const hookCallWindow = 10 * time.Second
+
+// dedupeHookCalls is off in tests that send the gate the same call again.
+var dedupeHookCalls = true
+
+// takenAlready reports whether another paws process already took this exact hook call. A hook in both the user's and
+// the repo's hook file runs twice: Codex runs every copy, and Claude Code runs both when their commands differ (an
+// older init, a copied binary in one scope). Both copies get the same input at the same time. The first creates
+// ~/.paws/calls/<hash of the input>, which only one process can do, and the gate runs once; the second allows, and
+// the harness still applies the first copy's deny.
+//
+// Only a call that names itself counts: a session and a tool call's id, or a Codex turn. Claude Code's Stop, prompt
+// and session start carry no id, and two turns in a row can send the same input, so those always run.
+func takenAlready(data []byte) bool {
+	dir := gate.UserDir()
+	var call struct {
+		Session string `json:"session_id"`
+		Tool    string `json:"tool_use_id"`
+		Turn    string `json:"turn_id"`
+	}
+	if !dedupeHookCalls || dir == "" || json.Unmarshal(data, &call) != nil || call.Session == "" || call.Tool == "" && call.Turn == "" {
+		return false
+	}
+	dir = filepath.Join(dir, "calls")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return false
+	}
+	old, _ := os.ReadDir(dir)
+	for _, e := range old {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > hookCallWindow {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	sum := sha256.Sum256(data)
+	path := filepath.Join(dir, hex.EncodeToString(sum[:16]))
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		f.Close()
+		return false
+	}
+	st, statErr := os.Stat(path)
+	return errors.Is(err, fs.ErrExist) && statErr == nil && time.Since(st.ModTime()) <= hookCallWindow
 }
 
 func allow() int {

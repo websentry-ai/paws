@@ -287,7 +287,9 @@ denies an agent's `unbound-paws update`. A source build says to rebuild from sou
 
 Each hook runs `unbound-paws gate`: the native binary, a few milliseconds per
 tool call, no npm or network. A project and a `--global` registration are the
-same line, so Claude Code runs it once. When `init` runs from somewhere that
+same line, so Claude Code runs it once. Codex runs both, as does Claude Code when
+the lines differ (one from an older paws); the gate still decides and logs each
+tool call once. When `init` runs from somewhere that
 won't last (npx, a source build), it copies the binary to `~/.paws/bin/paws`
 and registers `"$HOME/.paws/bin/paws" gate` instead. From source:
 `go build -o paws ./cmd/paws && ./paws init`.

@@ -141,11 +141,12 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		return did
 	}
 	// A committed `unbound-paws gate` runs on teammates' machines too: guard it so a missing binary says how to
-	// install paws. The copied binary under ~/.paws/bin is not guarded, because `npm i -g` would not create it. Nor
-	// is a user's own hook file: no teammate runs it, and a plain command stays the same across paws versions, so
-	// Codex, which asks to trust a hook again when its command changes, trusts it once.
+	// install paws. The copied binary under ~/.paws/bin is not guarded, because `npm i -g` would not create it. A
+	// user's own hook file gets the same guard: Claude Code runs a command that both files name once, but two
+	// different commands both. The guard is the same in every paws version, so Codex, which asks to trust a hook
+	// again when its command changes, still trusts it once.
 	global := filepath.Clean(settingsPath) == filepath.Clean(user)
-	guard := hookGuard() && !global && command == a.HookCommand(cliName+" gate")
+	guard := hookGuard() && command == a.HookCommand(cliName+" gate")
 	written := command
 	if guard {
 		written = guardedCommand(command, "PreToolUse")
@@ -166,7 +167,7 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		did.code = 1
 		return did
 	}
-	did.guarded = guard
+	did.guarded = guard && !global // the note is about a repo's hook, which teammates run
 	fmt.Printf("%s: registered paws in %s\n  command: %s\n", a.Title(), shortPath(settingsPath), command)
 	// A different paws hook in the other scope makes the harness run paws twice: say which init fixes it.
 	other, fix := user, "`"+cliName+" init --global"+agentFlag(a)+"`"
@@ -175,7 +176,7 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		root := projectRoot(cwd)
 		other, fix = a.HookFile(false, root), "`"+cliName+" init"+agentFlag(a)+"` in "+root
 	}
-	if c := pawsCommandIn(other); c != "" && unguard(c) != unguard(written) {
+	if c := pawsCommandIn(other); c != "" && c != written {
 		fmt.Printf("%s has a different paws hook. Run %s too,\nso %s runs paws once.\n", shortPath(other), fix, a.Title())
 	}
 	return did

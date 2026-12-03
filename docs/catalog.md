@@ -135,6 +135,12 @@ If you already have your own skill by the same name in a folder an agent loads, 
 installs neither that skill nor the rules that need it, and says so. Rename or remove
 yours, then run `add` (or `sync`) again. The portal works the same way.
 
+Every catalog skill is pinned to a GitHub commit and a content hash, and laptops install only
+files that hash to it. A new install gets the newest pinned version; after
+that, a skill you turned on in the portal moves to a newer version only when
+you approve the update there. Only skills whose repos grant a licence are in
+the catalog.
+
 `upstream.repo` is a host path (`github.com/owner/repo`, fetched over https)
 and `upstream.ref` a full commit SHA; `unbound-paws validate` rejects anything else,
 and `unbound-paws add` validates whatever catalog it reads before installing.

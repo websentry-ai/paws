@@ -27,7 +27,7 @@ func TestDetectInstall(t *testing.T) {
 		"/home/linuxbrew/.linuxbrew/Caskroom/unbound-paws/0.5.1/unbound-paws":         "brew upgrade --cask unbound-paws",
 		"/usr/local/lib/node_modules/unbound-paws/bin/paws.js":                        "npm install -g --prefix /usr/local unbound-paws@latest",
 		"/Users/me/.nvm/versions/node/v22.1.0/lib/node_modules/unbound-paws/bin/paws": "npm install -g --prefix /Users/me/.nvm/versions/node/v22.1.0 unbound-paws@latest",
-		`C:\Users\me\AppData\Roaming\npm\node_modules\unbound-paws\bin\paws.exe`:      "npm install -g --prefix C:/Users/me/AppData/Roaming/npm unbound-paws@latest",
+		`C:\Users\me\AppData\Roaming\npm\node_modules\unbound-paws\bin\paws.exe`:      "", // npm can't replace a running paws.exe
 		"/Users/me/.npm/_npx/1a2b/node_modules/unbound-paws/bin/paws":                 "",
 		"/Users/me/.local/bin/unbound-paws":                                           "release",
 		"/opt/tools/unbound-paws":                                                     "release",
@@ -364,13 +364,14 @@ func TestUpdateComparesTheTargetsVersion(t *testing.T) {
 	}
 }
 
-// npm on Windows puts unbound-paws.cmd on PATH beside node_modules: that is an npm install.
+// npm on Windows puts unbound-paws.cmd on PATH beside node_modules: an npm install, but one paws can't update while
+// its paws.exe runs from the package folder, so it says to run npm.
 func TestDetectInstallWindowsNpmShim(t *testing.T) {
 	prefix := t.TempDir()
 	os.MkdirAll(filepath.Join(prefix, "node_modules", "unbound-paws"), 0o755)
 	os.WriteFile(filepath.Join(prefix, "node_modules", "unbound-paws", "package.json"), []byte("{}"), 0o644)
 	m := detectInstall(filepath.Join(prefix, "unbound-paws.cmd"))
-	if m.kind != "npm" || !strings.Contains(strings.Join(m.cmd, " "), "--prefix "+prefix+" unbound-paws@latest") {
+	if m.kind != "" || !strings.Contains(m.why, "npm install -g unbound-paws@latest") {
 		t.Errorf("%+v", m)
 	}
 	if m := detectInstall(filepath.Join(t.TempDir(), "unbound-paws.cmd")); m.kind != "" {
@@ -501,5 +502,26 @@ func TestUpdateFinishReportsAnUnreadableHookFolder(t *testing.T) {
 	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); return c })
 	if code != 1 || !strings.Contains(errOut, "can't read "+filepath.Join(dir, "settings.json")) {
 		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// `init --settings .claude/settings.local.json` puts the hook in the repo's local settings: the refresh visits it too.
+func TestUpdateFinishRewritesSettingsLocal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	repo := filepath.Join(home, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	t.Chdir(repo)
+	local := filepath.Join(repo, ".claude", "settings.local.json")
+	os.MkdirAll(filepath.Dir(local), 0o755)
+	os.WriteFile(local, []byte(`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"unbound-paws gate","timeout":5}]}]}}`), 0o644)
+	if code, out := captureStdout(t, func() int { return Update([]string{"--finish"}) }); code != 0 || !strings.Contains(out, "settings.local.json") {
+		t.Fatalf("exit %d, stdout %q", code, out)
+	}
+	if data, _ := os.ReadFile(local); !strings.Contains(string(data), `"Stop"`) {
+		t.Errorf("settings.local.json after --finish: %s", data)
 	}
 }

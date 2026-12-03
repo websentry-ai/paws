@@ -65,12 +65,13 @@ func detectInstall(path string) installMethod {
 		return installMethod{why: "it runs from npx's cache, which keeps one copy per version"}
 	case strings.Contains(p, "/node_modules/unbound-paws/"):
 		mods := p[:strings.Index(p, "/node_modules/unbound-paws/")]
-		prefix, npm := mods, mods+"/npm.cmd" // Windows: <prefix>\node_modules
-		if strings.HasSuffix(mods, "/lib") {
-			prefix = strings.TrimSuffix(mods, "/lib")
-			npm = prefix + "/bin/npm"
+		if !strings.HasSuffix(mods, "/lib") {
+			// Windows (<prefix>\node_modules): this paws.exe runs from the package folder npm must replace, and
+			// Windows won't let it while paws runs.
+			return installMethod{why: "npm can't replace the package while its paws.exe runs: run `npm install -g unbound-paws@latest` yourself"}
 		}
-		return installMethod{kind: "npm", cmd: []string{tool(filepath.FromSlash(npm), "npm"), "install", "-g", "--prefix", filepath.FromSlash(prefix), "unbound-paws@latest"}}
+		prefix := strings.TrimSuffix(mods, "/lib")
+		return installMethod{kind: "npm", cmd: []string{tool(filepath.FromSlash(prefix+"/bin/npm"), "npm"), "install", "-g", "--prefix", filepath.FromSlash(prefix), "unbound-paws@latest"}}
 	}
 	return installMethod{kind: "release"}
 }
@@ -165,7 +166,7 @@ func Update(args []string) int {
 			return 1
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "paws: can't tell how %s was installed (%s).\n%s\n", tilde(target), m.why, byHand)
+		fmt.Fprintf(os.Stderr, "paws: can't update %s itself: %s.\n%s\n", tilde(target), m.why, byHand)
 		return 1
 	}
 	// The new binary refreshes what a new version may need: the hook's copy in ~/.paws/bin, and hook entries whose
@@ -185,7 +186,7 @@ func Update(args []string) int {
 		return code
 	}
 	fmt.Printf("Updated to %s.\n", latest)
-	fmt.Printf("A repo set up with `%s init` (not --global) gets new hook entries when you run `%s init` there again.\n", cliName, cliName)
+	fmt.Printf("A repo set up with `%s init` (not --global), or a hook file set up with --settings, gets new hook entries when you run that `%s init` again.\n", cliName, cliName)
 	return 0
 }
 
@@ -560,7 +561,12 @@ func updateFinish() int {
 	}
 	cwd, _ := os.Getwd()
 	for _, a := range adapters {
-		for _, path := range []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))} {
+		files := []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))}
+		if a == defaultAdapter() {
+			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook.
+			files = append(files, filepath.Join(projectRoot(cwd), ".claude", "settings.local.json"))
+		}
+		for _, path := range files {
 			if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 				continue
 			}

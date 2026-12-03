@@ -154,7 +154,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 			// Earlier counts too: tests run, or files listed, before the blocked call still came first, and so does
 			// what another agent ran between the block and the retry. The retry's own parallel batch ran alongside it,
 			// not first: only calls logged before it count, and it.
-			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e) || seen(othersBefore(calls, blocked, scope[retry]), e)
+			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e) || seen(othersBefore(calls, blocked, batchStart, scope[retry]), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -211,11 +211,14 @@ func beforeRetry(scope []Call, retry int) []Call {
 	return append(out, scope[retry])
 }
 
-// othersBefore is the calls after the block by agents other than the blocked one, logged before the retry.
-func othersBefore(calls []Call, blocked int, retry Call) []Call {
+// othersBefore is the calls after the block, logged before the retry, by other agents already running before the
+// blocked call's batch began: one launched in that batch ran alongside the blocked call, and one launched after the
+// block is in scope (beforeRetry reads it).
+func othersBefore(calls []Call, blocked int, batchStart time.Time, retry Call) []Call {
+	starts := agentStarts(calls)
 	var out []Call
 	for _, c := range calls[blocked+1:] {
-		if c.Agent != calls[blocked].Agent && c.At.Before(retry.At) {
+		if c.Agent != calls[blocked].Agent && starts[c.Agent].Before(batchStart) && c.At.Before(retry.At) {
 			out = append(out, c)
 		}
 	}
@@ -233,11 +236,9 @@ func afterRetry(scope []Call, retry int) []Call {
 	return out
 }
 
-// inScope is the blocked agent's calls after the block, with, for a main-conversation block, every subagent whose
-// first call came after it.
-func inScope(calls []Call, blocked int) []Call {
-	b := calls[blocked]
-	first := map[string]time.Time{} // when each subagent started
+// agentStarts is when each agent started: its log's first record (AgentStart), else its first call.
+func agentStarts(calls []Call) map[string]time.Time {
+	first := map[string]time.Time{}
 	for _, c := range calls {
 		start := c.At
 		if !c.AgentStart.IsZero() {
@@ -247,6 +248,14 @@ func inScope(calls []Call, blocked int) []Call {
 			first[c.Agent] = start
 		}
 	}
+	return first
+}
+
+// inScope is the blocked agent's calls after the block, with, for a main-conversation block, every subagent whose
+// first call came after it.
+func inScope(calls []Call, blocked int) []Call {
+	b := calls[blocked]
+	first := agentStarts(calls)
 	// Only what came after the deny itself: a call in the blocked call's own batch (logged with it, before its hooks
 	// ran) wasn't a response to the block, and a subagent launched while the call waited on its hooks was already
 	// running.

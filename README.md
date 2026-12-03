@@ -273,6 +273,18 @@ launcher. Upgrade with `npm i -g unbound-paws@latest`. The Homebrew cask
 (`brew install --cask websentry-ai/tap/unbound-paws`) installs the signed and
 notarized macOS binary; upgrade with `brew upgrade --cask unbound-paws`.
 
+`unbound-paws update` does the right one for you. It finds how the `unbound-paws` your shell runs was installed:
+under Homebrew's `Caskroom` it runs `brew upgrade --cask unbound-paws`, under an npm prefix it runs that prefix's
+`npm install -g unbound-paws@latest` (on Windows it asks you to run that yourself, since npm can't replace a running
+`paws.exe`), and anything else (install.sh, `PAWS_INSTALL_DIR`, a copied binary) it replaces
+in place with the latest release, checked against `checksums.txt` as install.sh does. It says when another
+`unbound-paws` later on your PATH stays at its old version. After the update, the new version refreshes the hook's copy
+in `~/.paws/bin` and rewrites paws's hook entries (your user settings, and this repo's) if their shape changed, keeping
+your rules, trust and login. paws keeps no list of the other repos set up with `init`, or of hook files named with
+`--settings`: run that `unbound-paws init` again to give them new hook entries.
+`update --check` only compares versions. Run it yourself, in a terminal: it refuses an agent's command, and the hook
+denies an agent's `unbound-paws update`. A source build says to rebuild from source instead.
+
 Each hook runs `unbound-paws gate`: the native binary, a few milliseconds per
 tool call, no npm or network. A project and a `--global` registration are the
 same line, so Claude Code runs it once. When `init` runs from somewhere that

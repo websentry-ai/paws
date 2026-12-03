@@ -439,30 +439,69 @@ var (
 // updateReason is the deny for an agent's command that runs paws update.
 const updateReason = "paws: only the user updates paws, since it gates the agent. Ask them to run `" + cliName + " update` in their terminal."
 
-// pawsUpdate is paws or unbound-paws as a command word, then update.
-var pawsUpdate = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?\s+['"]?update\b`)
-
-// runsUpdate reports whether a Bash command may run `paws update`: paws then update as words, or update after a paws
-// command (a path to it, npx with a version, env and the like) in the same command.
+// runsUpdate reports whether a Bash command runs `paws update`: a command whose program is paws or unbound-paws (a
+// path to it, npx with a version, a variable when the line names paws) with update among its arguments, read with the
+// shell parser, so quoted text that only mentions it (echo 'paws update', a commit message) doesn't count. It looks
+// through sudo, env, script and the like, and inside sh -c and eval. A line the parser can't read counts when it
+// names paws and update.
 func runsUpdate(command string) bool {
-	if pawsUpdate.MatchString(command) {
-		return true
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return pawsWord.MatchString(command) && regexp.MustCompile(`\bupdate\b`).MatchString(command)
 	}
-	for _, c := range rule.Commands(command) {
-		w := strings.Fields(c)
-		for i, x := range w {
-			// paws by path or name, or a variable as the command when the line names paws (P=unbound-paws; $P update).
-			if !runsPaws(x) && !(strings.HasPrefix(x, "$") && pawsWord.MatchString(command)) {
-				continue
+	found := false
+	var visit func(node syntax.Node, depth int)
+	visit = func(node syntax.Node, depth int) {
+		syntax.Walk(node, func(n syntax.Node) bool {
+			x, ok := n.(*syntax.CallExpr)
+			if !ok || found {
+				return !found
 			}
-			for _, y := range w[i+1:] {
-				if strings.Trim(y, `'"`) == "update" {
-					return true
+			args := make([]string, len(x.Args))
+			for i, a := range x.Args {
+				args[i] = wordText(a)
+			}
+			args, _ = unwrap(args)
+			if len(args) == 0 {
+				return true
+			}
+			switch base := filepath.Base(args[0]); {
+			case runsPaws(args[0]) || strings.HasPrefix(args[0], "$") && pawsWord.MatchString(command):
+				found = slices.Contains(args[1:], "update")
+			case base == "npx" || base == "bunx" || base == "pnpx":
+				for i, a := range args[1:] {
+					if !strings.HasPrefix(a, "-") {
+						found = runsPaws(a) && slices.Contains(args[i+2:], "update")
+						break
+					}
+				}
+			case depth < 4 && len(args) > 1 && (base == "sh" || base == "bash" || base == "zsh" || base == "dash" || base == "ksh" || base == "script"):
+				// sh -c, -lc and the like; script -c (Linux), and BSD script's `script [-q] file command...`.
+				for i, a := range args[1 : len(args)-1] {
+					if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'c') {
+						if nested, err := syntax.NewParser().Parse(strings.NewReader(args[i+2]), ""); err == nil {
+							visit(nested, depth+1)
+						}
+					}
+				}
+				if base == "script" {
+					ops := operands(args[1:])
+					if len(ops) > 1 {
+						if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(ops[1:], " ")), ""); err == nil {
+							visit(nested, depth+1)
+						}
+					}
+				}
+			case base == "eval" && depth < 4:
+				if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(args[1:], " ")), ""); err == nil {
+					visit(nested, depth+1)
 				}
 			}
-		}
+			return !found
+		})
 	}
-	return false
+	visit(f, 0)
+	return found
 }
 
 // runsTrust reports whether a Bash command may run `paws trust` or `paws untrust`, however it is wrapped (env, script,

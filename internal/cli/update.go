@@ -163,6 +163,13 @@ func Update(args []string) int {
 	if p := cliPath(); p != "" {
 		newBin = p
 	}
+	// Homebrew's tap and npm's registry get a release a little after GitHub: their tool can succeed and leave the old
+	// version. Say so rather than claim the update.
+	got := installedVersion(newBin)
+	if got != latest {
+		fmt.Fprintf(os.Stderr, "paws: %s finished, but unbound-paws is %s, not %s: %s doesn't have it yet. Try again in a while.\n", m.kind, printable(got), latest, map[string]string{"brew": "the Homebrew tap", "npm": "the npm registry", "release": "the release"}[m.kind])
+		return 1
+	}
 	// A release from before `update` doesn't know --finish (an unknown command, exit 2): it has nothing to refresh.
 	var errBuf bytes.Buffer
 	finish := runnable(newBin, "update", "--finish")
@@ -180,6 +187,15 @@ func Update(args []string) int {
 	fmt.Printf("Updated to %s.\n", latest)
 	fmt.Printf("A repo set up with `%s init` (not --global) gets new hook entries when you run `%s init` there again.\n", cliName, cliName)
 	return 0
+}
+
+// installedVersion is what the binary at path says its version is ("" when it doesn't answer).
+func installedVersion(path string) string {
+	out, err := runnable(path, "version").Output()
+	if v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "paws "); err == nil && ok {
+		return strings.TrimPrefix(v, "v")
+	}
+	return ""
 }
 
 // targetVersion is the version of the binary at target: this one's when it is this binary or doesn't answer.

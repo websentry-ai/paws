@@ -236,7 +236,8 @@ func TestUpdateRunsBrewOrNpm(t *testing.T) {
 			os.Symlink(installed, bin) // as the cask and npm link the command
 			args := filepath.Join(prefix, "args.txt")
 			os.MkdirAll(filepath.Join(prefix, "bin"), 0o755)
-			os.WriteFile(filepath.Join(prefix, c.tool), []byte("#!/bin/sh\necho \"$@\" > "+args+"\n"), 0o755)
+			// The tool records its arguments and installs 9.9.9 in place, as brew and npm would.
+			os.WriteFile(filepath.Join(prefix, c.tool), []byte("#!/bin/sh\necho \"$@\" > "+args+"\ncat > "+installed+" <<'EOF'\n"+script("9.9.9")+"EOF\n"), 0o755)
 			code, out := captureStdout(t, func() int { return Update(nil) })
 			if code != 0 || !strings.Contains(out, "Running: "+filepath.Join(prefix, c.tool)) {
 				t.Fatalf("exit %d, stdout %q", code, out)
@@ -308,7 +309,9 @@ func TestGateDeniesAnAgentRunningUpdate(t *testing.T) {
 			t.Errorf("%q: %+v", cmd, d)
 		}
 	}
-	for _, cmd := range []string{"git commit -m 'update paws docs'", "brew update", "npm update", "unbound-paws sync"} {
+	for _, cmd := range []string{"git commit -m 'update paws docs'", "brew update", "npm update", "unbound-paws sync",
+		"git commit -m 'Document paws update'", "echo 'paws update'", "grep -n update ~/paws/README.md",
+		"cat x | sh", "bash", "script"} { // a bare shell must not crash the check (the gate would fail open)
 		if runsUpdate(cmd) {
 			t.Errorf("%q doesn't run paws update", cmd)
 		}
@@ -395,6 +398,28 @@ func TestUpdateFinishReportsAFailedHookCopy(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); return c })
 	if code != 1 || !strings.Contains(errOut, "couldn't update the hook's copy") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// brew or npm can succeed and still leave the old version (the tap or registry doesn't have the release yet): update
+// says so and fails instead of claiming the new version.
+func TestUpdateSaysWhenTheToolLeftTheOldVersion(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	prefix := filepath.Join(filepath.Dir(filepath.Dir(bin)), "prefix")
+	os.MkdirAll(prefix, 0o755)
+	prefix, _ = filepath.EvalSymlinks(prefix)
+	installed := filepath.Join(prefix, "Caskroom", "unbound-paws", "1.0.0", "unbound-paws")
+	os.MkdirAll(filepath.Dir(installed), 0o755)
+	os.WriteFile(installed, []byte(script("1.0.0")), 0o755)
+	os.Remove(bin)
+	os.Symlink(installed, bin)
+	os.MkdirAll(filepath.Join(prefix, "bin"), 0o755)
+	os.WriteFile(filepath.Join(prefix, "bin", "brew"), []byte("#!/bin/sh\nexit 0\n"), 0o755) // "already up to date"
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update(nil) }); return c })
+	if code != 1 || !strings.Contains(errOut, "brew finished, but unbound-paws is 1.0.0, not 9.9.9: the Homebrew tap doesn't have it yet") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }

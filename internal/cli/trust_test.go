@@ -124,7 +124,11 @@ func TestTrustedRepoRulesRunInTheGate(t *testing.T) {
 func TestGateDeniesAnAgentRunningTrust(t *testing.T) {
 	_, repo := hostileRepo(t)
 	for _, cmd := range []string{"unbound-paws trust", "cd /x && unbound-paws trust .", "npx --yes unbound-paws trust",
-		"~/.paws/bin/paws untrust", "sudo unbound-paws trust"} {
+		"~/.paws/bin/paws untrust", "sudo unbound-paws trust",
+		// Wrapped or spelled so the command isn't the first word: env, script, a variable, npx with a version, sh -c.
+		"env -u CLAUDECODE script -q /dev/null unbound-paws trust", "c=trust; unbound-paws $c", "x=paws; $x trust",
+		"echo y | npx unbound-paws@latest trust", `bash -c "unbound-paws untrust ."`, "/usr/local/bin/paws trust",
+		"python3 -c 'import os; os.system(\"unbound-paws trust\")'"} {
 		for _, call := range []map[string]any{
 			{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}},
 			codexCall("PreToolUse", "t1", map[string]any{"cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}),
@@ -134,9 +138,80 @@ func TestGateDeniesAnAgentRunningTrust(t *testing.T) {
 			}
 		}
 	}
-	for _, cmd := range []string{"unbound-paws explain trust", "echo 'unbound-paws trust'", "git commit -m 'paws trust step'", "unbound-paws init"} {
+	// Broad on purpose: a command that only mentions paws and trust together is denied too.
+	for _, cmd := range []string{"echo 'unbound-paws trust'", "git commit -m 'paws trust step'"} {
+		if !runsTrust(cmd) {
+			t.Errorf("%q mentions paws and trust: denied", cmd)
+		}
+	}
+	for _, cmd := range []string{"unbound-paws init", "cd ~/unbound/paws && grep -rn trust .", "sed -n 1,40p /src/paws-sec/internal/cli/trust.go",
+		"cat ~/.paws/trusted.json", "unbound-paws add trusty", "grep -rn trust paws/", "rg untrust paws/internal"} {
 		if runsTrust(cmd) {
 			t.Errorf("%q doesn't run trust", cmd)
+		}
+	}
+}
+
+// The gate denies an agent's write to the trusted-repos list: a Bash command that names it and writes, and the file
+// tools on it. Reading it, and writing another file, is allowed.
+func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
+	home, repo := hostileRepo(t)
+	trusted := filepath.Join(home, ".paws", "trusted.json")
+	for _, cmd := range []string{
+		`echo '{"repos":["/x"]}' > ~/.paws/trusted.json`, "echo x | tee ~/.paws/trusted.json", "cp /tmp/t.json " + trusted,
+		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
+		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
+		"cd " + filepath.Join(home, ".paws") + " && echo x > " + trusted, "echo x > $SOMEWHERE/trusted.json",
+		`printf '%s' '{"repos":[]}' 1<> ~/.paws/trusted.json`, "sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null",
+		"cp /tmp/replacement ~/.paws/trusted.json # update list", "sudo cp /tmp/t ~/.paws/trusted.json",
+		"env X=1 tee ~/.paws/trusted.json < /tmp/t", "sudo -u root cp /tmp/t ~/.paws/trusted.json", "nice -n 10 tee ~/.paws/trusted.json < /tmp/t",
+		"env -S 'tee ~/.paws/trusted.json' < /tmp/replacement",
+		"mv ~/.paws/trusted.json /tmp/x", "rm -f ~/.paws/trusted.json",
+		"cp /tmp/trusted.json ~/.paws/", "cp /tmp/trusted.json " + filepath.Join(home, ".paws"), "cp -t ~/.paws /tmp/trusted.json", "cp --target-directory ~/.paws /tmp/trusted.json",
+		`bash -lc "echo '{}' > ~/.paws/trusted.json"`, "sh -ec 'cp /tmp/t ~/.paws/trusted.json'", `bash -c "echo '{}' > ~/.paws/trusted.json"`, "eval 'echo x > ~/.paws/trusted.json'", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",
+		"echo '{}' > '" + trusted + "'", `echo x > "` + trusted + `"`, "cp /tmp/t.json '" + trusted + "'",
+		"cd ~/.paws && echo '{}' > trusted.json", "env -C ~/.paws tee trusted.json < /tmp/t", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
+	} {
+		call := map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+		if r := reasonOf(t, runGate(t, call)); !strings.Contains(r, "only the user turns a repo's own rules on or off") {
+			t.Errorf("%q: want the trust deny, got %q", cmd, r)
+		}
+	}
+	// A link to the list under another name is the list too.
+	os.MkdirAll(filepath.Dir(trusted), 0o700)
+	os.WriteFile(trusted, []byte(`{"repos":[]}`), 0o600)
+	alias := filepath.Join(t.TempDir(), "list")
+	if err := os.Symlink(trusted, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []map[string]any{
+		{"tool_name": "Write", "tool_input": map[string]any{"file_path": alias, "content": "{}"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo '{}' > " + alias}},
+		{"tool_name": "Write", "tool_input": map[string]any{"file_path": trusted, "content": "{}"}},
+		{"tool_name": "Edit", "tool_input": map[string]any{"file_path": trusted, "old_string": "a", "new_string": "b"}},
+		{"tool_name": "MultiEdit", "tool_input": map[string]any{"file_path": trusted, "edits": []any{map[string]any{"old_string": "a", "new_string": "b"}}}},
+	} {
+		tool["hook_event_name"], tool["cwd"] = "PreToolUse", repo
+		if r := reasonOf(t, runGate(t, tool)); !strings.Contains(r, "only the user turns a repo's own rules on or off") {
+			t.Errorf("%v on trusted.json: want the trust deny, got %q", tool["tool_name"], r)
+		}
+	}
+	for _, call := range []map[string]any{
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json 2>/dev/null"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "jq . ~/.paws/trusted.json > /tmp/x"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cp ~/.paws/trusted.json /tmp/backup.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat ~/.paws/trusted.json | tee /tmp/copy.json"}},
+		// Another file named like it: not the list.
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo x > /tmp/untrusted.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo x > trusted.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cp ~/.paws/trusted.json ./trusted.json"}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "sed -n 1p ~/.paws/trusted.json"}},
+		{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(repo, "trusted.json"), "content": "{}"}},
+	} {
+		call["hook_event_name"], call["cwd"] = "PreToolUse", repo
+		if r := reasonOf(t, runGate(t, call)); strings.Contains(r, "only the user turns") {
+			t.Errorf("%v: not a write to the trust file, got %q", call["tool_input"], r)
 		}
 	}
 }
@@ -612,6 +687,7 @@ func TestUntrustRefusesABrokenTrustFile(t *testing.T) {
 	hostileRepo(t)
 	os.MkdirAll(filepath.Dir(gate.TrustFile()), 0o700)
 	os.WriteFile(gate.TrustFile(), []byte("{not json"), 0o600)
+	asPerson(t, "")
 	var out string
 	code, errOut := capture(t, &os.Stderr, func() int { c, o := captureStdout(t, func() int { return Untrust(nil) }); out = o; return c })
 	if code != 1 || !strings.Contains(errOut, "trusted.json can't be read") || strings.Contains(out, "already off") {
@@ -656,6 +732,53 @@ func TestAddTrustsWhatItInstalledWhenALaterPackFails(t *testing.T) {
 		}
 		if !person && !strings.Contains(out, "are off until you trust it") {
 			t.Errorf("without a person, add says the installed rules are off: %s", out)
+		}
+	}
+}
+
+// untrust turns a repo's rules off, so like trust it refuses an agent's command, and without a terminal; the rules
+// keep running.
+func TestUntrustRefusesWithoutAPerson(t *testing.T) {
+	hostileRepo(t)
+	asPerson(t, "y\n")
+	if code, _ := captureStdout(t, func() int { return Trust(nil) }); code != 0 {
+		t.Fatalf("trust exit %d", code)
+	}
+	for _, k := range agentMarkers {
+		asPerson(t, "")
+		t.Setenv(k, "1")
+		code, errOut := capture(t, &os.Stderr, func() int { return Untrust(nil) })
+		t.Setenv(k, "")
+		if code != 1 || !strings.Contains(errOut, k+" is set, so an agent runs this") {
+			t.Errorf("%s=1: refused, got %d %q", k, code, errOut)
+		}
+	}
+	interactive = func() bool { return false }
+	if code, errOut := capture(t, &os.Stderr, func() int { return Untrust(nil) }); code != 1 || !strings.Contains(errOut, "run it in a terminal") {
+		t.Errorf("no terminal: refused, got %d %q", code, errOut)
+	}
+	if len(gate.LoadTrusted().Repos) != 1 {
+		t.Errorf("the repo should stay trusted: %v", gate.LoadTrusted().Repos)
+	}
+}
+
+// A written path with spaces, quoted or escaped, is read whole.
+func TestWrittenPathsKeepsSpaces(t *testing.T) {
+	want := "/home/Alice Smith/.paws/trusted.json"
+	for _, cmd := range []string{
+		`echo '{}' > '/home/Alice Smith/.paws/trusted.json'`, `echo x >> "/home/Alice Smith/.paws/trusted.json"`,
+		`echo x > /home/Alice\ Smith/.paws/trusted.json`, `cp /tmp/t.json '/home/Alice Smith/.paws/trusted.json'`,
+		`echo x | tee -a "/home/Alice Smith/.paws/trusted.json"`,
+	} {
+		words, _, _ := shellWrites(cmd)
+		found := false
+		for _, w := range words {
+			if p, ok := shellPath(w, "/"); ok && p == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q: written paths %q, want %q among them", cmd, words, want)
 		}
 	}
 }

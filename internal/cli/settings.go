@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +56,106 @@ func marshalPlain(v any, indent string) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// userSettings reports whether path is a harness's user settings file (~/.claude/settings.json, ~/.codex/hooks.json).
+func userSettings(path string) bool {
+	for _, a := range adapters {
+		if filepath.Clean(a.HookFile(true, "")) == filepath.Clean(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// repoSettings reports whether path is a harness's settings file of the repo at root.
+func repoSettings(path, root string) bool {
+	for _, a := range adapters {
+		if filepath.Clean(a.HookFile(false, root)) == filepath.Clean(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// inside reports whether path is in the folder root, through symlinks to either.
+func inside(path, root string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	// The deepest folder of path that exists, resolved; the rest (not created yet) joined back on.
+	rest := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if d, err := filepath.EvalSymlinks(dir); err == nil {
+			path = filepath.Join(d, rest)
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// danglingTarget follows a chain of links from path to the file at its end that isn't there yet.
+func danglingTarget(path string) (string, error) {
+	for range 40 {
+		fi, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		next, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(next) {
+			next = filepath.Join(filepath.Dir(path), next)
+		}
+		path = next
+	}
+	return "", errors.New("too many links")
+}
+
+// writeSettings replaces the settings file atomically. A settings.json that is a link (to a dotfiles repo, say) stays
+// a link: the file it points to is the one replaced. A file that isn't writable is left alone, with an error.
 func writeSettings(path string, doc settingsDoc) error {
+	// A repo's own settings file (<repo>/.claude/settings.json, <repo>/.codex/hooks.json) is checked to stay inside
+	// the repo; the user's own, and one named with --settings, are written wherever they point.
+	root := filepath.Dir(filepath.Dir(path))
+	user := userSettings(path) || !repoSettings(path, root)
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// A link to a file not there yet (a dotfiles repo not filled in): paws writes that file, at the end of
+			// the chain of links.
+			target, err = danglingTarget(path)
+		}
+		if err != nil {
+			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)
+		}
+		target = filepath.Join(filepath.Dir(target), filepath.Base(target))
+		if !user && !inside(target, root) {
+			return fmt.Errorf("%s is a link to %s, outside the repo; paws doesn't write through a repo's link to another place, and left it as it is", path, target)
+		}
+		path = target
+	}
+	// A repo's settings file comes with the repo, and so do the links in it: the file itself, or its .claude or
+	// .codex folder, may point anywhere on this laptop. paws writes it only inside the repo; the user's own settings
+	// (a dotfiles link) it writes wherever they point.
+	if !user && !inside(path, root) {
+		return fmt.Errorf("%s is outside the repo through a link; paws doesn't write through a repo's link to another place, and left it as it is", path)
+	}
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("can't write %s (%v); paws left it as it is. Make it writable and run this again, or add the paws hook yourself", path, err)
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

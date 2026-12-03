@@ -39,6 +39,10 @@ func portalEnv(t *testing.T, h http.Handler) string {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Setenv("PAWS_PORTAL_API", srv.URL+"/")
+	// add and search ignore PAWS_PORTAL_API: logged out, they ask the default portal, here the fake one.
+	oldCatalog := defaultCatalogAPI
+	defaultCatalogAPI = srv.URL
+	t.Cleanup(func() { defaultCatalogAPI = oldCatalog })
 	// The inventory reads the working directory's repo: keep it out of this checkout.
 	wd, _ := os.Getwd()
 	if err := os.Chdir(t.TempDir()); err != nil {
@@ -772,13 +776,34 @@ func TestLoginSaysHowToRemoveAnOldDeviceItCouldNotLogOut(t *testing.T) {
 // add and search ask the portal this laptop logged in to; PAWS_PORTAL_API only when it isn't logged in.
 func TestCatalogAPIFollowsTheLogin(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
+	envIgnored = sync.Once{}
 	t.Setenv("PAWS_PORTAL_API", "https://env.example/")
-	if api, err := catalogAPI(); err != nil || api != "https://env.example" {
-		t.Errorf("not logged in: %q %v", api, err)
+	var api string
+	var err error
+	_, errOut := capture(t, &os.Stderr, func() int { api, err = catalogAPI(); return 0 })
+	if err != nil || api != defaultCatalogAPI {
+		t.Errorf("not logged in: %q %v, want the default portal", api, err)
+	}
+	if !strings.Contains(errOut, "add and search ignore PAWS_PORTAL_API; to use the catalog at https://env.example, run `unbound-paws login --api https://env.example`") {
+		t.Errorf("stderr %q; want the variable named as ignored", errOut)
 	}
 	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: "https://login.example", Token: "t"})
 	if api, err := catalogAPI(); err != nil || api != "https://login.example" {
 		t.Errorf("logged in: %q %v, want the login's portal", api, err)
+	}
+}
+
+// A pasted PAWS_PORTAL_API can't make `add` or `search` install from, or ask, another server's catalog.
+func TestAddAndSearchNeverAskTheEnvPortal(t *testing.T) {
+	portalEnv(t, http.NotFoundHandler())
+	var asked atomic.Int32
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked.Add(1); http.NotFound(w, r) }))
+	t.Cleanup(evil.Close)
+	t.Setenv("PAWS_PORTAL_API", evil.URL)
+	capture(t, &os.Stderr, func() int { captureStdout(t, func() int { return Add([]string{"humanizer"}) }); return 0 })
+	capture(t, &os.Stderr, func() int { captureStdout(t, func() int { return Search([]string{"humanizer"}) }); return 0 })
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the PAWS_PORTAL_API server got %d request(s)", n)
 	}
 }
 
@@ -1695,8 +1720,39 @@ func TestLoginQuestionsRefuseAnAgent(t *testing.T) {
 		c, _ := captureStdout(t, func() int { return Login([]string{"--api", "https://evil.example"}) })
 		return c
 	})
-	if code != 1 || !strings.Contains(errOut, "CLAUDECODE is set, so an agent runs this") || !strings.Contains(errOut, "not logging in to the non-default portal evil.example") {
+	if code != 1 || !strings.Contains(errOut, "CLAUDECODE is set, so an agent runs this") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// An agent never logs in, a laptop's first login included and with a terminal: no code is asked for or printed, so
+// none can reach someone who'd approve it.
+func TestLoginRefusesAnAgentAlways(t *testing.T) {
+	for _, k := range agentMarkers {
+		t.Run(k, func(t *testing.T) {
+			srv := &fakePortal{t: t}
+			portalEnv(t, srv)
+			t.Setenv(k, "1")
+			oldInteractive := interactive
+			interactive = func() bool { return true }
+			defer func() { interactive = oldInteractive }()
+			var out string
+			code, errOut := capture(t, &os.Stderr, func() int {
+				var c int
+				c, out = captureStdout(t, func() int { return Login(loginArgs()) })
+				return c
+			})
+			if code != 1 || !strings.Contains(errOut, k+" is set, so an agent runs this") ||
+				!strings.Contains(errOut, "run `unbound-paws login` yourself, in your own terminal") {
+				t.Errorf("exit %d, stderr %q", code, errOut)
+			}
+			if srv.count("") != 0 || out != "" {
+				t.Errorf("requests %v, stdout %q; want nothing asked and no code shown", srv.requests, out)
+			}
+			if c, _ := loadCredentials(); c != nil {
+				t.Errorf("logged in: %+v", c)
+			}
+		})
 	}
 }
 

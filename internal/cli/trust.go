@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/rule"
@@ -189,6 +192,14 @@ func Untrust(args []string) int {
 	if !ok {
 		fmt.Fprintln(os.Stderr, "usage: unbound-paws untrust [path]")
 		return 2
+	}
+	if k := agentEnv(); k != "" {
+		fmt.Fprintf(os.Stderr, "paws: %s is set, so an agent runs this. Untrusting a repo turns off its rules: run `%s untrust` yourself, in your terminal.\n", k, cliName)
+		return 1
+	}
+	if !interactive() {
+		fmt.Fprintf(os.Stderr, "paws: `%s untrust` turns a repo's rules off: run it in a terminal.\n", cliName)
+		return 1
 	}
 	// Every trusted root whose rules apply here: the repo's, and outside a repo each folder above with a trusted .paws.
 	t, err := gate.ReadTrusted()
@@ -407,17 +418,318 @@ func thousands(n int) string {
 // trustReason is the deny for an agent's command that runs paws trust or untrust.
 const trustReason = "paws: only the user turns a repo's own rules on or off. Ask them to run `" + cliName + " trust` (or untrust) in their terminal."
 
-// runsTrust reports whether a Bash command runs `paws trust` or `paws untrust`: unbound-paws, paws or a path to
-// either, run itself or by npx and the like.
+// pawsWord is paws or unbound-paws as a word of its own (not a folder in a path, not part of a longer name);
+// trustWord is trust or untrust as a word.
+var (
+	pawsWord  = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:unbound-)?paws(?:\.exe)?(?:@\S*)?(?:$|[^\w./-])`)
+	trustWord = regexp.MustCompile(`(?i)\b(?:un)?trust\b`)
+)
+
+// runsTrust reports whether a Bash command may run `paws trust` or `paws untrust`, however it is wrapped (env, script,
+// npx, a variable): any command with paws and trust as words, and any where trust follows a paws or unbound-paws
+// command (a path to it included). Broad on purpose: a command that only mentions both is denied too.
 func runsTrust(command string) bool {
+	if pawsWord.MatchString(command) && trustWord.MatchString(command) {
+		return true
+	}
 	for _, c := range rule.Commands(command) {
 		w := strings.Fields(c)
-		for i := 0; i+1 < len(w); i++ {
-			if b := filepath.Base(w[i]); (b == "paws" || b == cliName) && (w[i+1] == "trust" || w[i+1] == "untrust") &&
-				(i == 0 || slices.Contains([]string{"npx", "bunx", "pnpx", "pnpm", "yarn", "npm"}, filepath.Base(w[0]))) {
+		for i, x := range w {
+			if !runsPaws(x) {
+				continue
+			}
+			for _, y := range w[i+1:] {
+				if y = strings.Trim(y, `'"`); y == "trust" || y == "untrust" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// runsPaws reports whether a word runs paws: paws or unbound-paws, a path to either, or a versioned npx name.
+func runsPaws(word string) bool {
+	b := strings.ToLower(filepath.Base(strings.Trim(word, `'"`)))
+	b, _, _ = strings.Cut(b, "@")
+	b = strings.TrimSuffix(b, ".exe")
+	return b == "paws" || b == cliName
+}
+
+// shellWrites is what a Bash command writes, read with the shell parser paws uses for rules: the target of each
+// output redirect, the files of tee, truncate and sed or perl -i, dd's of=, and the destination (last argument) of cp,
+// mv, ln, install and rsync, also through sudo, env and the like, and inside sh -c or eval. A word comes back
+// unquoted, with any variable as $NAME. moves reports a cd or pushd, after which a relative path can't be placed.
+// parsed is false when the command doesn't parse.
+func shellWrites(command string) (words []string, moves, parsed bool) {
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, false, false
+	}
+	var visit func(node syntax.Node, depth int)
+	visit = func(node syntax.Node, depth int) {
+		syntax.Walk(node, func(n syntax.Node) bool {
+			switch x := n.(type) {
+			case *syntax.Stmt:
+				for _, r := range x.Redirs {
+					switch r.Op {
+					case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.RdrInOut:
+						if r.Word != nil {
+							words = append(words, wordText(r.Word))
+						}
+					}
+				}
+			case *syntax.CallExpr:
+				args := make([]string, len(x.Args))
+				for i, a := range x.Args {
+					args[i] = wordText(a)
+				}
+				var chdir bool
+				if args, chdir = unwrap(args); chdir {
+					moves = true
+				}
+				if len(args) == 0 {
+					return true
+				}
+				switch filepath.Base(args[0]) {
+				case "cd", "pushd":
+					moves = true
+				case "tee", "truncate":
+					words = append(words, operands(args[1:])...)
+				case "sed", "perl", "gsed":
+					if slices.ContainsFunc(args[1:], func(a string) bool {
+						return a == "--in-place" || strings.HasPrefix(a, "--in-place=") || inPlace.MatchString(a)
+					}) {
+						words = append(words, operands(args[1:])...)
+					}
+				case "dd":
+					for _, a := range args[1:] {
+						if v, ok := strings.CutPrefix(a, "of="); ok {
+							words = append(words, v)
+						}
+					}
+				case "cp", "ln", "install", "rsync", "mv":
+					words = append(words, copyTargets(args[1:])...)
+					if filepath.Base(args[0]) == "mv" {
+						// Moving the list away empties it, as untrust would: the sources count too.
+						words = append(words, operands(args[1:])...)
+					}
+				case "rm", "unlink", "shred":
+					words = append(words, operands(args[1:])...)
+				case "sh", "bash", "zsh", "dash", "ksh":
+					for i, a := range args[:len(args)-1] {
+						if i > 0 && len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'c') && depth < 4 { // -c, -lc, -ec
+							if nested, err := syntax.NewParser().Parse(strings.NewReader(args[i+1]), ""); err == nil {
+								visit(nested, depth+1)
+							}
+						}
+					}
+				case "eval":
+					if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(args[1:], " ")), ""); err == nil && depth < 4 {
+						visit(nested, depth+1)
+					}
+				}
+			}
+			return true
+		})
+	}
+	visit(f, 0)
+	return words, moves, true
+}
+
+// inPlace is a short flag group with -i in it (sed -i, perl -pi).
+var inPlace = regexp.MustCompile(`^-[a-zA-Z]*i`)
+
+// wrapperFlags are the commands that run another one, each with its flags that take a value (sudo -u root).
+var wrapperFlags = map[string]string{
+	"sudo": "ughpCDrtUT", "doas": "uC", "env": "uC", "nice": "n", "time": "o", "timeout": "sk",
+	"command": "", "exec": "a", "nohup": "", "stdbuf": "ioe", "ionice": "cnp",
+}
+
+// unwrap drops the commands that run another one (sudo, env, nice and the like), with their flags, the flags'
+// values and env's NAME=value. chdir reports a wrapper that changes folder first (env -C, sudo -D), as a cd does.
+func unwrap(args []string) (_ []string, chdir bool) {
+	for len(args) > 0 {
+		takes, ok := wrapperFlags[filepath.Base(args[0])]
+		if !ok {
+			return args, chdir
+		}
+		wrapper := filepath.Base(args[0])
+		args = args[1:]
+		for len(args) > 0 && (strings.HasPrefix(args[0], "-") || wrapper == "env" && strings.Contains(args[0], "=")) {
+			f := args[0]
+			args = args[1:]
+			// env -S 'cmd args': the string is the command to run, split into words.
+			if wrapper == "env" && (f == "-S" || strings.HasPrefix(f, "--split-string")) {
+				s, ok := strings.CutPrefix(f, "--split-string=")
+				if !ok && len(args) > 0 {
+					s, args = args[0], args[1:]
+				}
+				args = append(strings.Fields(s), args...)
+				break
+			}
+			if wrapper == "env" && (f == "-C" || strings.HasPrefix(f, "--chdir")) || wrapper == "sudo" && (f == "-D" || strings.HasPrefix(f, "--chdir")) {
+				chdir = true
+			}
+			if len(f) == 2 && f[0] == '-' && strings.IndexByte(takes, f[1]) >= 0 && len(args) > 0 {
+				args = args[1:] // the flag's value
+			}
+		}
+		if wrapper == "timeout" && len(args) > 0 {
+			args = args[1:] // the duration
+		}
+	}
+	return args, chdir
+}
+
+// copyTargets are the paths a cp, mv, ln, install or rsync writes: the destination, and when it is a folder (or
+// named by -t), each source's name inside it. A destination that isn't a folder never resolves to the trust file
+// with a name added, so both are offered.
+func copyTargets(args []string) []string {
+	var dir string
+	var ops []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case (a == "-t" || a == "--target-directory") && i+1 < len(args):
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--target-directory="):
+			dir = strings.TrimPrefix(a, "--target-directory=")
+		case !strings.HasPrefix(a, "-") || a == "-":
+			ops = append(ops, a)
+		}
+	}
+	sources := ops
+	if dir == "" {
+		if len(ops) < 2 {
+			return ops
+		}
+		dir, sources = ops[len(ops)-1], ops[:len(ops)-1]
+	}
+	out := []string{dir}
+	for _, s := range sources {
+		out = append(out, strings.TrimSuffix(dir, "/")+"/"+filepath.Base(s))
+	}
+	return out
+}
+
+// operands are the arguments that aren't flags.
+func operands(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// wordText is a shell word as the command receives it: quotes removed, escapes resolved, a variable as $NAME, and
+// anything paws can't know (a command substitution) as $?.
+func wordText(w *syntax.Word) string {
+	var b strings.Builder
+	for _, p := range w.Parts {
+		partText(&b, p, false)
+	}
+	return b.String()
+}
+
+func partText(b *strings.Builder, p syntax.WordPart, inDouble bool) {
+	switch x := p.(type) {
+	case *syntax.Lit:
+		v := x.Value
+		for i := 0; i < len(v); i++ {
+			if v[i] == '\\' && i+1 < len(v) && (!inDouble || strings.IndexByte("$`\"\\\n", v[i+1]) >= 0) {
+				i++
+			}
+			b.WriteByte(v[i])
+		}
+	case *syntax.SglQuoted:
+		b.WriteString(x.Value)
+	case *syntax.DblQuoted:
+		for _, q := range x.Parts {
+			partText(b, q, true)
+		}
+	case *syntax.ParamExp:
+		if x.Param != nil {
+			b.WriteString("$" + x.Param.Value)
+		}
+	default:
+		b.WriteString("$?")
+	}
+}
+
+// shellPath is a written word as a path: ~, $HOME and $PAWS_HOME expanded, relative to cwd. ok is false when another
+// variable is left in it.
+func shellPath(word, cwd string) (path string, ok bool) {
+	p := word
+	home := os.Getenv("HOME")
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = home + p[1:]
+	}
+	p = strings.NewReplacer("$HOME", home, "$PAWS_HOME", os.Getenv("PAWS_HOME")).Replace(p)
+	if strings.Contains(p, "$") {
+		return p, false
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	return p, true
+}
+
+// isTrustFile reports whether path is gate.TrustFile(), through symlinks to its folder.
+func isTrustFile(path string) bool {
+	trusted := gate.TrustFile()
+	if trusted == "" {
+		return false
+	}
+	// A link to the list, whatever its name, is the list.
+	if a, err := os.Stat(path); err == nil {
+		if b, err := os.Stat(trusted); err == nil && os.SameFile(a, b) {
+			return true
+		}
+	}
+	if !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
+		return false
+	}
+	dir, want := filepath.Dir(path), filepath.Dir(trusted)
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	if w, err := filepath.EvalSymlinks(want); err == nil {
+		want = w
+	}
+	return filepath.Clean(dir) == filepath.Clean(want)
+}
+
+// writesTrustFile reports whether a call may write the trusted-repos list (gate.TrustFile): the Write, Edit,
+// MultiEdit or NotebookEdit tool on it, or a Bash command that names trusted.json and writes.
+func writesTrustFile(c gate.Event) bool {
+	switch c.Tool {
+	case "Bash":
+		words, moves, parsed := shellWrites(c.Target)
+		if !parsed {
+			// A command the parser can't read: one that names trusted.json is denied, since paws can't tell.
+			return strings.Contains(c.Target, filepath.Base(gate.TrustFile()))
+		}
+		for _, w := range words {
+			path, ok := shellPath(w, c.Cwd)
+			named := filepath.Base(path) == filepath.Base(gate.TrustFile())
+			// Where paws can't be sure of the path, a write to a file named trusted.json may be the list, so it is
+			// denied: a variable it can't expand, or a relative path after the command changes folder (cd ~/.paws &&
+			// echo x > trusted.json).
+			relative := !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") && !strings.HasPrefix(w, "$")
+			if ok && isTrustFile(path) || named && (!ok || moves && relative) {
 				return true
 			}
 		}
+	case "Write", "Edit", "MultiEdit", "NotebookEdit":
+		path := c.Target
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(c.Cwd, path)
+		}
+		return isTrustFile(path)
 	}
 	return false
 }

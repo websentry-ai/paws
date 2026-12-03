@@ -362,7 +362,7 @@ func buildScan(creds *credentials, days int) ([]byte, history.Summary, error) {
 		api = creds.API
 	} else {
 		var err error
-		if api, err = catalogAPI(); err != nil {
+		if api, err = scanCatalogAPI(); err != nil {
 			return nil, history.Summary{}, err
 		}
 	}

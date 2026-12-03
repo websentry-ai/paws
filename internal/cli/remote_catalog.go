@@ -10,9 +10,11 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"testing/fstest"
 
 	"github.com/websentry-ai/paws/internal/catalog"
@@ -25,12 +27,38 @@ import (
 // maxSkillFiles bounds a skill download: the backend keeps skill directories up to 32 MB, base64 in JSON.
 const maxSkillFiles = 48 << 20
 
-// catalogAPI is the backend `add` and `search` ask: the one this machine logged in to, else PAWS_PORTAL_API (default
-// the hosted portal). A variable can't move a logged-in laptop's catalog elsewhere.
+// catalogAPI is the backend `add` and `search` ask: the one this machine logged in to, else the default portal.
+// PAWS_PORTAL_API is ignored, as login ignores it, so a pasted variable can't install skills from another server's
+// catalog; to use another portal's catalog, log in to it with `login --api`.
 func catalogAPI() (string, error) {
-	api := portalAPI()
+	api := defaultCatalogAPI
 	if c, err := loadCredentials(); err == nil && c != nil && c.API != "" {
 		api = strings.TrimSuffix(c.API, "/")
+	}
+	if v := strings.TrimRight(os.Getenv("PAWS_PORTAL_API"), "/"); v != "" && v != api {
+		envIgnored.Do(func() {
+			fmt.Fprintf(os.Stderr, "paws: add and search ignore PAWS_PORTAL_API; to use the catalog at %s, run `%s login --api %s`\n", printable(v), cliName, printable(v))
+		})
+	}
+	if _, err := checkPortalAPI(api); err != nil {
+		return "", err
+	}
+	return api, nil
+}
+
+// envIgnored says once a run that PAWS_PORTAL_API was ignored. defaultCatalogAPI is the default portal; tests point it
+// at their fake one.
+var (
+	envIgnored        sync.Once
+	defaultCatalogAPI = defaultPortalAPI
+)
+
+// scanCatalogAPI is the backend a logged-out `scan` reads the catalog's triggers from: PAWS_PORTAL_API, else the
+// default portal. A logged-out scan uploads nothing and installs nothing, so the variable only picks what it counts.
+func scanCatalogAPI() (string, error) {
+	api := defaultPortalAPI
+	if v := os.Getenv("PAWS_PORTAL_API"); v != "" {
+		api = strings.TrimRight(v, "/")
 	}
 	if _, err := checkPortalAPI(api); err != nil {
 		return "", err

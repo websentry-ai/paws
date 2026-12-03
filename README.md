@@ -152,9 +152,11 @@ When the repo already has rules (other than the ones `add` just wrote), they lis
 `init --global` trusts nothing. Without a terminal, `add --project` says the rules it added are off until you trust.
 
 The limits: `trust` refuses to run without a terminal or inside an agent's command (`CLAUDECODE`, or Codex's
-`CODEX_THREAD_ID` or `CODEX_SANDBOX`, is set), and the hook denies an agent's command that runs `unbound-paws trust` or
-`untrust`. These are speed bumps for an agent that follows instructions, not a boundary: an agent with a shell can
-edit `~/.paws/trusted.json` or the rules themselves.
+`CODEX_THREAD_ID` or `CODEX_SANDBOX`, is set). The hook denies an agent's command that names paws and `trust` or
+`untrust` together, however it is wrapped, and an agent's write to `~/.paws/trusted.json` (a Bash redirect, `tee`,
+`cp`, `mv` or `sed -i`, or the Write and Edit tools). These are speed bumps for an agent that follows instructions,
+not a boundary: an agent with a shell can still write that file in a way paws doesn't recognize, or edit the rules
+themselves.
 
 ## What paws does and doesn't do
 
@@ -228,14 +230,16 @@ offline: it reads those files like any other rule, and a tool call is never
 held up by the network. `unbound-paws logout`, or a login revoked in the portal,
 removes those rules.
 
-`unbound-paws login` uses `https://paws-api.getunbound.ai`. Only
+`unbound-paws login` uses `https://paws-api.getunbound.ai`. An agent can't log
+in: with `CLAUDECODE`, `CODEX_THREAD_ID` or `CODEX_SANDBOX` set, login refuses
+and asks you to run it in your own terminal. Only
 `unbound-paws login --api <url>` logs in to another portal: login ignores
 `PAWS_PORTAL_API`, so a pasted variable can't send it to another server, and
 it asks first (`[y/N]`, refused without a terminal) unless the portal is on
 this machine. The address must be https; plain http is accepted only for `localhost`,
 `127.0.0.1` or `::1`, with a warning. Once logged in, every command (`add`
 and `search` too) uses that portal; not logged in, `add` and `search` use
-`PAWS_PORTAL_API` (default `https://paws-api.getunbound.ai`). You confirm the code in your own
+`https://paws-api.getunbound.ai` and ignore `PAWS_PORTAL_API` too. You confirm the code in your own
 signed-in browser. If the laptop is already logged in to another account or
 another portal, or holds a `credentials.json` paws can't read, login asks
 before it replaces it (`[y/N]`); without a terminal it refuses, and

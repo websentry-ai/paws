@@ -27,11 +27,28 @@ const (
 // stopHookDeadline bounds a hook's portal round, skill downloads included. Tests shorten it.
 var stopHookDeadline = 12 * time.Second
 
-// syncInHook is the portal step of the async UserPromptSubmit and Stop hooks: an upload at most every
-// PAWS_SYNC_INTERVAL, and a config check at most every PAWS_CHECK_INTERVAL in between. paws keeps no
-// process running between hooks, so a laptop where nobody is prompting Claude sends nothing.
+// syncInHook is the portal step of the async UserPromptSubmit hook and of the Stop hook's detached round (see
+// syncAfterTurn): an upload at most every PAWS_SYNC_INTERVAL, and a config check at most every PAWS_CHECK_INTERVAL in
+// between. paws keeps no process running between hooks, so a laptop where nobody is prompting Claude sends nothing.
 func syncInHook(cwd string) {
 	syncRound(cwd, syncInterval())
+}
+
+// syncAfterTurn starts the Stop hook's portal round as `paws sync --background-turn`, without waiting for it. Only when
+// logged in and a round is due, so most Stops pay two small file reads and no process.
+func syncAfterTurn(cwd string) {
+	if creds, err := loadCredentials(); err != nil || creds == nil {
+		return
+	}
+	if !roundDue(loadPortalState(), syncInterval(), time.Now().UTC()) {
+		return
+	}
+	spawnTurnSync(cwd)
+}
+
+// roundDue reports whether a round with upload interval every has anything to do at now: an upload, or a config check.
+func roundDue(st portalState, every time.Duration, now time.Time) bool {
+	return now.Sub(st.LastUpload) >= every || now.Sub(st.LastCheck) >= checkInterval()
 }
 
 // syncRound is one best-effort portal round when logged in. Once `every` has passed since the last
@@ -53,10 +70,10 @@ func syncRound(cwd string, every time.Duration) {
 	defer unlock()
 	st := loadPortalState()
 	now := time.Now().UTC()
-	upload := now.Sub(st.LastUpload) >= every
-	if !upload && now.Sub(st.LastCheck) < checkInterval() {
+	if !roundDue(st, every, now) {
 		return
 	}
+	upload := now.Sub(st.LastUpload) >= every
 	st.LastCheck = now
 	if upload {
 		st.LastUpload = now
@@ -149,15 +166,20 @@ func envDuration(name string, fallback time.Duration) time.Duration {
 	return d
 }
 
-// spawnSessionSync starts `paws sync --background` and does not wait for it. The SessionStart hook
-// is synchronous and the gate stays offline, so the network work runs in that separate process.
-// Tests replace it.
-var spawnSessionSync = func(cwd string) {
+// spawnSessionSync starts `paws sync --background`, and spawnTurnSync `paws sync --background-turn`, and neither waits
+// for it. The SessionStart and Stop hooks are synchronous and the gate stays offline, so the network work runs in that
+// separate process. Tests replace them.
+var (
+	spawnSessionSync = func(cwd string) { spawnSync(cwd, "--background") }
+	spawnTurnSync    = func(cwd string) { spawnSync(cwd, "--background-turn") }
+)
+
+func spawnSync(cwd, flag string) {
 	self, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(self, "sync", "--background") // nil stdio is the null device: the hook's pipes close when the gate exits
+	cmd := exec.Command(self, "sync", flag) // nil stdio is the null device: the hook's pipes close when the gate exits
 	cmd.Dir = cwd
 	if cmd.Start() == nil {
 		cmd.Process.Release()

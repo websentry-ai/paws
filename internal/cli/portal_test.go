@@ -32,6 +32,10 @@ func portalEnv(t *testing.T, h http.Handler) string {
 	for _, k := range agentMarkers { // a test run from an agent's shell: login's questions ask a person
 		t.Setenv(k, "")
 	}
+	// The Stop hook's round runs here, in place of the detached `sync --background-turn` it starts.
+	oldSpawn := spawnTurnSync
+	spawnTurnSync = func(cwd string) { syncInHook(cwd) }
+	t.Cleanup(func() { spawnTurnSync = oldSpawn })
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	t.Setenv("PAWS_PORTAL_API", srv.URL+"/")

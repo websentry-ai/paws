@@ -65,7 +65,7 @@ func GateFor(args []string) (code int) {
 		allow()
 		wrote = true                                  // a panic below must not print a second decision
 		gradeTurnIn(a.Turns(h), ev, h.Cwd, stoppedAt) // what followed each block this turn; before the sync, so it goes up with it
-		syncInHook(h.Cwd)                             // the async UserPromptSubmit and Stop hooks are the only hooks that use the network
+		syncAfterTurn(h.Cwd)                          // in a process of its own: nobody waits on the network
 		return 0
 	case "UserPromptSubmit":
 		// Async, so the agent starts on the prompt without waiting. The prompt itself is never read or kept;

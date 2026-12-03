@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -12,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/websentry-ai/paws"
 	"github.com/websentry-ai/paws/internal/pack"
@@ -21,7 +25,8 @@ import (
 // UI serves the local page: `paws ui [--port N] [--no-open]`. Read-only by design: it shows
 // what is installed and what fired, and links to the catalog on the website. It binds
 // to 127.0.0.1 and answers only requests addressed to that host, so another site can't read
-// it through DNS rebinding.
+// it through DNS rebinding. Its JSON needs the run's session cookie, which only the printed link
+// hands out, so other local processes and OS users can't read it either.
 func UI(args []string) int {
 	port, open := -1, true
 	for i := 0; i < len(args); i++ {
@@ -50,13 +55,14 @@ func UI(args []string) int {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
 		return 1
 	}
+	auth := newUIAuth()
 	addr := ln.Addr().String()
-	url := "http://" + addr + "/"
-	fmt.Printf("paws ui on %s (Ctrl-C to stop)\n", url)
+	url := "http://" + addr + "/?t=" + auth.link
+	fmt.Printf("paws ui on %s (Ctrl-C to stop)\nThe link works once; run unbound-paws ui again to open the page in another browser.\n", url)
 	if open {
 		openBrowser(url)
 	}
-	if err := http.Serve(ln, uiHandler(addr)); err != nil {
+	if err := http.Serve(ln, uiHandler(addr, auth)); err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
 		return 1
 	}
@@ -77,10 +83,49 @@ func listenUI(port int) (net.Listener, error) {
 	return net.Listen("tcp", "127.0.0.1:0")
 }
 
+// uiAuth guards the JSON endpoints for one run of paws ui. link is the one-time token in the URL that
+// ui prints and opens. The first request that brings it gets session as an HttpOnly cookie and the
+// link stops working: the URL can leak through the process list (the browser's arguments) or the
+// terminal, the cookie can't. The page itself is the public embedded build and holds no data.
+type uiAuth struct {
+	mu      sync.Mutex
+	link    string
+	session string
+}
+
+func newUIAuth() *uiAuth {
+	return &uiAuth{link: randomToken(), session: randomToken()}
+}
+
+// randomToken is 128 random bits in hex.
+func randomToken() string {
+	b := make([]byte, 16)
+	rand.Read(b) // since Go 1.24 it never returns an error
+	return hex.EncodeToString(b)
+}
+
+// redeem uses up the link token: it reports whether t is the link, and only once.
+func (a *uiAuth) redeem(t string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.link == "" || subtle.ConstantTimeCompare([]byte(t), []byte(a.link)) != 1 {
+		return false
+	}
+	a.link = ""
+	return true
+}
+
+func (a *uiAuth) hasSession(r *http.Request, name string) bool {
+	c, err := r.Cookie(name)
+	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(a.session)) == 1
+}
+
 // uiHandler serves the embedded page and its JSON endpoints for a server listening on addr.
-func uiHandler(addr string) http.Handler {
+func uiHandler(addr string, auth *uiAuth) http.Handler {
 	_, port, _ := net.SplitHostPort(addr)
 	allowed := map[string]bool{"127.0.0.1:" + port: true, "localhost:" + port: true}
+	// Cookies ignore the port, so the name carries it: two runs on two ports keep their own sessions.
+	cookie := "paws_ui_" + port
 	page, _ := fs.Sub(paws.Web, "web/dist")
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.FS(page)))
@@ -105,6 +150,24 @@ func uiHandler(addr string) http.Handler {
 		}
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if q := r.URL.Query(); q.Has("t") {
+			signedIn := auth.hasSession(r, cookie)
+			if !signedIn && !auth.redeem(q.Get("t")) {
+				http.Error(w, "this paws ui link was already used or is wrong: run unbound-paws ui again for a new one", http.StatusUnauthorized)
+				return
+			}
+			if !signedIn {
+				http.SetCookie(w, &http.Cookie{Name: cookie, Value: auth.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			}
+			// Take the token out of the address bar and the history.
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && !auth.hasSession(r, cookie) {
+			http.Error(w, "open the link unbound-paws ui printed", http.StatusUnauthorized)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

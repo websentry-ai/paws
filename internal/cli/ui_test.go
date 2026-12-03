@@ -14,10 +14,13 @@ import (
 func TestUIHandler(t *testing.T) {
 	t.Setenv("PAWS_HOME", t.TempDir())
 	t.Chdir(t.TempDir())
-	h := uiHandler("127.0.0.1:4242")
+	auth := newUIAuth()
+	h := uiHandler("127.0.0.1:4242", auth)
+	session := &http.Cookie{Name: "paws_ui_4242", Value: auth.session}
 	do := func(method, path, host string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
 		req.Host = host
+		req.AddCookie(session)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -60,6 +63,64 @@ func TestUIHandler(t *testing.T) {
 	}
 	if rec := do("POST", "/api/installed", "127.0.0.1:4242"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("writes should be refused, got %d", rec.Code)
+	}
+}
+
+// The JSON needs the run's session cookie, and only the one-time link in the URL ui prints hands it out.
+func TestUIHandlerNeedsSession(t *testing.T) {
+	t.Setenv("PAWS_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	auth := newUIAuth()
+	link := auth.link
+	h := uiHandler("127.0.0.1:4242", auth)
+	do := func(path string, c *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = "127.0.0.1:4242"
+		if c != nil {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, p := range []string{"/api/stats", "/api/portal", "/api/installed"} {
+		if rec := do(p, nil); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without a cookie: %d", p, rec.Code)
+		}
+		if rec := do(p, &http.Cookie{Name: "paws_ui_4242", Value: link}); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s with the link token as cookie: %d", p, rec.Code)
+		}
+	}
+	// The page is the public build; it loads without a cookie and shows the API's 401 itself.
+	if rec := do("/", nil); rec.Code != 200 {
+		t.Errorf("page without a cookie: %d", rec.Code)
+	}
+
+	if rec := do("/?t=wrong", nil); rec.Code != http.StatusUnauthorized || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("wrong link: %d, cookies %v", rec.Code, rec.Result().Cookies())
+	}
+	rec := do("/?t="+link, nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("link should redirect to /: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	cs := rec.Result().Cookies()
+	if len(cs) != 1 || cs[0].Name != "paws_ui_4242" || cs[0].Value == link || !cs[0].HttpOnly || cs[0].SameSite != http.SameSiteStrictMode || cs[0].Path != "/" {
+		t.Fatalf("link should set an HttpOnly SameSite=Strict session cookie: %+v", cs)
+	}
+	if rec := do("/api/stats", cs[0]); rec.Code != 200 || !json.Valid(rec.Body.Bytes()) {
+		t.Errorf("stats with the session: %d %s", rec.Code, rec.Body)
+	}
+	// The link works once: a second browser, or whoever read it from the process list, gets nothing.
+	if rec := do("/?t="+link, nil); rec.Code != http.StatusUnauthorized || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("used link: %d, cookies %v", rec.Code, rec.Result().Cookies())
+	}
+	// The browser that has the session can open the link again (a reload before the redirect).
+	if rec := do("/?t="+link, cs[0]); rec.Code != http.StatusSeeOther {
+		t.Errorf("used link with the session: %d", rec.Code)
+	}
+	if rec := do("/api/stats", &http.Cookie{Name: "paws_ui_4242", Value: "x" + cs[0].Value[1:]}); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong session cookie: %d", rec.Code)
 	}
 }
 

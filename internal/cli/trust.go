@@ -436,6 +436,84 @@ var (
 	trustWord = regexp.MustCompile(`(?i)\b(?:un)?trust\b`)
 )
 
+// updateReason is the deny for an agent's command that runs paws update.
+const updateReason = "paws: only the user updates paws, since it gates the agent. Ask them to run `" + cliName + " update` in their terminal."
+
+// runsUpdate reports whether a Bash command runs `paws update`: a command whose program is paws or unbound-paws (a
+// path to it, npx with a version, a variable when the line names paws) with update among its arguments, read with the
+// shell parser, so quoted text that only mentions it (echo 'paws update', a commit message) doesn't count. It looks
+// through sudo, env, script and the like, and inside sh -c and eval. A line the parser can't read counts when it
+// names paws and update.
+func runsUpdate(command string) bool {
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return pawsWord.MatchString(command) && regexp.MustCompile(`\bupdate\b`).MatchString(command)
+	}
+	found := false
+	var visit func(node syntax.Node, depth int)
+	visit = func(node syntax.Node, depth int) {
+		syntax.Walk(node, func(n syntax.Node) bool {
+			x, ok := n.(*syntax.CallExpr)
+			if !ok || found {
+				return !found
+			}
+			args := make([]string, len(x.Args))
+			for i, a := range x.Args {
+				args[i] = wordText(a)
+			}
+			args, _ = unwrap(args)
+			if len(args) == 0 {
+				return true
+			}
+			// update after a paws word anywhere in the command: paws itself, or a launcher that runs it (npx, npm exec,
+			// pnpm dlx, xargs, find -exec). A variable as the program counts when the line names paws, and a variable
+			// as an argument counts as update when the line has that word.
+			names := pawsWord.MatchString(command)
+			mentions := regexp.MustCompile(`\bupdate\b`).MatchString(command)
+			isUpdate := func(a string) bool { return a == "update" || strings.HasPrefix(a, "$") && mentions }
+			launcher := slices.Contains([]string{"npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun", "xargs", "find", "parallel"}, filepath.Base(args[0]))
+			for i, a := range args {
+				if i > 0 && !launcher {
+					break // only a launcher runs a later word as a program: `echo unbound-paws update` prints it
+				}
+				if runsPaws(a) || i == 0 && strings.HasPrefix(a, "$") && names {
+					// xargs takes paws's arguments from its input (echo update | xargs unbound-paws).
+					if slices.ContainsFunc(args[i+1:], isUpdate) || filepath.Base(args[0]) == "xargs" && mentions {
+						found = true
+						return false
+					}
+				}
+			}
+			switch base := filepath.Base(args[0]); {
+			case depth < 4 && len(args) > 1 && (base == "sh" || base == "bash" || base == "zsh" || base == "dash" || base == "ksh" || base == "script"):
+				// sh -c, -lc and the like; script -c (Linux), and BSD script's `script [-q] file command...`.
+				for i, a := range args[1 : len(args)-1] {
+					if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'c') {
+						if nested, err := syntax.NewParser().Parse(strings.NewReader(args[i+2]), ""); err == nil {
+							visit(nested, depth+1)
+						}
+					}
+				}
+				if base == "script" {
+					ops := operands(args[1:])
+					if len(ops) > 1 {
+						if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(ops[1:], " ")), ""); err == nil {
+							visit(nested, depth+1)
+						}
+					}
+				}
+			case base == "eval" && depth < 4:
+				if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(args[1:], " ")), ""); err == nil {
+					visit(nested, depth+1)
+				}
+			}
+			return !found
+		})
+	}
+	visit(f, 0)
+	return found
+}
+
 // runsTrust reports whether a Bash command may run `paws trust` or `paws untrust`, however it is wrapped (env, script,
 // npx, a variable): any command with paws and trust as words, and any where trust follows a paws or unbound-paws
 // command (a path to it included). Broad on purpose: a command that only mentions both is denied too.

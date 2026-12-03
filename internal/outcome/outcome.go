@@ -217,11 +217,12 @@ func beforeRetry(calls, scope []Call, retry int, blocked Call) []Call {
 }
 
 // launchBatch is when the main conversation's batch that launched a subagent started at start began: the last main
-// batch that began at or before it (zero if none).
+// batch holding a spawn (an Agent or Task call) that began at or before it (zero if none). Other calls the main
+// conversation makes before the subagent's first record launch nothing.
 func launchBatch(calls []Call, start time.Time) time.Time {
 	var launched time.Time
 	for _, c := range calls {
-		if c.Agent != "" {
+		if c.Agent != "" || c.Tool != "Agent" && c.Tool != "Task" {
 			continue
 		}
 		if began := batchBegan(calls, c); !began.After(start) && began.After(launched) {

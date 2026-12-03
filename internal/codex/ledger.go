@@ -201,6 +201,19 @@ func loadLedger(path string) ([]record, error) {
 	return recs, nil
 }
 
+// ledgerStart is when the ledger's first record was made, read from its first line alone; zero when unknown.
+func ledgerStart(path string) time.Time {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	line, _ := bufio.NewReaderSize(f, 1<<20).ReadBytes('\n')
+	var r record
+	json.Unmarshal(line, &r)
+	return r.At
+}
+
 // ledgerSince is the records of the ledger at path from since on, read whole a line at a time, so only those are held;
 // a missing ledger has none.
 func ledgerSince(path string, since time.Time) ([]record, error) {
@@ -467,14 +480,9 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 			return nil, start, err
 		}
 		ran := ranCalls(recs)
-		// The subagent started at its ledger's first record, which may be a turn or more ago: it was running before
-		// this turn's calls, not launched by them.
-		var started time.Time
-		for _, r := range recs {
-			if started.IsZero() || r.At.Before(started) {
-				started = r.At
-			}
-		}
+		// The subagent started at its ledger's first record, which may be a turn or more ago (and before the tail read
+		// above): it was running before this turn's calls, not launched by them.
+		started := ledgerStart(p)
 		for _, r := range recs {
 			if r.Kind == "call" && !r.At.Before(start) && !r.At.After(until) {
 				c := toCall(r, ran)

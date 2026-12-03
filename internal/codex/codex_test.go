@@ -915,3 +915,20 @@ func TestCallsBetweenFailsOnAnUnreadableLedger(t *testing.T) {
 		t.Error("TurnCalls read an unreadable subagent ledger as no calls")
 	}
 }
+
+// A subagent's start is its ledger's first record, even when the gate reads only the ledger's tail.
+func TestASubagentStartsAtItsLedgersFirstRecord(t *testing.T) {
+	ledgerEnv(t)
+	old := maxLedgerRead
+	maxLedgerRead = 256
+	t.Cleanup(func() { maxLedgerRead = old })
+	began := time.Now().Add(-time.Hour).UTC()
+	now := time.Now().Add(-time.Minute).UTC()
+	mustWrite(t, ledgerPath("s2", ""), `{"kind":"turn","at":"`+now.Format(time.RFC3339Nano)+`","turn":"t2"}`+"\n")
+	mustWrite(t, ledgerPath("s2", "a1"), `{"kind":"call","at":"`+began.Format(time.RFC3339Nano)+`","id":"old","tool":"Bash","target":"git status"}`+"\n"+
+		strings.Repeat(`{"kind":"call","at":"`+now.Add(time.Second).Format(time.RFC3339Nano)+`","id":"c1","tool":"Bash","target":"ls"}`+"\n", 10))
+	calls, _, err := (turns{session: "s2", turn: "t2"}).TurnCalls(time.Now())
+	if err != nil || len(calls) == 0 || !calls[0].AgentStart.Equal(began) {
+		t.Fatalf("calls %v, %v; want AgentStart %v from the ledger's first record", calls, err, began)
+	}
+}

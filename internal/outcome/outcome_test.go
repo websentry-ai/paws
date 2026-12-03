@@ -441,6 +441,11 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, nil, []Call{spawn, blockedSpawn, late, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
 		t.Error("a subagent launched in the blocked call's batch counted before the retry")
 	}
+	// A main call (no spawn) between the launch and the subagent's first record doesn't move its launch.
+	status := bash(1, "git status", false, "")
+	if g := Grade(r, nil, []Call{spawn, blockedSpawn, status, late, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
+		t.Error("a main call before the subagent's first record made it look launched after the block")
+	}
 	later := bash(1, "Agent", false, "")
 	later.Tool, later.Batch = "Agent", "msg_10"
 	if g := Grade(r, nil, []Call{spawn, blockedSpawn, later, late, bash(5, "rm -rf build", false, "")}, 1, nil); !g.Checks["listed-first"] {

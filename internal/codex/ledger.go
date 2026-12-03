@@ -434,7 +434,11 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 		}
 	}
 	for _, p := range t.subLedgers() {
-		recs := readLedger(p)
+		// A turn missing a subagent's calls would grade a retry it made as stopped: no turn rather than half.
+		recs, err := ledgerRecords(p)
+		if err != nil {
+			return nil, start, err
+		}
 		ran := ranCalls(recs)
 		for _, r := range recs {
 			if r.Kind == "call" && !r.At.Before(start) && !r.At.After(until) {

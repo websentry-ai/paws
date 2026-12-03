@@ -95,22 +95,28 @@ func Collect(cwd string) Result {
 }
 
 // dropShadowed is the rules without the pack rules the portal config replaces: a pack binding (from UserDir's packs or
-// a trusted repo's .paws/packs) whose skill and name a portal action has too, as its id. Both would deny the same
+// a trusted repo's .paws/packs) whose skill and name a portal action has too, as its id, with the same event and
+// matcher. Both would deny the same
 // call, and each would grade and upload its own outcome of the one block. The portal's copy stays: it is what the
 // account set, checks and all.
 func (res Result) dropShadowed() []*rule.Rule {
-	portal := map[string]bool{}
+	portal := map[string]*rule.Rule{}
 	for r, from := range res.from {
 		if from == "portal" && r.Action.Type == rule.ActionRequireSkill {
-			portal[r.Action.Skill+"\x00"+r.Name] = true
+			portal[r.Action.Skill+"\x00"+r.Name] = r
 		}
 	}
 	if len(portal) == 0 {
 		return res.Rules
 	}
 	return slices.DeleteFunc(res.Rules, func(r *rule.Rule) bool {
-		return res.from[r] == "packs" && r.Name != "" && r.Action.Type == rule.ActionRequireSkill &&
-			portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]
+		if res.from[r] != "packs" || r.Name == "" || r.Action.Type != rule.ActionRequireSkill {
+			return false
+		}
+		// Only the same trigger: a pack binding that fires on other calls (a team widened it, or an older version)
+		// keeps gating those.
+		p := portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]
+		return p != nil && p.Event == r.Event && p.Matcher == r.Matcher
 	})
 }
 

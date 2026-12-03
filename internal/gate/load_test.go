@@ -223,6 +223,8 @@ func TestCollectDropsAPackRuleThePortalSets(t *testing.T) {
 	// A trusted repo's packs, and a single binding, the same.
 	mustMkdir(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git"))
 	mustWrite(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git", "commit.md"), requireRule("git-commit", "git"))
+	// A trusted repo's binding with that name but a wider trigger keeps gating the calls the portal's doesn't.
+	mustWrite(t, filepath.Join(repo, ".paws", "packs", "team", "commit.md"), strings.Replace(requireRule("git-commit", "git"), "event: pre-tool\n", "event: pre-tool\nmatcher:\n  command_regex: 'git (commit|push)'\n", 1))
 	// A rule outside packs with that name is the user's own: kept.
 	mustWrite(t, filepath.Join(user, "own.md"), requireRule("git-commit", "git"))
 
@@ -236,15 +238,15 @@ func TestCollectDropsAPackRuleThePortalSets(t *testing.T) {
 		got = append(got, filepath.ToSlash(rel))
 	}
 	slices.Sort(got)
-	want := []string{"mine.md", "own.md", "packs/git/other.md", "packs/git/push.md", "portal/git--git-commit.md", "repo/.paws/a.md", "repo/sub/.paws/b.md"}
+	want := []string{"mine.md", "own.md", "packs/git/other.md", "packs/git/push.md", "portal/git--git-commit.md", "repo/.paws/a.md", "repo/.paws/packs/team/commit.md", "repo/sub/.paws/b.md"}
 	if !slices.Equal(got, want) {
 		t.Errorf("rules loaded:\n got %v\nwant %v", got, want)
 	}
 
 	// Without the portal's action, the pack's bindings all load.
 	os.Remove(filepath.Join(user, "portal", "git--git-commit.md"))
-	if n := len(Collect(filepath.Join(repo, "sub")).Rules); n != 8 {
-		t.Errorf("no portal rule: %d rules, want 8", n)
+	if n := len(Collect(filepath.Join(repo, "sub")).Rules); n != 9 {
+		t.Errorf("no portal rule: %d rules, want 9", n)
 	}
 }
 

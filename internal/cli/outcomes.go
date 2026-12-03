@@ -110,7 +110,7 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 }
 
 // priorCalls reads the session's calls in the outcome.Lookback before its turn began at start, once, the first time a
-// before check asks: most blocks have none, and then the log isn't read again.
+// before check that failed on the turn alone asks: most blocks have none, and then the log isn't read at all.
 func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, error) {
 	var calls []outcome.Call
 	var err error
@@ -172,15 +172,18 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}
-		var before []outcome.Call
-		if hasBefore(r) {
-			var perr error
-			if before, perr = prior(); perr != nil {
-				complete = false // graded with no history, a before check would fail for a call it can't see
+		res := outcome.Grade(r, nil, calls, i, applied)
+		if beforeFailed(r, res.Checks) {
+			// Only a before check that failed on the turn alone needs the calls before it: most blocks never read them.
+			before, perr := prior()
+			if perr != nil {
+				complete = false // graded with no history, the check would fail for a call it can't see
 				continue
 			}
+			if len(before) > 0 {
+				res = outcome.Grade(r, before, calls, i, applied)
+			}
 		}
-		res := outcome.Grade(r, before, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {
@@ -207,9 +210,12 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 	return complete
 }
 
-// hasBefore reports whether r has a before check: only those read the calls before the turn.
-func hasBefore(r *rule.Rule) bool {
-	return slices.ContainsFunc(r.Expect, func(e rule.Expect) bool { return e.When == rule.ExpectBefore })
+// beforeFailed reports whether one of r's before checks was graded and failed: only those read the calls before the turn.
+func beforeFailed(r *rule.Rule, checks map[string]bool) bool {
+	return slices.ContainsFunc(r.Expect, func(e rule.Expect) bool {
+		pass, graded := checks[e.ID]
+		return e.When == rule.ExpectBefore && graded && !pass
+	})
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

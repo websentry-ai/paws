@@ -1277,4 +1277,19 @@ func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
 	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
 		t.Errorf("the next Stop: outcomes %v; want [same_retry rm -rf build]", got)
 	}
+	// A block with no retry grades no before check, so it needs no history: graded at once.
+	stopped := filepath.Join(t.TempDir(), "sess-nh2.jsonl")
+	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh2", "transcript_path": stopped, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	transcriptLines(t, stopped, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}})
+	in2 := &hook.Input{SessionID: "sess-nh2", TranscriptPath: stopped, CWD: cwd}
+	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in2})}, gate.Event{Session: "sess-nh2", Cwd: cwd}, cwd, time.Now())
+	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "stopped <nil>" {
+		t.Errorf("a stopped block with no history: outcomes %v; want it graded stopped", got)
+	}
 }

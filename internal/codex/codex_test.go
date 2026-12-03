@@ -895,4 +895,8 @@ func TestCallsBetweenFailsOnAnUnreadableLedger(t *testing.T) {
 	if _, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err == nil {
 		t.Error("an unreadable subagent ledger read as no history")
 	}
+	mustWrite(t, ledgerPath("s1", ""), `{"kind":"turn","at":"`+time.Now().Add(-2*time.Minute).UTC().Format(time.RFC3339Nano)+`","turn":"t1"}`+"\n")
+	if _, _, err := (turns{session: "s1", turn: "t1"}).TurnCalls(time.Now()); err == nil {
+		t.Error("TurnCalls read an unreadable subagent ledger as no calls")
+	}
 }

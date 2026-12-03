@@ -139,9 +139,10 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 		var pass bool
 		switch e.When {
 		case rule.ExpectBefore:
-			// Earlier counts too: tests run, or files listed, before the blocked call still came first.
-			// The retry's own parallel batch ran alongside it, not first: only calls logged before it count, and it.
-			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e)
+			// Earlier counts too: tests run, or files listed, before the blocked call still came first, and so does
+			// what another agent ran between the block and the retry. The retry's own parallel batch ran alongside it,
+			// not first: only calls logged before it count, and it.
+			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e) || seen(othersBefore(calls, blocked, scope[retry]), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -196,6 +197,17 @@ func beforeRetry(scope []Call, retry int) []Call {
 		}
 	}
 	return append(out, scope[retry])
+}
+
+// othersBefore is the calls after the block by agents other than the blocked one, logged before the retry.
+func othersBefore(calls []Call, blocked int, retry Call) []Call {
+	var out []Call
+	for _, c := range calls[blocked+1:] {
+		if c.Agent != calls[blocked].Agent && c.At.Before(retry.At) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // afterRetry is the calls in scope logged after the retry: its own parallel batch ran alongside it, not after.

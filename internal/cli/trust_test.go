@@ -779,3 +779,14 @@ func TestWrittenPathsKeepsSpaces(t *testing.T) {
 		}
 	}
 }
+
+// trust and untrust on a path that isn't a folder say so, besides the usage line.
+func TestTrustSaysAPathIsNotAFolder(t *testing.T) {
+	hostileRepo(t)
+	for _, f := range []func([]string) int{Trust, Untrust} {
+		code, errOut := capture(t, &os.Stderr, func() int { return f([]string{"/no/such/folder"}) })
+		if code != 2 || !strings.Contains(errOut, "/no/such/folder is not a folder") {
+			t.Errorf("exit %d, stderr %q", code, errOut)
+		}
+	}
+}

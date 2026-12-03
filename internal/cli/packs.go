@@ -69,7 +69,7 @@ func parsePackFlags(args []string, allowed ...string) (packFlags, error) {
 			f.out = args[i]
 		case "--pick":
 			g, o, found := strings.Cut(args[i], "=")
-			if !found {
+			if !found || g == "" || o == "" {
 				return f, fmt.Errorf("--pick wants group=option, got %q", args[i])
 			}
 			f.picks[g] = o

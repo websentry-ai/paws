@@ -320,7 +320,7 @@ func editedMatching(path string, glob *regexp.Regexp) bool {
 				continue
 			}
 			for _, b := range blocks {
-				if b.Type == "tool_use" && (b.Name == "Edit" || b.Name == "Write") && b.Input.FilePath != "" && glob.MatchString(b.Input.FilePath) {
+				if b.Type == "tool_use" && (b.Name == "Edit" || b.Name == "Write") && b.Input.FilePath != "" && glob.MatchString(rule.SlashPath(b.Input.FilePath)) {
 					pending[b.ID] = true
 				}
 			}

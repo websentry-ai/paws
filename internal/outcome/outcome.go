@@ -205,7 +205,7 @@ func beforeRetry(calls, scope []Call, retry int, blocked Call) []Call {
 	starts := agentStarts(calls)
 	var out []Call
 	for _, c := range scope[:retry] {
-		other := c.Agent != "" && c.Agent != blocked.Agent && c.Agent != r.Agent
+		other := c.Agent != "" && c.Agent != blocked.Agent // the retrying subagent too: it may be the one launched
 		if c.At.Before(began) && !(other && ambiguous && !starts[c.Agent].Before(blockedBegan)) {
 			out = append(out, c)
 		}

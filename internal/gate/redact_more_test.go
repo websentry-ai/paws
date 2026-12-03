@@ -38,6 +38,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"url password before an IPv6 host", "curl https://alice:S3cretV6@[::1]:8443/", "S3cretV6", "@[::1]:8443/"},
 		{"url password, @ in the path", "curl https://u:S3cretUrl@host.example/a@b", "S3cretUrl", "@b"},
 		{"url password with @ and :", "curl https://alice:abc@def:S3cretUrl@host.example/", "S3cretUrl", "@host.example/"},
+		{"ini password, single-quoted in a printf", `printf "[client]\npassword = 'S3cretIni'\n" > my.cnf`, "S3cretIni", "> my.cnf"},
 		{"ini password, double-quoted in single quotes", `echo 'password = "S3cretIni"' >> app.ini`, "S3cretIni", ">> app.ini"},
 		{"ini password, escaped quotes in double quotes", `echo "password = \"S3cretIni\"" >> app.ini`, "S3cretIni", ">> app.ini"},
 		{"htpasswd -nb into a file", "htpasswd -nb alice S3cretHt > .htpasswd", "S3cretHt", "> .htpasswd"},

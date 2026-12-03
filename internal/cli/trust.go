@@ -461,7 +461,7 @@ var (
 	writeRedirect = regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*(` + shellWord + `)`)
 	writeArgs     = regexp.MustCompile(`\b(tee|truncate|sed|perl)\b((?:\s+` + shellWord + `)*)`)
 	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(` + shellWord + `)`)
-	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b(?:\s+` + shellWord + `)*\s+(` + shellWord + `)[ \t]*(?:$|[|;&\n])`)
+	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b(?:\s+` + shellWord + `)*\s+(` + shellWord + `)(?:\s+(?:&>|\d*>>?|<)\s*(?:&\d+|` + shellWord + `))*[ \t]*(?:$|[|;&\n])`)
 	shellWords    = regexp.MustCompile(shellWord)
 	inPlace       = regexp.MustCompile(`(?:^|\s)-[a-zA-Z]*i`)
 	changesDir    = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\b`)

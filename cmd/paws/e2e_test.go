@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 func runGate(t *testing.T, home, stdin string) string {
 	t.Helper()
 	cmd := exec.Command(pawsBin, "gate")
-	cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"),
+	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "PAWS_HOME="+filepath.Join(home, ".paws"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CODEX_HOME="+filepath.Join(home, ".codex"))
 	cmd.Stdin = bytes.NewReader([]byte(stdin))
 	var stdout bytes.Buffer

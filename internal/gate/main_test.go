@@ -16,6 +16,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	for _, k := range []string{"PAWS_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
 		os.Unsetenv(k)
 	}

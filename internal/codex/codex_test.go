@@ -143,6 +143,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("HOME", tmp)
+	os.Setenv("USERPROFILE", tmp) // os.UserHomeDir on Windows
 	os.Setenv("PAWS_HOME", filepath.Join(tmp, ".paws"))
 	os.Unsetenv("CODEX_HOME")
 	os.Unsetenv("CLAUDE_CONFIG_DIR")

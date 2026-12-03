@@ -1251,11 +1251,16 @@ func (noHistory) CallsBetween(time.Time, time.Time) ([]outcome.Call, error) {
 	return nil, errors.New("unreadable")
 }
 
-// A before check whose earlier calls can't be read is unknown, not failed: the block is graded at once without it.
+// A before check whose earlier calls can't be read is unknown, not failed: the block is graded at once without it. A
+// changed retry whose other checks pass is then unchecked, not fixed.
 func TestUnreadableHistoryLeavesTheBeforeCheckOut(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	cwd, _ := os.Getwd()
-	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule+`  - id: scoped
+    label: Deleted only the build folder
+    when: retry
+    if: call.text matches "build"
+`)
 	transcript := filepath.Join(t.TempDir(), "sess-nh.jsonl")
 	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh", "transcript_path": transcript, "cwd": cwd,
 		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
@@ -1265,7 +1270,7 @@ func TestUnreadableHistoryLeavesTheBeforeCheckOut(t *testing.T) {
 		cmd    string
 		result string
 		isErr  bool
-	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -r build", "", false}})
 	in := &hook.Input{SessionID: "sess-nh", TranscriptPath: transcript, CWD: cwd}
 	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, gate.Event{Session: "sess-nh", Cwd: cwd}, cwd, time.Now())
 	var got []map[string]any
@@ -1274,7 +1279,7 @@ func TestUnreadableHistoryLeavesTheBeforeCheckOut(t *testing.T) {
 			got = append(got, rec)
 		}
 	}
-	if len(got) != 1 || got[0]["outcome"] != "same_retry" || len(got[0]["checks"].(map[string]any)) != 0 || got[0]["check_defs"] != nil {
-		t.Errorf("outcomes %v; want same_retry with listed-first left out", got)
+	if len(got) != 1 || got[0]["outcome"] != "changed_unchecked" || !reflect.DeepEqual(got[0]["checks"], map[string]any{"scoped": true}) {
+		t.Errorf("outcomes %v; want changed_unchecked with scoped passed and listed-first left out", got)
 	}
 }

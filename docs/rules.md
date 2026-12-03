@@ -214,7 +214,7 @@ compaction summary or a task notification mid-turn doesn't end the turn; only a 
 
 | `when` | Passes when |
 |---|---|
-| `before` | a call before the retry, the retry included, matches (before the deny, and in earlier turns, counts) |
+| `before` | a call before the retry, the retry included, matches (before the deny, another agent's between the deny and the retry, and calls in earlier turns count) |
 | `retry` | the retry (the next call the rule matches that goes through) matches |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the deny matches |
@@ -224,7 +224,8 @@ apply), so a check can be tried on calls that should pass and fail before it shi
 walks through writing checks.
 
 A rule whose checks all pass (the ones that apply; at least one) is graded `fixed`. With no retry (`other_route` or
-`stopped`), only `never` checks are graded: the others had nothing to grade, and are left out rather than failed. A check that doesn't compile is dropped with a warning (`unbound-paws
+`stopped`), only `never` checks are graded: the others had nothing to grade, and are left out rather than failed. A
+`before` check that fails on the turn alone and can't read the earlier turns (an unreadable log) is left out too. A check that doesn't compile is dropped with a warning (`unbound-paws
 explain` shows it): the rule keeps enforcing, since checks only measure. A retried Write or Edit counts as the same
 call only when both the path and the new text match. An `if` that fails to run on a call (a string compared as a
 number, say) is no match, except for `never`, where it fails the check: it can't show the call didn't happen. Guard

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,14 +175,20 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 			calls[i].DeniedAt = at
 		}
 		res := outcome.Grade(r, nil, calls, i, applied)
-		if beforeFailed(r, res.Checks) {
+		if failed := failedBefore(r, res.Checks); len(failed) > 0 {
 			// Only a before check that failed on the turn alone needs the calls before it: most blocks never read them.
 			before, perr := prior()
 			switch {
 			case perr != nil:
-				// The calls before the turn can't be read: the before checks are unknown, not failed, so they are
-				// left out of the record and the outcome, like a check with nothing to grade.
-				res = outcome.Grade(withoutBefore(r), nil, calls, i, applied)
+				// The calls before the turn can't be read: those checks are unknown, not failed, so they are left out
+				// of the record. With them out, a changed retry whose other checks all pass has no verdict: unchecked,
+				// never fixed.
+				for _, id := range failed {
+					delete(res.Checks, id)
+				}
+				if res.Outcome == outcome.ChangedFailed && !slices.Contains(slices.Collect(maps.Values(res.Checks)), false) {
+					res.Outcome = outcome.ChangedUnchecked
+				}
 			case len(before) > 0:
 				res = outcome.Grade(r, before, calls, i, applied)
 			}
@@ -212,19 +219,15 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 	return complete
 }
 
-// withoutBefore is r with its before checks left out.
-func withoutBefore(r *rule.Rule) *rule.Rule {
-	c := *r
-	c.Expect = slices.DeleteFunc(slices.Clone(r.Expect), func(e rule.Expect) bool { return e.When == rule.ExpectBefore })
-	return &c
-}
-
-// beforeFailed reports whether one of r's before checks was graded and failed: only those read the calls before the turn.
-func beforeFailed(r *rule.Rule, checks map[string]bool) bool {
-	return slices.ContainsFunc(r.Expect, func(e rule.Expect) bool {
-		pass, graded := checks[e.ID]
-		return e.When == rule.ExpectBefore && graded && !pass
-	})
+// failedBefore is the ids of r's before checks that were graded and failed: only those read the calls before the turn.
+func failedBefore(r *rule.Rule, checks map[string]bool) []string {
+	var ids []string
+	for _, e := range r.Expect {
+		if pass, graded := checks[e.ID]; e.When == rule.ExpectBefore && graded && !pass {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

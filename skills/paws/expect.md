@@ -74,7 +74,7 @@ blocks a shell command can still check a later MCP or Write call.
 | `when` | Passes when |
 |---|---|
 | `retry` | the retry (the next call the rule matches that goes through) matches |
-| `before` | a call before the retry matches, or the retry itself does. Calls before the block count, back into earlier turns. Calls sent in the same parallel batch as the blocked call or the retry don't |
+| `before` | a call before the retry matches, or the retry itself does. Calls before the block count, back into earlier turns, and so do other agents' calls between the block and the retry. Calls sent in the same parallel batch as the blocked call or the retry don't |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the block matches |
 

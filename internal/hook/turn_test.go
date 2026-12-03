@@ -174,3 +174,34 @@ func TestCallsBetweenSpansTurnsAndSeesLaterRefusals(t *testing.T) {
 		t.Errorf("CallsBetween = %v, want %s", got, want)
 	}
 }
+
+// A log that opens but can't be read through (here a folder named like a log) is an error, never a shorter history:
+// a before check graded on part of it would fail for a call it missed.
+func TestALogReadErrorIsNoPartialHistory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	writeLog(t, path, `{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"go"}}`)
+	if err := os.MkdirAll(filepath.Join(dir, "s", "subagents", "agent-d.jsonl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CallsBetween(path, time.Now().Add(-time.Hour), time.Now()); err == nil {
+		t.Error("CallsBetween read an unreadable subagent log as no calls")
+	}
+	if _, _, err := TurnCalls(path, time.Time{}); err == nil {
+		t.Error("TurnCalls read an unreadable subagent log as no calls")
+	}
+}
+
+// A call's batch is the assistant message it came in.
+func TestTurnCallsKeepTheirBatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeLog(t, path,
+		`{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"go"}}`,
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"id":"msg_1","content":[{"type":"tool_use","id":"a","name":"Agent","input":{"prompt":"test"}}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:01.002Z","message":{"id":"msg_1","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"git commit"}}]}}`,
+	)
+	calls, _, err := TurnCalls(path, time.Time{})
+	if err != nil || len(calls) != 2 || calls[0].Batch != "msg_1" || calls[1].Batch != "msg_1" {
+		t.Errorf("calls %+v, %v; want both in batch msg_1", calls, err)
+	}
+}

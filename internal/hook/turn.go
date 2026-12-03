@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -179,6 +180,7 @@ type turnLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Cwd       string    `json:"cwd"` // where the session ran: a relative SKILL.md path is read from it
 	Message   struct {
+		ID      string          `json:"id"` // an assistant message's: the calls it holds are one parallel batch
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -230,7 +232,9 @@ func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, ti
 					for _, b := range blocks {
 						if b.Type == "tool_use" && b.Name != "" {
 							byID[b.ID] = len(calls)
-							calls = append(calls, toCall(b, rec.Timestamp, agent, rec.Cwd))
+							c := toCall(b, rec.Timestamp, agent, rec.Cwd)
+							c.Batch = rec.Message.ID
+							calls = append(calls, c)
 						}
 					}
 				case rec.Type == "user":
@@ -242,8 +246,10 @@ func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, ti
 				}
 			}
 		}
-		if err != nil {
+		if errors.Is(err, io.EOF) {
 			break
+		} else if err != nil {
+			return nil, start, err // a log read in part would grade what it missed as never done
 		}
 	}
 	for i := range calls {

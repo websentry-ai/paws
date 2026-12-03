@@ -30,6 +30,9 @@ type Call struct {
 	Denied     bool // it never ran: a hook (paws or another) refused it, or the user rejected it
 	// DeniedAt is when paws denied the call, if known: a little after At, since a call is logged before its hooks run.
 	DeniedAt time.Time
+	// Batch identifies the parallel batch the call came in (Claude Code: its assistant message), "" when unknown: calls
+	// in one batch ran alongside each other, none before another.
+	Batch string
 	// SkillLoad names the skill the call loads: the Skill tool, or a read of the skill's SKILL.md (gate.PastSkillRead).
 	SkillLoad string
 }
@@ -90,10 +93,19 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 	b := calls[blocked]
 	scope := inScope(calls, blocked)
 	// Every agent's calls before the block: tests a subagent ran, or the main conversation before it started one,
-	// still came first. The blocked call's own batch ran alongside it, not before.
+	// still came first. The blocked call's own batch ran alongside it, not before, and so did anything another agent
+	// did once that batch began (a subagent it launched): only calls before the batch's first one count.
+	batchStart := b.At
+	if b.Batch != "" {
+		for _, c := range calls {
+			if c.Agent == b.Agent && c.Batch == b.Batch && c.At.Before(batchStart) {
+				batchStart = c.At
+			}
+		}
+	}
 	earlier := slices.Clip(prior)
 	for _, c := range calls[:blocked] {
-		if c.At.Before(b.At) {
+		if c.At.Before(batchStart) {
 			earlier = append(earlier, c)
 		}
 	}

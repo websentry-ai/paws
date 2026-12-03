@@ -1,6 +1,6 @@
 // Shapes of the JSON that internal/cli/ui.go serves.
 
-export interface InstalledBinding {
+export interface Binding {
   path: string;
   name: string;
   fires: number;
@@ -12,12 +12,12 @@ export interface InstalledPack {
   at: string;
   picks?: Record<string, string>;
   skills?: string[];
-  bindings: InstalledBinding[];
+  bindings: Binding[];
 }
 
 export interface PortalSkill {
   name: string;
-  bindings: InstalledBinding[];
+  bindings: Binding[];
 }
 
 export interface Portal {

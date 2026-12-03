@@ -2,16 +2,10 @@ package cli
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/websentry-ai/paws/internal/gate"
@@ -118,13 +112,6 @@ func syncRound(cwd string, every time.Duration) {
 	}
 }
 
-// syncLockStale is the age past which a round's lock is taken to be left by a round that died: a live
-// round ends within stopHookDeadline.
-const syncLockStale = time.Minute
-
-// lockHeartbeat is how often the round lock's holder touches it, well inside syncLockStale. Tests shorten it.
-var lockHeartbeat = 15 * time.Second
-
 // syncRoundLock is the background-round lock's path, $PAWS_HOME/sync-round.lock. Not in portal/: everything there is
 // the login's, written under the credentials lock, so login can swap the folder whole (see setPortalAside).
 func syncRoundLock() string {
@@ -135,73 +122,35 @@ func syncRoundLock() string {
 	return filepath.Join(dir, "sync-round.lock")
 }
 
-// lockSyncRound takes the background-round lock (syncRoundLock), or reports false while
-// another process holds it. Without it, rounds in parallel processes (two sessions starting together, a
-// prompt hook beside a session start) could both pass the interval check before either saved its claim,
-// and upload the same records twice.
+// lockSyncRound takes the round lock (syncRoundLock), or reports false while another process holds it. It is a
+// kernel lock on the file, as the credentials lock is: it goes when its process does (a sync stopped with Ctrl-C
+// included), so no lock is ever left behind or taken over as stale. Without it, rounds in parallel processes (two
+// sessions starting together, a prompt hook beside a session start, `paws sync` beside the Stop round) could read the
+// same upload cursor and send the same records twice.
 func lockSyncRound() (unlock func(), ok bool) {
 	path := syncRoundLock()
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return nil, false
 	}
 	for try := 0; try < 2; try++ {
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-			// The lock names its holder, and the holder touches it while it runs: a long sync (a big backlog on a slow
-			// link) is never taken for a dead round, and its unlock never removes a lock another process took.
-			token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
-			f.WriteString(token)
-			f.Close()
-			owns := func() bool { b, err := os.ReadFile(path); return err == nil && string(b) == token }
-			stop, stopped, every := make(chan struct{}), make(chan struct{}), lockHeartbeat
-			go func() {
-				defer close(stopped)
-				t := time.NewTicker(every)
-				defer t.Stop()
-				for {
-					select {
-					case <-stop:
-						return
-					case <-t.C:
-						if owns() {
-							now := time.Now()
-							os.Chtimes(path, now, now)
-						}
-					}
-				}
-			}()
-			return func() {
-				close(stop)
-				<-stopped
-				if owns() {
-					os.Remove(path)
-				}
-			}, true
-		}
-		if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < syncLockStale && ownerAlive(path) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
 			return nil, false
 		}
-		os.Remove(path) // stale: its round died without unlocking (a Ctrl-C'd sync, say)
+		if ok, err := tryLockFile(f); err != nil || !ok {
+			f.Close()
+			return nil, false
+		}
+		if lockedPathStill(f, path) {
+			return func() {
+				unlockFile(f)
+				f.Close()
+			}, true
+		}
+		unlockFile(f) // the file was removed (uninstall) between open and lock: lock the one the path names now
+		f.Close()
 	}
 	return nil, false
-}
-
-// ownerAlive reports whether the process named in a round lock still runs. Unknown (no pid in the lock, or Windows,
-// where paws can't probe a process this way) counts as alive: then only the lock's age frees it.
-func ownerAlive(path string) bool {
-	b, err := os.ReadFile(path)
-	if err != nil || runtime.GOOS == "windows" {
-		return true
-	}
-	pid, err := strconv.Atoi(strings.SplitN(string(b), "-", 2)[0])
-	if err != nil || pid <= 0 {
-		return true
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return true
-	}
-	err = p.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // syncWait bounds how long `paws sync` (and login's first sync) waits for a hook round in progress: longer than a

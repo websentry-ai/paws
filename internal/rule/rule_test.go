@@ -117,17 +117,28 @@ func TestMatchesGitSyntheticEvents(t *testing.T) {
 	push := mustRule(t, "---\nname: p\nevent: pre-push\naction:\n  type: require-skill\n  skill: s\n---\n")
 	commit := mustRule(t, "---\nname: c\nevent: pre-commit\naction:\n  type: require-skill\n  skill: s\n---\n")
 
-	if !push.Matches("Bash", "git push origin main") {
-		t.Error("pre-push should match git push")
-	}
-	if push.Matches("Bash", "git commit -m x") {
-		t.Error("pre-push should NOT match git commit")
-	}
-	if push.Matches("Edit", "git push") {
-		t.Error("pre-push should only apply to Bash")
-	}
-	if !commit.Matches("Bash", "git commit -am wip") {
-		t.Error("pre-commit should match git commit")
+	for _, c := range []struct {
+		r         *Rule
+		tool, cmd string
+		want      bool
+		why       string
+	}{
+		{push, "Bash", "git push origin main", true, "pre-push matches git push"},
+		{push, "Bash", "git commit -m x", false, "pre-push doesn't match git commit"},
+		{push, "Edit", "git push", false, "pre-push only applies to Bash"},
+		{commit, "Bash", "git commit -am wip", true, "pre-commit matches git commit"},
+		{push, "Bash", "git push>log 2>&1", true, "a redirect may follow git push"},
+		{commit, "Bash", `git tag -m "first commit"`, false, "a commit-flavored message is no commit"},
+		{push, "Bash", `echo "we should git push soon"`, false, "echoed text is no git push"},
+		{push, "Bash", `git commit -m "docs: explain sh -c 'git push'"`, false, "a shell -c inside a commit message runs nothing"},
+		{push, "Bash", `git commit -m "revert (git push broke prod)"`, false, "a ( inside a commit message opens no subshell"},
+		{push, "Bash", `bash -ce "git push origin main"`, true, "a shell's -c may be combined with other flags"},
+		{push, "Bash", `bash -c 'git push origin main'`, true, "a git push a shell runs is a git push"},
+		{push, "Bash", "git -C sub push", true, "flags may come before the subcommand"},
+	} {
+		if got := c.r.Matches(c.tool, c.cmd); got != c.want {
+			t.Errorf("%s on %s %q = %v, want %v: %s", c.r.Name, c.tool, c.cmd, got, c.want, c.why)
+		}
 	}
 	for c, want := range map[string]bool{
 		"git commit-tree HEAD^{tree} -m x": true, "git commit-graph write": false, "git commit": true,
@@ -144,30 +155,6 @@ func TestMatchesGitSyntheticEvents(t *testing.T) {
 		if got := commit.Matches("Bash", c); got != want {
 			t.Errorf("pre-commit on %q = %v, want %v", c, got, want)
 		}
-	}
-	if !push.Matches("Bash", "git push>log 2>&1") {
-		t.Error("pre-push should match git push followed by a redirect")
-	}
-	if commit.Matches("Bash", `git tag -m "first commit"`) {
-		t.Error("pre-commit should not fire on a commit-flavored commit message")
-	}
-	if push.Matches("Bash", `echo "we should git push soon"`) {
-		t.Error("pre-push should not fire on echoed text, only an actual git push")
-	}
-	if push.Matches("Bash", `git commit -m "docs: explain sh -c 'git push'"`) {
-		t.Error("pre-push should not fire on a shell -c inside a commit message")
-	}
-	if push.Matches("Bash", `git commit -m "revert (git push broke prod)"`) {
-		t.Error("pre-push should not fire on a ( inside a commit message")
-	}
-	if !push.Matches("Bash", `bash -ce "git push origin main"`) {
-		t.Error("pre-push should match a shell's -c combined with other flags")
-	}
-	if !push.Matches("Bash", `bash -c 'git push origin main'`) {
-		t.Error("pre-push should match a git push a shell runs")
-	}
-	if !push.Matches("Bash", "git -C sub push") {
-		t.Error("pre-push should match git with flags before the subcommand")
 	}
 }
 

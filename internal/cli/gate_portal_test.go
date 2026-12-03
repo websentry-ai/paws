@@ -352,9 +352,7 @@ func TestPromptHookPullsConfigWithTheSameThrottle(t *testing.T) {
 func TestSessionStartSpawnsABackgroundSync(t *testing.T) {
 	_, srv := syncEnv(t)
 	var spawned []string
-	old := spawnSessionSync
-	spawnSessionSync = func(cwd string) { spawned = append(spawned, cwd) }
-	t.Cleanup(func() { spawnSessionSync = old })
+	swap(t, &spawnSessionSync, func(cwd string) { spawned = append(spawned, cwd) })
 	start := func(source string) bool {
 		t.Helper()
 		before := len(spawned)
@@ -429,9 +427,7 @@ func TestSyncRoundLock(t *testing.T) {
 func TestSessionStartLoggedOutSpawnsNothing(t *testing.T) {
 	portalEnv(t, http.NotFoundHandler())
 	called := false
-	old := spawnSessionSync
-	spawnSessionSync = func(string) { called = true }
-	t.Cleanup(func() { spawnSessionSync = old })
+	swap(t, &spawnSessionSync, func(string) { called = true })
 	runGate(t, map[string]any{"hook_event_name": "SessionStart", "source": "startup", "cwd": t.TempDir()})
 	if called {
 		t.Error("logged out, SessionStart started a sync")

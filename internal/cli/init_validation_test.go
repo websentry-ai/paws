@@ -31,9 +31,7 @@ func TestInitCancelledAtAnyStep(t *testing.T) {
 // A terminal too narrow for the menu gets the numbered questions instead: a redraw would wrap and garble.
 func TestInitOnANarrowTerminalAsksWithNumbers(t *testing.T) {
 	_, repo := askEnv(t, "1\n1\n", true)
-	old := termWidth
-	termWidth = func() int { return 30 }
-	t.Cleanup(func() { termWidth = old })
+	swap(t, &termWidth, func() int { return 30 })
 	code, out := captureStdout(t, func() int { return Init(nil) })
 	if code != 0 || !strings.Contains(out, "1) Claude Code") || !hasPawsHook(filepath.Join(repo, ".claude", "settings.json")) {
 		t.Errorf("init exit %d:\n%s", code, out)

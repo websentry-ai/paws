@@ -21,9 +21,7 @@ func storeEnv(t *testing.T) (home, repo string) {
 	b.publish(t, writeTestCatalog(t))
 	t.Setenv("CODEX_HOME", "")
 	home = os.Getenv("HOME")
-	repo = filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo = enterRepo(t, filepath.Join(home, "repo"))
 	return home, repo
 }
 
@@ -376,7 +374,7 @@ func TestUsersSkillInCodexHome(t *testing.T) {
 	}
 }
 
-// A copy paws installed and the user edited stays// A copy paws installed and the user edited stays as edited on a re-add, in the folder paws installs into and in a
+// A copy paws installed and the user edited stays as edited on a re-add, in the folder paws installs into and in a
 // copy for the other agent, and the output says it was edited, not that it isn't paws's.
 func TestReAddKeepsEditedCopies(t *testing.T) {
 	home, _ := storeEnv(t)
@@ -545,9 +543,7 @@ func TestPortalNotesAnAgentOnAnUnchangedSync(t *testing.T) {
 	srv.configHash = "h1"
 	srv.config = configJSON(t, "h1", humanizerSkill(fakeUpstream(t, "# humanizer\n")))
 	mustRun(t, Sync)
-	repo := filepath.Join(userHome, "repo-a")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	enterRepo(t, filepath.Join(userHome, "repo-a"))
 	mustRun(t, Init, "--agent", "codex")
 	mustRun(t, Sync) // same hash, nothing to apply
 	t.Chdir(userHome)
@@ -580,9 +576,7 @@ func TestPortalClashesRememberAgentsHookedInARepo(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	userHome := os.Getenv("HOME")
 	mustRun(t, Init, "--global")
-	repo := filepath.Join(userHome, "repo-a")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	enterRepo(t, filepath.Join(userHome, "repo-a"))
 	mustRun(t, Init, "--agent", "codex")
 	ownSkill(t, filepath.Join(userHome, ".agents", "skills"), "humanizer", "mine\n")
 	srv.configHash = "h1"
@@ -658,9 +652,7 @@ func claudeRead(t *testing.T, file string) string {
 func TestClaudeElsewhereReadsTheCodexCopy(t *testing.T) {
 	home, repo := storeEnv(t)
 	mustRun(t, Init, "--agent", "codex", "--global")
-	other := filepath.Join(home, "other")
-	os.MkdirAll(filepath.Join(other, ".git"), 0o755)
-	t.Chdir(other)
+	other := enterRepo(t, filepath.Join(home, "other"))
 	mustRun(t, Init)
 	t.Chdir(repo)
 	mustRun(t, Add, "writing")
@@ -738,7 +730,7 @@ func TestClashesAreNamedInEveryFolder(t *testing.T) {
 	}
 }
 
-// A read of a skill in Codex's folder stops counting// A read of a skill in Codex's folder stops counting for Claude Code once that SKILL.md changes, as a read of one in
+// A read of a skill in Codex's folder stops counting for Claude Code once that SKILL.md changes, as a read of one in
 // Claude Code's folders does.
 func TestClaudeReadOfACodexCopyExpiresWhenItChanges(t *testing.T) {
 	home, _ := storeEnv(t)

@@ -135,31 +135,52 @@ func TestRenderDenyForCodex(t *testing.T) {
 	}
 }
 
-// ledgerEnv is a scratch PAWS_HOME and an installed skill's SKILL.md.
-// TestMain keeps every test off the real home: a test that skips ledgerEnv still reads and writes temp folders.
+// TestMain keeps every test off the real home: a test that skips ledgerEnv still reads and writes temp folders, and
+// no test sees the developer's own Codex or Claude Code config.
 func TestMain(m *testing.M) {
 	tmp, err := os.MkdirTemp("", "paws-codex-test")
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv("HOME", tmp)
+	os.Setenv("USERPROFILE", tmp) // os.UserHomeDir on Windows
 	os.Setenv("PAWS_HOME", filepath.Join(tmp, ".paws"))
+	os.Unsetenv("CODEX_HOME")
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	code := m.Run()
 	os.RemoveAll(tmp)
 	os.Exit(code)
 }
 
+// setHome makes dir the home folder until the test ends: HOME, and USERPROFILE, which os.UserHomeDir reads on Windows.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// mustWrite writes data to path, making its folder first.
+func mustWrite(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ledgerEnv is a scratch PAWS_HOME and an installed skill's SKILL.md.
 func ledgerEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("PAWS_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	ledgerCache = map[string][]record{}
 	old := gate.SkillRoots
 	gate.SkillRoots = func(cwd string) ([]string, []string) { return Adapter{}.SkillDirs(cwd), nil }
 	t.Cleanup(func() { gate.SkillRoots = old })
 	md := filepath.Join(os.Getenv("HOME"), ".agents", "skills", "git", "SKILL.md")
-	os.MkdirAll(filepath.Dir(md), 0o755)
-	os.WriteFile(md, []byte("# git\n"), 0o644)
+	mustWrite(t, md, "# git\n")
 	return md
 }
 
@@ -309,7 +330,7 @@ func TestParseShellApplyPatch(t *testing.T) {
 // Codex reads a long skill in chunks: it loads once the chunks that succeeded cover every line.
 func TestLedgerLoadsWhenReadsCoverTheSkill(t *testing.T) {
 	md := ledgerEnv(t)
-	os.WriteFile(md, []byte(strings.Repeat("rule line\n", 300)), 0o644)
+	mustWrite(t, md, strings.Repeat("rule line\n", 300))
 	loaded := func() bool {
 		return parse(t, stdin(t, "PreToolUse", "t1", bashCall("c9", "git push"))).Calls[0].Log.SkillLoaded("git", 20)
 	}
@@ -433,7 +454,7 @@ func TestShellPatchResultsPairWithTheirFolders(t *testing.T) {
 // A read Codex cut before the model saw it covers only the lines before the cut.
 func TestLedgerCutReadCoversWhatTheModelSaw(t *testing.T) {
 	md := ledgerEnv(t)
-	os.WriteFile(md, []byte(strings.Repeat("rule line\n", 300)), 0o644)
+	mustWrite(t, md, strings.Repeat("rule line\n", 300))
 	observe(t, stdin(t, "PreToolUse", "t1", bashCall("c1", "cat "+md)), gate.Decision{})
 	observe(t, stdin(t, "PostToolUse", "t1", result("c1", "rule line\nrule line\n…9000 tokens truncated…\nrule line\n")), gate.Decision{})
 	if parse(t, stdin(t, "PreToolUse", "t1", bashCall("c9", "git push"))).Calls[0].Log.SkillLoaded("git", 20) {
@@ -509,7 +530,7 @@ func TestShellPatchAliasAndCdDashDash(t *testing.T) {
 
 // A bare cd goes home.
 func TestShellPatchAfterBareCd(t *testing.T) {
-	t.Setenv("HOME", "/home/u")
+	setHome(t, "/home/u")
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
 		"command": "cd && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch\nEOF"}}))
 	if !gated(h.Calls, "/home/u/notes.md") {
@@ -530,7 +551,7 @@ func TestShellPatchHeredocDataAndStdinFile(t *testing.T) {
 		t.Errorf("heredoc data moved the folder: want /repo/1.sql, got %+v", h.Calls)
 	}
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "fix.patch"), []byte("*** Begin Patch\n*** Update File: migrations/2.sql\n@@\n+y\n*** End Patch\n"), 0o644)
+	mustWrite(t, filepath.Join(dir, "fix.patch"), "*** Begin Patch\n*** Update File: migrations/2.sql\n@@\n+y\n*** End Patch\n")
 	for _, cmd := range []string{"apply_patch < fix.patch", "apply_patch 0< fix.patch"} {
 		h = parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": cmd}}))
 		if len(h.Calls) != 2 || h.Calls[1].Tool != "Edit" || h.Calls[1].Target != filepath.Join(dir, "migrations", "2.sql") {
@@ -556,7 +577,7 @@ func TestShellPatchFileWrittenInTheSameCall(t *testing.T) {
 // A patch piped in from a file is gated like one read on stdin.
 func TestShellPatchPipedFromAFile(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "fix.patch"), []byte("*** Begin Patch\n*** Update File: migrations/5.sql\n@@\n+y\n*** End Patch\n"), 0o644)
+	mustWrite(t, filepath.Join(dir, "fix.patch"), "*** Begin Patch\n*** Update File: migrations/5.sql\n@@\n+y\n*** End Patch\n")
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": "cat fix.patch | apply_patch"}}))
 	if !gated(h.Calls, filepath.Join(dir, "migrations", "5.sql")) {
 		t.Errorf("want an Edit of migrations/5.sql, got %+v", h.Calls)
@@ -571,7 +592,7 @@ func TestShellPatchPipedFromAFile(t *testing.T) {
 // A quoted patch file name may hold spaces.
 func TestShellPatchQuotedFileName(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "my fix.patch"), []byte("*** Begin Patch\n*** Update File: migrations/7.sql\n@@\n+y\n*** End Patch\n"), 0o644)
+	mustWrite(t, filepath.Join(dir, "my fix.patch"), "*** Begin Patch\n*** Update File: migrations/7.sql\n@@\n+y\n*** End Patch\n")
 	for _, cmd := range []string{`apply_patch < "my fix.patch"`, `cat 'my fix.patch' | apply_patch`} {
 		h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": cmd}}))
 		if !gated(h.Calls, filepath.Join(dir, "migrations", "7.sql")) {
@@ -588,7 +609,7 @@ func TestShellPatchWithShellLocalVariables(t *testing.T) {
 		t.Errorf("want /repo/sub/x.txt, got %+v", h.Calls)
 	}
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "fix.patch"), []byte("*** Begin Patch\n*** Update File: migrations/8.sql\n@@\n+y\n*** End Patch\n"), 0o644)
+	mustWrite(t, filepath.Join(dir, "fix.patch"), "*** Begin Patch\n*** Update File: migrations/8.sql\n@@\n+y\n*** End Patch\n")
 	h = parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": `P=fix.patch && apply_patch < "$P"`}}))
 	if !gated(h.Calls, filepath.Join(dir, "migrations", "8.sql")) {
 		t.Errorf(`apply_patch < "$P": want an Edit of migrations/8.sql, got %+v`, h.Calls)
@@ -624,8 +645,10 @@ func TestShellPatchSkippedCdCombinations(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
-	os.WriteFile(filepath.Join(dir, "fix.patch"), []byte("*** Begin Patch\n*** Update File: migrations/10.sql\n@@\n+y\n*** End Patch\n"), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dir, "fix.patch"), "*** Begin Patch\n*** Update File: migrations/10.sql\n@@\n+y\n*** End Patch\n")
 	h = parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": "false && cd sub; apply_patch < fix.patch"}}))
 	if !gated(h.Calls, filepath.Join(dir, "migrations", "10.sql")) {
 		t.Errorf("the patch file in the folder before the skipped cd is read: got %+v", h.Calls)
@@ -658,8 +681,7 @@ func onDisk(t *testing.T, rels ...string) string {
 	root := t.TempDir()
 	for _, r := range rels {
 		p := filepath.Join(root, r)
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte("x\n"), 0o644)
+		mustWrite(t, p, "x\n")
 	}
 	return root
 }
@@ -673,7 +695,7 @@ func in(cwd string, m map[string]any) map[string]any {
 // A read of part of SKILL.md is still a skill read, but only a read of all of it loads the skill alone.
 func TestSkillReadWholeOrPart(t *testing.T) {
 	md := ledgerEnv(t)
-	os.WriteFile(md, []byte(strings.Repeat("rule line\n", 30)), 0o644)
+	mustWrite(t, md, strings.Repeat("rule line\n", 30))
 	for cmd, whole := range map[string]bool{"sed -n '1,240p' " + md: true, "sed -n '1,10p' " + md: false, "cat " + md: true} {
 		ev := parse(t, stdin(t, "PreToolUse", "t1", bashCall("c1", cmd))).Calls[0]
 		if ev.SkillLoad != "git" || ev.SkillWhole != whole {
@@ -780,7 +802,7 @@ func TestPatchContextLineIsNotAHeader(t *testing.T) {
 func TestLedgerSkillTextLikeAnErrorIsARead(t *testing.T) {
 	for _, first := range []string{"Returns 404 when the page is not found", "Note: Permission denied", "deploy: command not found"} {
 		md := ledgerEnv(t)
-		os.WriteFile(md, []byte(first+"\n"), 0o644)
+		mustWrite(t, md, first+"\n")
 		read := "sed -n '1,240p' " + md
 		observe(t, stdin(t, "PreToolUse", "t1", bashCall("c1", read)), gate.Decision{})
 		observe(t, stdin(t, "PostToolUse", "t1", result("c1", first+"\n")), gate.Decision{})
@@ -798,7 +820,7 @@ func TestLedgerSkillTextLikeAnErrorIsARead(t *testing.T) {
 // Codex's result header isn't part of the file: a read cut three lines short of the end is still cut.
 func TestLedgerCutReadDoesNotCountTheHeader(t *testing.T) {
 	md := ledgerEnv(t)
-	os.WriteFile(md, []byte(strings.Repeat("rule line\n", 10)), 0o644)
+	mustWrite(t, md, strings.Repeat("rule line\n", 10))
 	observe(t, stdin(t, "PreToolUse", "t1", bashCall("c1", "cat "+md)), gate.Decision{})
 	out := "Exit code: 0\nWall time: 0.1 seconds\nOutput:\n" + strings.Repeat("rule line\n", 7) + "…40 tokens truncated…\n"
 	observe(t, stdin(t, "PostToolUse", "t1", result("c1", out)), gate.Decision{})

@@ -114,12 +114,10 @@ func TestCodexPatchMatchesFileRules(t *testing.T) {
 
 func TestCodexInitUninstallAndSkill(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	hooks := filepath.Join(repo, ".codex", "hooks.json")
 	// Someone else's hook in the same file survives init and uninstall.
 	writeFile(t, hooks, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}`)
@@ -221,7 +219,7 @@ func TestScanRefusesCodex(t *testing.T) {
 // to install it, and init and uninstall still know the entry as paws's.
 func TestCodexProjectHookIsGuarded(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	bin := filepath.Join(home, "bin")
@@ -229,9 +227,7 @@ func TestCodexProjectHookIsGuarded(t *testing.T) {
 	os.MkdirAll(bin, 0o755)
 	os.Symlink(self, filepath.Join(bin, "unbound-paws"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if !onPath(self) {
 		t.Skip("the test binary isn't seen as the unbound-paws on PATH here")
 	}
@@ -262,13 +258,11 @@ func TestPortalSkillInACodexFolderIsInstalled(t *testing.T) {
 // The full uninstall takes out the Codex hook and the skill copies paws made for Codex too.
 func TestFullUninstallRemovesCodex(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	for _, args := range [][]string{{"--agent", "codex"}, {"--agent", "codex", "--global"}} {
 		captureStdout(t, func() int { return Init(args) })
 		captureStdout(t, func() int { return Skill(args) })
@@ -291,13 +285,11 @@ func TestFullUninstallRemovesCodex(t *testing.T) {
 // paws skill fails when another harness's copy can't be written, after installing its own.
 func TestSkillReportsAFailedCodexCopy(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	captureStdout(t, func() int { return Init(nil) })
 	captureStdout(t, func() int { return Init([]string{"--agent", "codex"}) })
 	writeFile(t, filepath.Join(repo, ".agents"), "a file, not a folder") // the Codex copy can't be written

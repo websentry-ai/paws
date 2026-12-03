@@ -16,12 +16,7 @@ func skillMD(t *testing.T, name string) string {
 	t.Helper()
 	home, _ := os.UserHomeDir()
 	p := filepath.Join(home, ".claude", "skills", name, "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("---\nname: "+name+"\n---\n# "+name+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, p, "---\nname: "+name+"\n---\n# "+name+"\n")
 	return p
 }
 

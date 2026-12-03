@@ -31,11 +31,7 @@ func setupUninstall(t *testing.T) uninstallFixture {
 	}))
 	b.publish(t, writeTestCatalog(t))
 	home := os.Getenv("HOME")
-	repo := filepath.Join(home, "repo")
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 
 	captureStdout(t, func() int {
 		for _, args := range [][]string{{"writing", "source-control/git"}, {"--project", "writing", "source-control/git"}} {
@@ -80,20 +76,6 @@ func kept(t *testing.T, paths ...string) {
 			t.Errorf("%s should still be there: %v", p, err)
 		}
 	}
-}
-
-// withStdin makes stdin a pipe holding input.
-func withStdin(t *testing.T, input string) {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.WriteString(input)
-	w.Close()
-	old := os.Stdin
-	os.Stdin = r
-	t.Cleanup(func() { os.Stdin = old; r.Close() })
 }
 
 func TestUninstallRemovesEverythingPawsAddedAndNothingElse(t *testing.T) {
@@ -498,9 +480,7 @@ func TestUninstallKeepsProjectSkillsWhenLogoutFails(t *testing.T) {
 		b.ServeHTTP(w, r)
 	}))
 	b.publish(t, writeTestCatalog(t))
-	repo := filepath.Join(os.Getenv("HOME"), "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(os.Getenv("HOME"), "repo"))
 	captureStdout(t, func() int { return Add([]string{"--project", "writing"}) })
 	writeFile(t, filepath.Join(pawsHome, "credentials.json"), `{"api":"`+strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")+`","token":"tok"}`)
 	skill := filepath.Join(repo, ".claude", "skills", "humanizer")

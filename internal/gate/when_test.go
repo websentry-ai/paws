@@ -1,27 +1,19 @@
 package gate
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
+// repoWith is a git repo holding files (path to content).
 func repoWith(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustMkdir(t, filepath.Join(root, ".git"))
 	for p, body := range files {
-		full := filepath.Join(root, p)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWrite(t, filepath.Join(root, p), body)
 	}
 	return root
 }
@@ -145,8 +137,11 @@ func TestWhenNoEditMatchingWindowsPath(t *testing.T) {
 	}
 }
 
+// agentCountRule gates a spawn once more than one agent started since the user's last message.
+const agentCountRule = "---\nname: par\nevent: pre-tool\nmatcher:\n  tool: Agent\nwhen: agent-count>1\naction:\n  type: require-skill\n  skill: s\n---\n"
+
 func TestWhenAgentCount(t *testing.T) {
-	r := mustRule(t, "---\nname: par\nevent: pre-tool\nmatcher:\n  tool: Agent\nwhen: agent-count>1\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, agentCountRule)
 	ev := Event{Kind: rule.KindTool, Tool: "Agent", Target: "x"}
 	ev.Transcript = write(t, lnUserTyped, lnAgent, lnToolRes)
 	if !Applies(r, ev) {
@@ -160,7 +155,7 @@ func TestWhenAgentCount(t *testing.T) {
 
 // A spawn a hook denied started no agent: its retry is still the first spawn.
 func TestWhenAgentCountSkipsDeniedSpawns(t *testing.T) {
-	r := mustRule(t, "---\nname: par\nevent: pre-tool\nmatcher:\n  tool: Agent\nwhen: agent-count>1\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, agentCountRule)
 	lnDenied := `{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"PreToolUse:Agent hook error: paws (x): load s first","is_error":true}]}}`
 	lnRetry := `{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"a3","name":"Agent","input":{"prompt":"x"}}]}}`
 	lnOne := `{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"a1","name":"Agent","input":{"prompt":"x"}}]}}`
@@ -204,7 +199,7 @@ func TestWhenParseErrors(t *testing.T) {
 }
 
 func TestAgentCountIgnoresHarnessUserRecords(t *testing.T) {
-	r := mustRule(t, "---\nname: par\nevent: pre-tool\nmatcher:\n  tool: Agent\nwhen: agent-count>1\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, agentCountRule)
 	lnCmdOut := `{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}}`
 	lnSummary := `{"type":"user","isSidechain":false,"isCompactSummary":true,"message":{"role":"user","content":"This session is being continued..."}}`
 	lnNotify := `{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"text","text":"<task-notification>done</task-notification>"}]}}`

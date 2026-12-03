@@ -1,4 +1,4 @@
-# Local telemetry
+# What paws records and sends
 
 paws keeps one JSONL audit log per user: `~/.paws/audit.log` (or
 `$PAWS_HOME/audit.log`). Nothing in it leaves the machine until you run
@@ -41,7 +41,7 @@ apply `command` (Bash: the command with secrets redacted, cut to 4,096 bytes),
 or to the working directory outside a repo; left out when the file is outside
 that root, so it is never absolute) and `mcp` (`server` and `tool` as Claude
 Code names them, `class`: `send`, `create`, `update` or `delete`, left out for
-reads), plus `target_hash` (the first 8 bytes of the SHA-256 of the call's full input, in hex; `paws scan` uses it
+reads), plus `target_hash` (the first 8 bytes of the SHA-256 of the call's full input, in hex; `unbound-paws scan` uses it
 to match transcript calls to these records, and sync never sends it). Never file contents, MCP input, URLs, search
 patterns or tool output.
 
@@ -107,7 +107,7 @@ it stays, so the log still reads. Two sets of patterns run, paws's own first:
 
 1. **paws's patterns**, for shapes a secret takes in a shell command:
    - secret-named flags and assignments: `--password=`, `--token`, `-api-key`,
-     `--access-key`, `--key` (as in `unbound-paws login --key`), any variable
+     `--access-key`, `--key`, any variable
      whose name holds `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`,
      `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL(S)` or `CREDS` or ends in `_PASS`,
      `_PWD`, `_KEY` or `_AUTH`, and any `password=`, `passwd=`, `secret=`,
@@ -128,7 +128,7 @@ it stays, so the log still reads. Two sets of patterns run, paws's own first:
      `-----END` line or the end of the command;
    - provider tokens: `sk-...` (OpenAI, Anthropic), `sk_live_`/`sk_test_`,
      `ghp_`/`gho_`/`ghs_`/`github_pat_`, `glpat-`, `xox?-`, `AKIA...`, `pk_...`
-     (a paws login key), and bare JWTs.
+     (the API keys older paws versions logged in with), and bare JWTs.
 2. **The [gitleaks](https://github.com/gitleaks/gitleaks) default ruleset**
    (v8.30.1, MIT licence; a pinned copy is in `internal/gate/gitleaks/`): 221
    rules for provider keys and tokens such as Google `AIza...`, `npm_`, `hf_`,
@@ -268,8 +268,7 @@ names.
 
 The counts answer the catalog's questions, so a scan trusts the catalog the way installing its skills already
 does: a catalog of thousands of narrow triggers could learn about past commands from which ones matched. A scan
-refuses a catalog of more than 500 skills, 1,000 triggers or 20 triggers per skill (the published catalog has 169,
-217 and 3). The scan date and window are kept in `~/.paws/portal/scan.json`.
+refuses a catalog of more than 500 skills, 1,000 triggers or 20 triggers per skill. The scan date and window are kept in `~/.paws/portal/scan.json`.
 
 ## Portal settings
 
@@ -286,13 +285,13 @@ config and applies it:
   `Skill`) is skipped and reported: it would deny the call that loads the
   skill. The gate never gates a skill load in any case: the Skill tool, or a
   plain read of the skill's `SKILL.md`;
-- a catalog skill installs into `~/.claude/skills/<name>`: from upstream at
-  its pinned commit, or from the catalog in the paws binary, and only when its
-  content hash matches the config. An upstream skill must match a catalog pin
-  in this paws binary exactly (a `github.com` repo, path, commit and content
-  hash), so the portal can only choose among pins paws already ships; anything
-  else is skipped as "not in this unbound-paws version's catalog". A mismatch is
-  skipped and reported. A skill directory paws didn't install, or one you
+- a catalog skill installs into `~/.claude/skills/<name>` (and into the Codex
+  skill folders once the Codex hook is in place), downloaded from the paws
+  server and installed only when its files hash to the config's content hash.
+  An upstream skill must also name a `github.com` repo at a full commit;
+  anything else is skipped as "its pin is not a github.com repo at a commit with
+  a content hash". A hash mismatch is skipped and reported, and an installed
+  copy keeps serving. A skill directory paws didn't install, or one you
   edited, is left as it is, as with `unbound-paws add`. Turning a skill off removes
   its rules, not its skill directory;
 - a skill's rules are written only when its `SKILL.md` is in

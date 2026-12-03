@@ -69,7 +69,7 @@ homebrew_casks:
     ids: [brew]
     binaries: [unbound-paws]
     homepage: https://paws.getunbound.ai
-    description: Skills that actually fire. A Claude Code hook that makes sure the right skill is loaded.
+    description: Skills that actually fire. A Claude Code and Codex CLI hook that makes sure the right skill is loaded.
     caveats: |
       Turn paws on for Claude Code:
         unbound-paws init --global   # every project

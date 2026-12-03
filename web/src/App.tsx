@@ -74,7 +74,7 @@ export function App() {
       <footer className="page">
         {stats.state === "ok" ? `Audit log: ${stats.data.log}. ` : ""}
         {portal.state === "ok" && portal.data.logged_in
-          ? `Linked to the paws portal${portal.data.account ? ` as ${portal.data.account}` : ""} (${portal.data.api}): counts upload after Claude's turns, at most every ${portal.data.sync_minutes} minutes. ${portal.data.run} logout stops it.`
+          ? `Linked to the paws portal${portal.data.account ? ` as ${portal.data.account}` : ""} (${portal.data.api}): records upload at most every ${portal.data.sync_minutes} minutes while you use your agent. ${portal.data.run} logout stops it.`
           : "Nothing leaves this machine."}
       </footer>
     </>

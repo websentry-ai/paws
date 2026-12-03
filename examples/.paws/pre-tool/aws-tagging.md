@@ -10,4 +10,4 @@ action:
   deny_message: Invoke the aws-tagging-standards skill for the required Owner/Environment/ManagedBy tags, then retry this exact command.
 ---
 # aws-tagging
-Requires the tagging skill before terraform apply / aws ec2|s3 create calls.
+Loads the aws-tagging-standards skill before `terraform apply`, `aws ec2 run-instances` and `aws s3 mb`.

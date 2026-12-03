@@ -1,13 +1,23 @@
 {
   "name": "unbound-paws",
   "version": "0.5.1",
-  "description": "paws: skills that actually fire. A Claude Code hook that makes sure the right skill is loaded before your agent commits, opens a PR, or runs a risky command.",
+  "description": "paws: skills that actually fire. A Claude Code and Codex CLI hook that makes sure the right skill is loaded before your agent commits, opens a PR, or runs a risky command.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/websentry-ai/paws.git"
   },
   "homepage": "https://paws.getunbound.ai",
+  "bugs": {
+    "url": "https://github.com/websentry-ai/paws/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "hooks",
+    "agent-skills",
+    "ai-agents"
+  ],
   "bin": {
     "unbound-paws": "bin/paws.js"
   },

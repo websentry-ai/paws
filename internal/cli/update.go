@@ -560,12 +560,18 @@ func updateFinish() int {
 	cwd, _ := os.Getwd()
 	for _, a := range adapters {
 		for _, path := range []string{a.HookFile(true, ""), a.HookFile(false, projectRoot(cwd))} {
-			command := pawsCommandIn(path)
-			if command == "" {
+			if !fileExists(path) {
 				continue
 			}
+			// A hook file paws can't read may hold paws's hook: say so, rather than call the refresh done.
 			doc, err := readSettings(path)
 			if err != nil {
+				fmt.Fprintf(os.Stderr, "paws: can't read %s to refresh its paws hook: %v\n", path, err)
+				code = 1
+				continue
+			}
+			command := pawsCommandIn(path)
+			if command == "" {
 				continue
 			}
 			plain := unguard(command)
@@ -584,6 +590,10 @@ func updateFinish() int {
 				continue
 			}
 			fmt.Printf("%s: updated the paws hook entries in %s\n", a.Title(), shortPath(path))
+			if a != defaultAdapter() {
+				// Codex runs a new or changed hook only once the user trusts it.
+				fmt.Printf("%s runs a changed hook only once you trust it: start it, run /hooks and trust paws.\n", a.Title())
+			}
 		}
 	}
 	return code

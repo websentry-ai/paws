@@ -457,3 +457,27 @@ func TestUpdateAlreadyLatestRetriesTheRefresh(t *testing.T) {
 		t.Errorf("update --finish didn't run: %q", data)
 	}
 }
+
+// A hook file paws can't read fails the refresh (it may hold paws's hook); a changed Codex hook says to trust it.
+func TestUpdateFinishReportsUnreadableSettingsAndCodexTrust(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Chdir(home)
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("{not json"), 0o644)
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) }); return c })
+	if code != 1 || !strings.Contains(errOut, "can't read "+filepath.Join(home, ".claude", "settings.json")) {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	os.Remove(filepath.Join(home, ".claude", "settings.json"))
+	hooks := filepath.Join(home, ".codex", "hooks.json")
+	os.MkdirAll(filepath.Dir(hooks), 0o755)
+	os.WriteFile(hooks, []byte(`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"unbound-paws gate --agent codex","timeout":5}]}]}}`), 0o644)
+	code, out := captureStdout(t, func() int { return Update([]string{"--finish"}) })
+	if code != 0 || !strings.Contains(out, "updated the paws hook entries") || !strings.Contains(out, "run /hooks and trust paws") {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+}

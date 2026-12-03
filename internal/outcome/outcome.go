@@ -95,14 +95,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 	// Every agent's calls before the block: tests a subagent ran, or the main conversation before it started one,
 	// still came first. The blocked call's own batch ran alongside it, not before, and so did anything another agent
 	// did once that batch began (a subagent it launched): only calls before the batch's first one count.
-	batchStart := b.At
-	if b.Batch != "" {
-		for _, c := range calls {
-			if c.Agent == b.Agent && c.Batch == b.Batch && c.At.Before(batchStart) {
-				batchStart = c.At
-			}
-		}
-	}
+	batchStart := batchBegan(calls, b)
 	earlier := slices.Clip(prior)
 	for _, c := range calls[:blocked] {
 		if c.At.Before(batchStart) {
@@ -154,7 +147,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 			// Earlier counts too: tests run, or files listed, before the blocked call still came first, and so does
 			// what another agent ran between the block and the retry. The retry's own parallel batch ran alongside it,
 			// not first: only calls logged before it count, and it.
-			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e) || seen(othersBefore(calls, blocked, batchStart, scope[retry]), e)
+			pass = seen(earlier, e) || seen(beforeRetry(calls, scope, retry), e) || seen(othersBefore(calls, blocked, batchStart, scope[retry]), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -201,26 +194,28 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 }
 
 // beforeRetry is the calls in scope logged before the retry, and the retry itself.
-func beforeRetry(scope []Call, retry int) []Call {
+func beforeRetry(calls, scope []Call, retry int) []Call {
+	began := batchBegan(calls, scope[retry])
 	var out []Call
 	for _, c := range scope[:retry] {
-		if c.At.Before(scope[retry].At) {
+		if c.At.Before(began) {
 			out = append(out, c)
 		}
 	}
 	return append(out, scope[retry])
 }
 
-// othersBefore is the calls after the block, logged before the retry, by other agents already running before the
-// blocked call's batch began: one launched in that batch ran alongside the blocked call, and one launched after the
-// block is in scope (beforeRetry reads it).
+// othersBefore is the calls after the block, logged before the retry's batch began, by other agents already running
+// before the blocked call's batch began (the main conversation always is): one launched in that batch ran alongside
+// the blocked call, and one launched after the block is in scope (beforeRetry reads it).
 func othersBefore(calls []Call, blocked int, batchStart time.Time, retry Call) []Call {
 	starts := agentStarts(calls)
+	retryBegan := batchBegan(calls, retry)
 	var out []Call
 	for _, c := range calls[blocked+1:] {
+		running := c.Agent == "" || starts[c.Agent].Before(batchStart)
 		// Logged at the blocked call's own moment, it didn't come after it: only later calls count.
-		if c.Agent != calls[blocked].Agent && starts[c.Agent].Before(batchStart) && c.At.After(calls[blocked].At) &&
-			c.At.Before(retry.At) {
+		if c.Agent != calls[blocked].Agent && running && c.At.After(calls[blocked].At) && c.At.Before(retryBegan) {
 			out = append(out, c)
 		}
 	}
@@ -236,6 +231,21 @@ func afterRetry(scope []Call, retry int) []Call {
 		}
 	}
 	return out
+}
+
+// batchBegan is when c's parallel batch began: the first call its agent logged in the same batch (c's own time when
+// the batch is unknown). The calls of a batch ran alongside each other, none before another.
+func batchBegan(calls []Call, c Call) time.Time {
+	began := c.At
+	if c.Batch == "" {
+		return began
+	}
+	for _, x := range calls {
+		if x.Agent == c.Agent && x.Batch == c.Batch && x.At.Before(began) {
+			began = x.At
+		}
+	}
+	return began
 }
 
 // agentStarts is when each agent started: its log's first record (AgentStart), else its first call.

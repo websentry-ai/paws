@@ -505,10 +505,13 @@ func shellWrites(command string) (words []string, moves, parsed bool) {
 							words = append(words, v)
 						}
 					}
-				case "cp", "mv", "ln", "install", "rsync":
+				case "cp", "ln", "install", "rsync":
 					if ops := operands(args[1:]); len(ops) > 0 {
 						words = append(words, ops[len(ops)-1])
 					}
+				case "mv", "rm", "unlink", "shred":
+					// Moving the list away or deleting it empties it, as untrust would: every operand counts.
+					words = append(words, operands(args[1:])...)
 				case "sh", "bash", "zsh", "dash", "ksh":
 					for i, a := range args[:len(args)-1] {
 						if a == "-c" && depth < 4 {
@@ -533,26 +536,31 @@ func shellWrites(command string) (words []string, moves, parsed bool) {
 // inPlace is a short flag group with -i in it (sed -i, perl -pi).
 var inPlace = regexp.MustCompile(`^-[a-zA-Z]*i`)
 
-// unwrap drops the commands that run another one: sudo, env (and its NAME=value and flags), command, exec, nohup,
-// nice, time, doas.
+// wrapperFlags are the commands that run another one, each with its flags that take a value (sudo -u root).
+var wrapperFlags = map[string]string{
+	"sudo": "ughpCDrtUT", "doas": "uC", "env": "uCS", "nice": "n", "time": "o", "timeout": "sk",
+	"command": "", "exec": "a", "nohup": "", "stdbuf": "ioe", "ionice": "cnp",
+}
+
+// unwrap drops the commands that run another one (sudo, env, nice and the like), with their flags, the flags'
+// values and env's NAME=value.
 func unwrap(args []string) []string {
 	for len(args) > 0 {
-		switch filepath.Base(args[0]) {
-		case "sudo", "doas", "command", "exec", "nohup", "nice", "time":
-			args = args[1:]
-			for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-				args = args[1:]
-			}
-		case "env":
-			args = args[1:]
-			for len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.Contains(args[0], "=")) {
-				if args[0] == "-u" && len(args) > 1 {
-					args = args[1:]
-				}
-				args = args[1:]
-			}
-		default:
+		takes, ok := wrapperFlags[filepath.Base(args[0])]
+		if !ok {
 			return args
+		}
+		wrapper := filepath.Base(args[0])
+		args = args[1:]
+		for len(args) > 0 && (strings.HasPrefix(args[0], "-") || wrapper == "env" && strings.Contains(args[0], "=")) {
+			f := args[0]
+			args = args[1:]
+			if len(f) == 2 && f[0] == '-' && strings.IndexByte(takes, f[1]) >= 0 && len(args) > 0 {
+				args = args[1:] // the flag's value
+			}
+		}
+		if wrapper == "timeout" && len(args) > 0 {
+			args = args[1:] // the duration
 		}
 	}
 	return args

@@ -43,6 +43,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"ini password, space after = only", `echo "password= S3cretIni" >> app.ini`, "S3cretIni", ">> app.ini"},
 		{"ini password, double-quoted in single quotes", `echo 'password = "S3cretIni"' >> app.ini`, "S3cretIni", ">> app.ini"},
 		{"ini password, escaped quotes in double quotes", `echo "password = \"S3cretIni\"" >> app.ini`, "S3cretIni", ">> app.ini"},
+		{"htpasswd -nb, then a comment", "htpasswd -nb alice S3cretHt # make the user", "S3cretHt", "# make the user"},
 		{"htpasswd -nb, escaped space", `htpasswd -nb alice S3cretHt\ two > .htpasswd`, "S3cretHt", "> .htpasswd"},
 		{"htpasswd -nb, joined quoted parts", "htpasswd -nb alice ab'S3cretHt' > .htpasswd", "S3cretHt", "> .htpasswd"},
 		{"htpasswd -nb into a file", "htpasswd -nb alice S3cretHt > .htpasswd", "S3cretHt", "> .htpasswd"},

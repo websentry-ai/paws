@@ -301,7 +301,9 @@ func jsonQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 func TestGateDeniesAnAgentRunningUpdate(t *testing.T) {
 	for _, cmd := range []string{"unbound-paws update", "npx unbound-paws@latest update", "~/.local/bin/unbound-paws update --check",
 		"env -u CLAUDECODE script -q /dev/null unbound-paws update", `bash -c "paws update"`, "/opt/homebrew/bin/unbound-paws update",
-		"P=unbound-paws; env -u CLAUDECODE $P update", "p=paws; ${p} update"} {
+		"P=unbound-paws; env -u CLAUDECODE $P update", "p=paws; ${p} update",
+		"echo update | xargs unbound-paws", "xargs -I{} unbound-paws update", "npm exec unbound-paws update", "pnpm dlx unbound-paws update",
+		`find . -maxdepth 0 -exec unbound-paws update \;`, "c=update; unbound-paws $c"} {
 		if !runsUpdate(cmd) {
 			t.Errorf("%q runs update", cmd)
 		}
@@ -369,8 +371,8 @@ func TestDetectInstallWindowsNpmShim(t *testing.T) {
 	if m.kind != "npm" || !strings.Contains(strings.Join(m.cmd, " "), "--prefix "+prefix+" unbound-paws@latest") {
 		t.Errorf("%+v", m)
 	}
-	if m := detectInstall(filepath.Join(t.TempDir(), "unbound-paws.cmd")); m.kind != "release" {
-		t.Errorf("a .cmd with no package beside it: %+v", m)
+	if m := detectInstall(filepath.Join(t.TempDir(), "unbound-paws.cmd")); m.kind != "" {
+		t.Errorf("a .cmd with no package beside it (pnpm, scoop) must not be replaced: %+v", m)
 	}
 }
 

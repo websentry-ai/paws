@@ -465,16 +465,22 @@ func runsUpdate(command string) bool {
 			if len(args) == 0 {
 				return true
 			}
-			switch base := filepath.Base(args[0]); {
-			case runsPaws(args[0]) || strings.HasPrefix(args[0], "$") && pawsWord.MatchString(command):
-				found = slices.Contains(args[1:], "update")
-			case base == "npx" || base == "bunx" || base == "pnpx":
-				for i, a := range args[1:] {
-					if !strings.HasPrefix(a, "-") {
-						found = runsPaws(a) && slices.Contains(args[i+2:], "update")
-						break
+			// update after a paws word anywhere in the command: paws itself, or a launcher that runs it (npx, npm exec,
+			// pnpm dlx, xargs, find -exec). A variable as the program counts when the line names paws, and a variable
+			// as an argument counts as update when the line has that word.
+			names := pawsWord.MatchString(command)
+			mentions := regexp.MustCompile(`\bupdate\b`).MatchString(command)
+			isUpdate := func(a string) bool { return a == "update" || strings.HasPrefix(a, "$") && mentions }
+			for i, a := range args {
+				if runsPaws(a) || i == 0 && strings.HasPrefix(a, "$") && names {
+					// xargs takes paws's arguments from its input (echo update | xargs unbound-paws).
+					if slices.ContainsFunc(args[i+1:], isUpdate) || filepath.Base(args[0]) == "xargs" && mentions {
+						found = true
+						return false
 					}
 				}
+			}
+			switch base := filepath.Base(args[0]); {
 			case depth < 4 && len(args) > 1 && (base == "sh" || base == "bash" || base == "zsh" || base == "dash" || base == "ksh" || base == "script"):
 				// sh -c, -lc and the like; script -c (Linux), and BSD script's `script [-q] file command...`.
 				for i, a := range args[1 : len(args)-1] {

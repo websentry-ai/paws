@@ -50,6 +50,12 @@ func detectInstall(path string) installMethod {
 		}
 	}
 	p := strings.ReplaceAll(path, `\`, "/")
+	// Any other shim (pnpm, scoop) keeps its package elsewhere: replacing the shim with paws.exe would break it.
+	if ext := strings.ToLower(filepath.Ext(path)); ext == ".cmd" || ext == ".ps1" || ext == ".bat" {
+		if !strings.Contains(p, "/node_modules/unbound-paws/") {
+			return installMethod{why: "it is a " + ext + " shim from a tool paws doesn't know"}
+		}
+	}
 	switch {
 	case strings.Contains(p, "/Caskroom/unbound-paws/"):
 		prefix := p[:strings.Index(p, "/Caskroom/")]

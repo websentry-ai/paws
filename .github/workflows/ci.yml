@@ -149,7 +149,8 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       # A rerun after the release went out has no dist/; attest from the published checksums.txt,
       # so an attestation that failed the first time is made on the retry. Release assets can be
-      # replaced after publishing, so the file must still carry this workflow's signature.
+      # replaced after publishing, so the file must still carry this workflow's signature from this
+      # commit (another release's signed checksums.txt comes from another commit).
       - name: Fetch and verify checksums.txt from the existing release
         if: steps.binaries.outputs.exists == 'true'
         run: |
@@ -158,6 +159,7 @@ jobs:
           cosign verify-blob --bundle dist/checksums.txt.sigstore.json \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
             dist/checksums.txt
       # A signed SLSA provenance statement for every archive in checksums.txt, stored by GitHub:
       # `gh attestation verify <archive> --repo websentry-ai/paws` (docs/releases.md).

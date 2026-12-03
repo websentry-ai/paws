@@ -484,7 +484,10 @@ func shellWrites(command string) (words []string, moves, parsed bool) {
 				for i, a := range x.Args {
 					args[i] = wordText(a)
 				}
-				args = unwrap(args)
+				var chdir bool
+				if args, chdir = unwrap(args); chdir {
+					moves = true
+				}
 				if len(args) == 0 {
 					return true
 				}
@@ -544,12 +547,12 @@ var wrapperFlags = map[string]string{
 }
 
 // unwrap drops the commands that run another one (sudo, env, nice and the like), with their flags, the flags'
-// values and env's NAME=value.
-func unwrap(args []string) []string {
+// values and env's NAME=value. chdir reports a wrapper that changes folder first (env -C, sudo -D), as a cd does.
+func unwrap(args []string) (_ []string, chdir bool) {
 	for len(args) > 0 {
 		takes, ok := wrapperFlags[filepath.Base(args[0])]
 		if !ok {
-			return args
+			return args, chdir
 		}
 		wrapper := filepath.Base(args[0])
 		args = args[1:]
@@ -565,6 +568,9 @@ func unwrap(args []string) []string {
 				args = append(strings.Fields(s), args...)
 				break
 			}
+			if wrapper == "env" && (f == "-C" || strings.HasPrefix(f, "--chdir")) || wrapper == "sudo" && (f == "-D" || strings.HasPrefix(f, "--chdir")) {
+				chdir = true
+			}
 			if len(f) == 2 && f[0] == '-' && strings.IndexByte(takes, f[1]) >= 0 && len(args) > 0 {
 				args = args[1:] // the flag's value
 			}
@@ -573,7 +579,7 @@ func unwrap(args []string) []string {
 			args = args[1:] // the duration
 		}
 	}
-	return args
+	return args, chdir
 }
 
 // copyTargets are the paths a cp, mv, ln, install or rsync writes: the destination, and when it is a folder (or

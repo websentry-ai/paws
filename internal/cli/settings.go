@@ -66,6 +66,16 @@ func userSettings(path string) bool {
 	return false
 }
 
+// repoSettings reports whether path is a harness's settings file of the repo at root.
+func repoSettings(path, root string) bool {
+	for _, a := range adapters {
+		if filepath.Clean(a.HookFile(false, root)) == filepath.Clean(path) {
+			return true
+		}
+	}
+	return false
+}
+
 // inside reports whether path is in the folder root, through symlinks to either.
 func inside(path, root string) bool {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
@@ -115,7 +125,10 @@ func danglingTarget(path string) (string, error) {
 // writeSettings replaces the settings file atomically. A settings.json that is a link (to a dotfiles repo, say) stays
 // a link: the file it points to is the one replaced. A file that isn't writable is left alone, with an error.
 func writeSettings(path string, doc settingsDoc) error {
-	user, root := userSettings(path), filepath.Dir(filepath.Dir(path)) // root: the repo, for a repo's settings
+	// A repo's own settings file (<repo>/.claude/settings.json, <repo>/.codex/hooks.json) is checked to stay inside
+	// the repo; the user's own, and one named with --settings, are written wherever they point.
+	root := filepath.Dir(filepath.Dir(path))
+	user := userSettings(path) || !repoSettings(path, root)
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
 		if errors.Is(err, os.ErrNotExist) {

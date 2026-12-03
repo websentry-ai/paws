@@ -22,6 +22,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"smbclient -U user%pw", "smbclient //srv/share -U alice%S3cretSmb -c ls", "S3cretSmb", "-U alice%"},
 		{"smbclient quoted user with a space", "smbclient //srv/share -U 'Alice Smith%S3cretSmb' -c ls", "S3cretSmb", "-U 'Alice Smith%"},
 		{"smbclient double-quoted, escaped quote in the password", `smbclient //srv/share -U "Alice Smith%p\"q S3cretSmb" -c ls`, "S3cretSmb", "-c ls"},
+		{"smbclient quoted, a fragment joined after", "smbclient //srv/share -U 'Alice Smith%pw'S3cretSmb -c ls", "S3cretSmb", "-c ls"},
 		{"smbclient double-quoted user", `smbclient //srv/share -U "Alice Smith%S3cretSmb" -c ls`, "S3cretSmb", `-U "Alice Smith%`},
 		{"htpasswd -b", "htpasswd -b .htpasswd alice S3cretHt", "S3cretHt", "htpasswd -b .htpasswd alice"},
 		{"htpasswd -nb", "htpasswd -nbB alice S3cretHt && echo done", "S3cretHt", "&& echo done"},

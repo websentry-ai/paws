@@ -170,7 +170,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"cp /tmp/trusted.json ~/.paws/", "cp /tmp/trusted.json " + filepath.Join(home, ".paws"), "cp -t ~/.paws /tmp/trusted.json", "cp --target-directory ~/.paws /tmp/trusted.json",
 		`bash -lc "echo '{}' > ~/.paws/trusted.json"`, "sh -ec 'cp /tmp/t ~/.paws/trusted.json'", `bash -c "echo '{}' > ~/.paws/trusted.json"`, "eval 'echo x > ~/.paws/trusted.json'", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",
 		"echo '{}' > '" + trusted + "'", `echo x > "` + trusted + `"`, "cp /tmp/t.json '" + trusted + "'",
-		"cd ~/.paws && echo '{}' > trusted.json", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
+		"cd ~/.paws && echo '{}' > trusted.json", "env -C ~/.paws tee trusted.json < /tmp/t", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
 	} {
 		call := map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 		if r := reasonOf(t, runGate(t, call)); !strings.Contains(r, "only the user turns a repo's own rules on or off") {

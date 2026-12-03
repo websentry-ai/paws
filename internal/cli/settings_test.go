@@ -548,3 +548,22 @@ func TestWriteSettingsRefusesARepoFolderLinkOutsideTheRepo(t *testing.T) {
 		t.Errorf("a settings.json was written outside the repo: %v", err)
 	}
 }
+
+// A settings file named with --settings is the user's own choice: a link there is followed wherever it points.
+func TestWriteSettingsFollowsALinkTheUserNamed(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	target := filepath.Join(elsewhere, "settings.json")
+	link := filepath.Join(dir, "custom", "my-settings.json")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	doc := settingsDoc{}
+	ensureHooks(doc, pawsCmd, false)
+	if err := writeSettings(link, doc); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || !strings.Contains(string(data), "PreToolUse") {
+		t.Errorf("the linked file should hold the hook: %s %v", data, err)
+	}
+}

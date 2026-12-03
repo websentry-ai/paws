@@ -331,8 +331,9 @@ repo's `.claude/settings.json`.
 **What did paws do?** Every decision is a line in `~/.paws/audit.log`. `unbound-paws list` shows fire counts, and
 `unbound-paws ui` shows them per rule on a local page.
 
-**Turn it off fast.** `unbound-paws uninstall --hook-only` (add `--global` for the user-wide hook) removes the hook
-and the paws skill, and leaves your rules, packs and other skills alone.
+**Turn it off fast.** `unbound-paws uninstall --hook-only` (add `--global` for the user-wide hook) removes the Claude
+Code hook and the paws skill, and leaves your rules, packs and other skills alone. For Codex, run it again with
+`--agent codex`.
 
 Still stuck? Open an issue at <https://github.com/websentry-ai/paws/issues> with the output of
 `unbound-paws version` and `unbound-paws explain` for the call.

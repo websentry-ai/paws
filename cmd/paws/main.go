@@ -11,7 +11,7 @@ import (
 )
 
 // version is stamped by GoReleaser (-X main.version) from the release tag.
-var version = "0.2.0-dev"
+var version = "dev"
 
 func main() {
 	os.Exit(run(os.Args[1:]))

@@ -106,10 +106,12 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 		if !prevStart.Before(cur) {
 			break // no turn before this one
 		}
-		cur = prevStart
 		if len(prev) == 0 {
-			continue // a turn with no tool calls holds no deny: read on back
+			// No calls: an interrupt marker reads as a prompt, so the turn before it was interrupted. Its blocks
+			// stay ungraded (Claude Code fires no Stop for it), as do older ones.
+			break
 		}
+		cur = prevStart
 		var mine []auditRecord
 		for _, d := range all {
 			if denyIn(d, prevStart, end) {

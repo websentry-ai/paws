@@ -1313,14 +1313,13 @@ func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
 		result string
 		isErr  bool
 	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
-	// The next turn only answers in text: no tool call.
 	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(10*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
-		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"id":"msg_n1","content":[{"type":"text","text":"ok"}]}}`)
+		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n1","name":"Bash","input":{"command":"pwd"}}]}}`)
 	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
 	if got := outcomesIn(t, home); len(got) != 0 {
 		t.Fatalf("graded without its history: %v", got)
 	}
-	// Another turn starts before the history reads: its Stop reads back past the text-only turn to the deny.
+	// Another turn starts before the history reads: its Stop reads back two turns to the deny.
 	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(14*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"and then"}}`,
 		`{"type":"assistant","timestamp":"`+start.Add(15*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n2","name":"Bash","input":{"command":"pwd"}}]}}`)
 	gradeTurn(in, ev, time.Now())

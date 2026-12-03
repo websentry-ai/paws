@@ -43,6 +43,12 @@ type installMethod struct {
 // Windows), npx in its cache (which an update can't reach). Anything else is a release download (install.sh,
 // PAWS_INSTALL_DIR, a copied binary) that paws replaces itself.
 func detectInstall(path string) installMethod {
+	// npm on Windows puts a .cmd (and .ps1) shim on PATH beside node_modules, and the binary stays in the package.
+	if ext := strings.ToLower(filepath.Ext(path)); ext == ".cmd" || ext == ".ps1" {
+		if pkg := filepath.Join(filepath.Dir(path), "node_modules", "unbound-paws"); fileExists(filepath.Join(pkg, "package.json")) {
+			path = filepath.Join(pkg, "bin", "paws.js")
+		}
+	}
 	p := strings.ReplaceAll(path, `\`, "/")
 	switch {
 	case strings.Contains(p, "/Caskroom/unbound-paws/"):
@@ -109,7 +115,12 @@ func Update(args []string) int {
 		fmt.Fprintf(os.Stderr, "paws: couldn't check the latest release: %v\n", err)
 		return 1
 	}
-	current := strings.TrimPrefix(Version, "v")
+	// The binary to update is the one the shell runs, which may not be this one: compare its version.
+	target, ok := updateTarget()
+	if !ok {
+		return 1
+	}
+	current := targetVersion(target)
 	if strings.Contains(current, "dev") {
 		fmt.Fprintf(os.Stderr, "paws: this is a source build (%s); the latest release is %s. Update it with git pull and go build, or install a release.\n%s\n", printable(current), latest, byHand)
 		if check {
@@ -126,10 +137,6 @@ func Update(args []string) int {
 		return 0
 	}
 
-	target, ok := updateTarget()
-	if !ok {
-		return 1
-	}
 	m := detectInstall(target)
 	fmt.Printf("Updating unbound-paws %s to %s (%s).\n", current, latest, tilde(target))
 	switch m.kind {
@@ -171,7 +178,20 @@ func Update(args []string) int {
 		os.Stderr.Write(errBuf.Bytes())
 	}
 	fmt.Printf("Updated to %s.\n", latest)
+	fmt.Printf("A repo set up with `%s init` (not --global) gets new hook entries when you run `%s init` there again.\n", cliName, cliName)
 	return 0
+}
+
+// targetVersion is the version of the binary at target: this one's when it is this binary or doesn't answer.
+func targetVersion(target string) string {
+	if self, err := selfPath(); err == nil && realPath(self) == target {
+		return strings.TrimPrefix(Version, "v")
+	}
+	out, err := exec.Command(target, "version").Output()
+	if v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "paws "); err == nil && ok {
+		return strings.TrimPrefix(v, "v")
+	}
+	return strings.TrimPrefix(Version, "v")
 }
 
 // updateTarget is the binary to update: the unbound-paws the user's shell runs (the first on PATH), else this one.
@@ -201,7 +221,8 @@ func updateTarget() (string, bool) {
 func pathCopies() []string {
 	var out []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) {
+		// npx and npm run put node_modules/.bin on PATH for one run only, as cliPath knows: not the user's copy.
+		if !filepath.IsAbs(dir) || filepath.Base(dir) == ".bin" && filepath.Base(filepath.Dir(dir)) == "node_modules" {
 			continue
 		}
 		p, err := exec.LookPath(filepath.Join(dir, cliName))

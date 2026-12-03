@@ -278,7 +278,9 @@ under Homebrew's `Caskroom` it runs `brew upgrade --cask unbound-paws`, under an
 `npm install -g unbound-paws@latest`, and anything else (install.sh, `PAWS_INSTALL_DIR`, a copied binary) it replaces
 in place with the latest release, checked against `checksums.txt` as install.sh does. It says when another
 `unbound-paws` later on your PATH stays at its old version. After the update, the new version refreshes the hook's copy
-in `~/.paws/bin` and rewrites paws's hook entries if their shape changed, keeping your rules, trust and login.
+in `~/.paws/bin` and rewrites paws's hook entries (your user settings, and this repo's) if their shape changed, keeping
+your rules, trust and login. paws keeps no list of the other repos set up with `init`: run `unbound-paws init` in one to
+give it new hook entries.
 `update --check` only compares versions. Run it yourself, in a terminal: it refuses an agent's command, and the hook
 denies an agent's `unbound-paws update`. A source build says to rebuild from source instead.
 

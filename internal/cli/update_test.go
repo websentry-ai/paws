@@ -336,3 +336,48 @@ func TestUpdateToAReleaseWithoutFinish(t *testing.T) {
 		t.Errorf("the binary wasn't replaced: %q", data)
 	}
 }
+
+// The version compared is the target's (the copy the shell runs), not this binary's: running a current copy doesn't
+// leave an older PATH copy behind as "latest".
+func TestUpdateComparesTheTargetsVersion(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	self := filepath.Join(t.TempDir(), "paws")
+	os.WriteFile(self, []byte(script("9.9.9")), 0o755)
+	selfPath = func() (string, error) { return self, nil }
+	Version = "9.9.9"
+	code, out := captureStdout(t, func() int { return Update(nil) })
+	if code != 0 || !strings.Contains(out, "Updating unbound-paws 1.0.0 to 9.9.9") {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+	if data, _ := os.ReadFile(bin); string(data) != script("9.9.9") {
+		t.Errorf("the shell's copy wasn't updated: %q", data)
+	}
+}
+
+// npm on Windows puts unbound-paws.cmd on PATH beside node_modules: that is an npm install.
+func TestDetectInstallWindowsNpmShim(t *testing.T) {
+	prefix := t.TempDir()
+	os.MkdirAll(filepath.Join(prefix, "node_modules", "unbound-paws"), 0o755)
+	os.WriteFile(filepath.Join(prefix, "node_modules", "unbound-paws", "package.json"), []byte("{}"), 0o644)
+	m := detectInstall(filepath.Join(prefix, "unbound-paws.cmd"))
+	if m.kind != "npm" || !strings.Contains(strings.Join(m.cmd, " "), "--prefix "+prefix+" unbound-paws@latest") {
+		t.Errorf("%+v", m)
+	}
+	if m := detectInstall(filepath.Join(t.TempDir(), "unbound-paws.cmd")); m.kind != "release" {
+		t.Errorf("a .cmd with no package beside it: %+v", m)
+	}
+}
+
+// npx puts node_modules/.bin on PATH for its run: that copy isn't the user's, and isn't the one updated.
+func TestUpdateSkipsNpxBin(t *testing.T) {
+	bin, _ := updateEnv(t, "1.0.0")
+	npx := filepath.Join(t.TempDir(), "node_modules", ".bin")
+	os.MkdirAll(npx, 0o755)
+	os.WriteFile(filepath.Join(npx, cliName), []byte(script("1.0.0")), 0o755)
+	t.Setenv("PATH", npx+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if got := pathCopies(); len(got) != 1 || got[0] != realPath(bin) {
+		t.Errorf("copies %v, want only %s", got, bin)
+	}
+}

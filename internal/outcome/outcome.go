@@ -147,7 +147,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 			// Earlier counts too: tests run, or files listed, before the blocked call still came first, and so does
 			// what another agent ran between the block and the retry. The retry's own parallel batch ran alongside it,
 			// not first: only calls logged before it count, and it.
-			pass = seen(earlier, e) || seen(beforeRetry(calls, scope, retry), e) || seen(othersBefore(calls, blocked, batchStart, scope[retry]), e)
+			pass = seen(earlier, e) || seen(beforeRetry(calls, scope, retry, b), e) || seen(othersBefore(calls, blocked, batchStart, scope[retry]), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -193,16 +193,42 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 	return res
 }
 
-// beforeRetry is the calls in scope logged before the retry, and the retry itself.
-func beforeRetry(calls, scope []Call, retry int) []Call {
-	began := batchBegan(calls, scope[retry])
+// beforeRetry is the calls in scope logged before the retry's batch began, and the retry itself. A subagent the main
+// conversation launched in the blocked call's batch or in the retry's ran alongside one of them, not before the retry:
+// its calls are left out.
+func beforeRetry(calls, scope []Call, retry int, blocked Call) []Call {
+	r := scope[retry]
+	began := batchBegan(calls, r)
+	starts := agentStarts(calls)
+	alongside := func(c Call) bool {
+		if c.Agent == "" || c.Agent == blocked.Agent || c.Agent == r.Agent {
+			return false
+		}
+		launched := launchBatch(calls, starts[c.Agent])
+		return blocked.Agent == "" && launched.Equal(batchBegan(calls, blocked)) || r.Agent == "" && launched.Equal(began)
+	}
 	var out []Call
 	for _, c := range scope[:retry] {
-		if c.At.Before(began) {
+		if c.At.Before(began) && !alongside(c) {
 			out = append(out, c)
 		}
 	}
-	return append(out, scope[retry])
+	return append(out, r)
+}
+
+// launchBatch is when the main conversation's batch that launched a subagent started at start began: the last main
+// batch that began at or before it (zero if none).
+func launchBatch(calls []Call, start time.Time) time.Time {
+	var launched time.Time
+	for _, c := range calls {
+		if c.Agent != "" {
+			continue
+		}
+		if began := batchBegan(calls, c); !began.After(start) && began.After(launched) {
+			launched = began
+		}
+	}
+	return launched
 }
 
 // othersBefore is the calls after the block, logged before the retry's batch began, by other agents already running

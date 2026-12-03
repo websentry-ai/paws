@@ -840,3 +840,14 @@ func TestLedgerOnlyTheResolvedSkillsReadLoads(t *testing.T) {
 		t.Error("a read of the resolved SKILL.md loads it")
 	}
 }
+
+// UserPromptSubmit and Stop are async in Codex: nobody waits on them. PreToolUse decides, and PostToolUse and
+// PostCompact feed the ledger before the next call is gated.
+func TestEntryAsyncWhereNothingWaits(t *testing.T) {
+	for _, ev := range (Adapter{}).Events() {
+		inner := Adapter{}.Entry(ev, "'/x/paws' gate --agent codex")["hooks"].([]any)[0].(map[string]any)
+		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit" || ev == "Stop") {
+			t.Errorf("%s hook async = %v", ev, inner["async"])
+		}
+	}
+}

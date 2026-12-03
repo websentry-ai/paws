@@ -115,10 +115,10 @@ of them. A binding appears once in what installs together: the top-level
 skills (`--catalog <dir>` reads one on disk instead), validates them like a
 catalog on disk, and:
 
-1. installs each required skill: upstream ones downloaded from the backend and
-   refused unless the files hash to `upstream.content_hash`; ours from
-   `catalog/<category>/skills/<skill>/` with `{{NAME}}` placeholders filled
-   from that directory's `config.yaml` (`placeholders: {NAME: default}`);
+1. installs each required skill, downloaded from the backend and refused
+   unless the files hash to the pinned content hash (with `--catalog`, ours
+   come from `catalog/<category>/skills/<skill>/`). `{{NAME}}` placeholders
+   are filled from the skill's `config.yaml` (`placeholders: {NAME: default}`);
 2. copies the bindings (with their digests) to
    `<packs dir>/<pack>/<catalog-relative path>` (a single binding,
    `unbound-paws add writing/humanizer-pr`, goes under `<packs dir>/_bindings/`);

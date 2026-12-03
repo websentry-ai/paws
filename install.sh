@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs unbound-paws (the paws CLI and Claude Code hook) into ~/.local/bin:
+# Installs unbound-paws (the paws CLI and its Claude Code and Codex hook) into ~/.local/bin:
 #
 #   curl -fsSL https://paws.getunbound.ai/install.sh | bash          # latest release
 #

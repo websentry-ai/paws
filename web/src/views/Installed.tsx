@@ -4,7 +4,7 @@ import { Bar, Cmd, Empty, Loaded } from "../ui";
 
 export function Installed({ load, portal }: { load: Load<InstalledPack[]>; portal: Load<Portal> }) {
   const fromPortal = portal.state === "ok" ? portal.data.skills : [];
-  const run = portal.state === "ok" ? portal.data.run : "paws";
+  const run = portal.state === "ok" ? portal.data.run : "unbound-paws";
   return (
     <Loaded load={load}>
       {(packs) => {
@@ -26,7 +26,7 @@ export function Installed({ load, portal }: { load: Load<InstalledPack[]>; porta
               <h2 className="grow">From the portal</h2>
               <span className="badge">portal</span>
             </div>
-            <p className="desc">Skills turned on in the paws portal. Change them there; paws checks for changes at most every {portal.state === "ok" ? portal.data.config_minutes : 15} minutes after Claude&apos;s turns, or run {run} sync.</p>
+            <p className="desc">Skills turned on in the paws portal. Change them there: paws checks for a change about every 30 seconds when you send your agent a message, and applies it in the background, so it can take a turn to arrive. Run {run} sync to apply it at once.</p>
             <table>
               <thead>
                 <tr>

@@ -463,7 +463,7 @@ var (
 	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(` + shellWord + `)`)
 	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b(?:\s+` + shellWord + `)*\s+(` + shellWord + `)(?:\s+(?:&>|\d*>>?|<)\s*(?:&\d+|` + shellWord + `))*[ \t]*(?:$|[|;&\n])`)
 	shellWords    = regexp.MustCompile(shellWord)
-	inPlace       = regexp.MustCompile(`(?:^|\s)-[a-zA-Z]*i`)
+	inPlace       = regexp.MustCompile(`(?:^|\s)(?:-[a-zA-Z]*i|--in-place)`)
 	changesDir    = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\b`)
 )
 

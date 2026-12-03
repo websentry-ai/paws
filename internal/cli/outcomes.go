@@ -93,14 +93,22 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 	}
 	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet), or whose before check
 	// couldn't read the calls before it, belong to earlier turns: read those turns back from this one, each ending when
-	// the next began, until none is older (at most maxTurnsBack).
+	// the next began, until none is older. Past maxTurnsBack turns, the rest are given up.
 	for cur, n := start, 0; !cur.IsZero() && n < maxTurnsBack && slices.ContainsFunc(earlier, func(d auditRecord) bool {
 		return denyIn(d, time.Time{}, cur.Add(-time.Nanosecond))
 	}); n++ {
 		end := cur.Add(-time.Nanosecond)
 		prev, prevStart, err := turns.TurnCalls(end)
-		if err != nil || len(prev) == 0 || !prevStart.Before(cur) {
+		if err != nil {
+			settle = false // that turn can't be read now: a later Stop reads back again
 			break
+		}
+		if !prevStart.Before(cur) {
+			break // no turn before this one
+		}
+		cur = prevStart
+		if len(prev) == 0 {
+			continue // a turn with no tool calls holds no deny: read on back
 		}
 		var mine []auditRecord
 		for _, d := range all {
@@ -119,7 +127,6 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 			return calls, err
 		}
 		gradeCalls(cwd, ev, prev, prior, mine, allows, graded)
-		cur = prevStart
 	}
 	if len(denies) == 0 {
 		return

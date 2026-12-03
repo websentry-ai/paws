@@ -895,6 +895,21 @@ func TestCallsBetweenFailsOnAnUnreadableLedger(t *testing.T) {
 	if _, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err == nil {
 		t.Error("an unreadable subagent ledger read as no history")
 	}
+	// A busy ledger, past the tail the gate reads: the window is read whole.
+	old := maxLedgerRead
+	maxLedgerRead = 64
+	t.Cleanup(func() { maxLedgerRead = old })
+	main := ledgerPath("s1", "")
+	mustWrite(t, main, `{"kind":"call","at":"`+time.Now().Add(-10*time.Minute).UTC().Format(time.RFC3339Nano)+`","id":"m1","tool":"Bash","target":"go test ./..."}`+"\n"+
+		strings.Repeat(`{"kind":"turn","at":"`+time.Now().Add(-5*time.Minute).UTC().Format(time.RFC3339Nano)+`","turn":"t0"}`+"\n", 20))
+	if recs := readLedger(main); len(recs) >= 21 {
+		t.Fatalf("the gate's read isn't cut short (%d records): the test needs a ledger past its tail", len(recs))
+	}
+	os.Chmod(sub, 0o600)
+	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 2 || calls[0].Target != "go test ./..." {
+		t.Fatalf("a ledger past its tail: %v, %v; want its early call too", calls, err)
+	}
+	os.Chmod(sub, 0o000)
 	mustWrite(t, ledgerPath("s1", ""), `{"kind":"turn","at":"`+time.Now().Add(-2*time.Minute).UTC().Format(time.RFC3339Nano)+`","turn":"t1"}`+"\n")
 	if _, _, err := (turns{session: "s1", turn: "t1"}).TurnCalls(time.Now()); err == nil {
 		t.Error("TurnCalls read an unreadable subagent ledger as no calls")

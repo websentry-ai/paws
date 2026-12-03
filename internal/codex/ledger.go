@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -198,6 +199,32 @@ func loadLedger(path string) ([]record, error) {
 		}
 	}
 	return recs, nil
+}
+
+// ledgerSince is the records of the ledger at path from since on, read whole a line at a time, so only those are held;
+// a missing ledger has none.
+func ledgerSince(path string, since time.Time) ([]record, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var recs []record
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		var r record
+		if len(line) > 0 && json.Unmarshal(line, &r) == nil && !r.At.Before(since) {
+			recs = append(recs, r)
+		}
+		if errors.Is(err, io.EOF) {
+			return recs, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // results is whether each call that finished succeeded, by id.
@@ -451,11 +478,12 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 }
 
 // CallsBetween are the session's calls from since up to, not at, until, across turns: the main thread's and its
-// subagents', oldest first. A ledger that is there but can't be read is an error.
+// subagents', oldest first. A ledger that is there but can't be read is an error. Each ledger is read whole, not just
+// its tail (see ledgerSince), so a busy session's window is complete.
 func (t turns) CallsBetween(since, until time.Time) ([]outcome.Call, error) {
 	var calls []outcome.Call
 	for _, p := range append([]string{ledgerPath(t.session, "")}, t.subLedgers()...) {
-		recs, err := ledgerRecords(p)
+		recs, err := ledgerSince(p, since)
 		if err != nil {
 			return nil, err
 		}

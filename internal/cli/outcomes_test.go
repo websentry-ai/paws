@@ -1313,17 +1313,62 @@ func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
 		result string
 		isErr  bool
 	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
+	// The next turn only answers in text: no tool call.
 	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(10*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
-		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n1","name":"Bash","input":{"command":"pwd"}}]}}`)
+		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"id":"msg_n1","content":[{"type":"text","text":"ok"}]}}`)
 	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
 	if got := outcomesIn(t, home); len(got) != 0 {
 		t.Fatalf("graded without its history: %v", got)
 	}
-	// Another turn starts before the history reads: its Stop reads back two turns to the deny.
+	// Another turn starts before the history reads: its Stop reads back past the text-only turn to the deny.
 	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(14*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"and then"}}`,
 		`{"type":"assistant","timestamp":"`+start.Add(15*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n2","name":"Bash","input":{"command":"pwd"}}]}}`)
 	gradeTurn(in, ev, time.Now())
 	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
 		t.Errorf("once the history reads: outcomes %v; want [same_retry rm -rf build]", got)
+	}
+}
+
+// failBefore is a TurnLog that can't read any turn before cutoff.
+type failBefore struct {
+	harness.TurnLog
+	cutoff time.Time
+}
+
+func (f failBefore) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
+	if until.Before(f.cutoff) {
+		return nil, time.Time{}, errors.New("unreadable")
+	}
+	return f.TurnLog.TurnCalls(until)
+}
+
+// A Stop that can't read the earlier turn holding an eligible deny leaves it eligible: a later Stop grades it.
+func TestAnUnreadableEarlierTurnKeepsItsDenyEligible(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	transcript := filepath.Join(t.TempDir(), "sess-fb.jsonl")
+	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-fb", "transcript_path": transcript, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+	start := time.Now().Add(-20 * time.Second)
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	in := &hook.Input{SessionID: "sess-fb", TranscriptPath: transcript, CWD: cwd}
+	ev := gate.Event{Session: "sess-fb", Cwd: cwd}
+	gradeTurn(in, ev, time.Now()) // no transcript yet: the deny stays eligible
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"ls build", "a.o", false}, {"rm -rf build", "", false}})
+	next := start.Add(10 * time.Second)
+	appendLines(t, transcript, `{"type":"user","timestamp":"`+next.UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
+		`{"type":"assistant","timestamp":"`+next.Add(time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_f1","name":"Bash","input":{"command":"pwd"}}]}}`)
+	gradeTurnIn(failBefore{hook.Claude{}.Turns(&harness.Hook{Native: in}), next}, ev, cwd, time.Now())
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("graded from a turn it couldn't read: %v", got)
+	}
+	gradeTurn(in, ev, time.Now())
+	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "fixed rm -rf build" {
+		t.Errorf("once the turn reads: outcomes %v; want [fixed rm -rf build]", got)
 	}
 }

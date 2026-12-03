@@ -531,3 +531,20 @@ func TestWriteSettingsRefusesARepoLinkOutsideTheRepo(t *testing.T) {
 		}
 	}
 }
+
+// A repo whose .claude folder is a link outside the repo: init writes nothing there.
+func TestWriteSettingsRefusesARepoFolderLinkOutsideTheRepo(t *testing.T) {
+	repo, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(repo, ".claude")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	doc := settingsDoc{}
+	ensureHooks(doc, pawsCmd, false)
+	err := writeSettings(filepath.Join(repo, ".claude", "settings.json"), doc)
+	if err == nil || !strings.Contains(err.Error(), "outside the repo") {
+		t.Errorf("err = %v; want a refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "settings.json")); !os.IsNotExist(err) {
+		t.Errorf("a settings.json was written outside the repo: %v", err)
+	}
+}

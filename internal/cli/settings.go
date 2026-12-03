@@ -115,6 +115,7 @@ func danglingTarget(path string) (string, error) {
 // writeSettings replaces the settings file atomically. A settings.json that is a link (to a dotfiles repo, say) stays
 // a link: the file it points to is the one replaced. A file that isn't writable is left alone, with an error.
 func writeSettings(path string, doc settingsDoc) error {
+	user, root := userSettings(path), filepath.Dir(filepath.Dir(path)) // root: the repo, for a repo's settings
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -125,12 +126,17 @@ func writeSettings(path string, doc settingsDoc) error {
 		if err != nil {
 			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)
 		}
-		// A repo's settings file comes with the repo: a link in it may point anywhere on this laptop. paws follows it
-		// only to a file inside the repo; the user's own settings (a dotfiles link) it follows anywhere.
-		if root := filepath.Dir(filepath.Dir(path)); !userSettings(path) && !inside(target, root) {
+		target = filepath.Join(filepath.Dir(target), filepath.Base(target))
+		if !user && !inside(target, root) {
 			return fmt.Errorf("%s is a link to %s, outside the repo; paws doesn't write through a repo's link to another place, and left it as it is", path, target)
 		}
 		path = target
+	}
+	// A repo's settings file comes with the repo, and so do the links in it: the file itself, or its .claude or
+	// .codex folder, may point anywhere on this laptop. paws writes it only inside the repo; the user's own settings
+	// (a dotfiles link) it writes wherever they point.
+	if !user && !inside(path, root) {
+		return fmt.Errorf("%s is outside the repo through a link; paws doesn't write through a repo's link to another place, and left it as it is", path)
 	}
 	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
 		f.Close()

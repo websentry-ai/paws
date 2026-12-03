@@ -20,6 +20,8 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"zip -P", "zip -P S3cretZip out.zip notes.txt", "S3cretZip", "out.zip notes.txt"},
 		{"unzip -P", "unzip -P S3cretZip out.zip", "S3cretZip", "out.zip"},
 		{"smbclient -U user%pw", "smbclient //srv/share -U alice%S3cretSmb -c ls", "S3cretSmb", "-U alice%"},
+		{"smbclient quoted user with a space", "smbclient //srv/share -U 'Alice Smith%S3cretSmb' -c ls", "S3cretSmb", "-U 'Alice Smith%"},
+		{"smbclient double-quoted user", `smbclient //srv/share -U "Alice Smith%S3cretSmb" -c ls`, "S3cretSmb", `-U "Alice Smith%`},
 		{"htpasswd -b", "htpasswd -b .htpasswd alice S3cretHt", "S3cretHt", "htpasswd -b .htpasswd alice"},
 		{"htpasswd -nb", "htpasswd -nbB alice S3cretHt && echo done", "S3cretHt", "&& echo done"},
 		{"curl --cookie", `curl --cookie "sessionid=S3cretCookie" https://x`, "S3cretCookie", "https://x"},

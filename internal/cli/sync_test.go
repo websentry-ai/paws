@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -558,6 +560,32 @@ func TestRoundLockStaysFreshAndOwned(t *testing.T) {
 	unlock()
 	if b, err := os.ReadFile(path); err != nil || string(b) != "another-process" {
 		t.Errorf("unlock removed or changed a lock it no longer owns: %q %v", b, err)
+	}
+	os.Remove(path)
+}
+
+// A lock left by a sync that was stopped (Ctrl-C: its unlock never ran) is free at once when its process is gone,
+// not a minute later. A lock whose holder still runs stays held.
+func TestRoundLockOfAGoneProcessIsFree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("paws can't probe a process this way on Windows; the lock's age frees it")
+	}
+	syncEnv(t)
+	path := syncRoundLock()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Skip("no `true` here:", err)
+	}
+	os.WriteFile(path, []byte(fmt.Sprintf("%d-1", cmd.Process.Pid)), 0o600) // a pid that has exited
+	unlock, ok := lockSyncRound()
+	if !ok {
+		t.Fatal("a fresh lock of a gone process should be taken over")
+	}
+	unlock()
+	os.WriteFile(path, []byte(fmt.Sprintf("%d-1", os.Getpid())), 0o600) // this test's own, running process
+	if _, ok := lockSyncRound(); ok {
+		t.Error("a fresh lock of a running process must stay held")
 	}
 	os.Remove(path)
 }

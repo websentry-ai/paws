@@ -2,11 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/websentry-ai/paws/internal/gate"
@@ -172,12 +177,31 @@ func lockSyncRound() (unlock func(), ok bool) {
 				}
 			}, true
 		}
-		if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < syncLockStale {
+		if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < syncLockStale && ownerAlive(path) {
 			return nil, false
 		}
-		os.Remove(path) // stale: its round died without unlocking
+		os.Remove(path) // stale: its round died without unlocking (a Ctrl-C'd sync, say)
 	}
 	return nil, false
+}
+
+// ownerAlive reports whether the process named in a round lock still runs. Unknown (no pid in the lock, or Windows,
+// where paws can't probe a process this way) counts as alive: then only the lock's age frees it.
+func ownerAlive(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil || runtime.GOOS == "windows" {
+		return true
+	}
+	pid, err := strconv.Atoi(strings.SplitN(string(b), "-", 2)[0])
+	if err != nil || pid <= 0 {
+		return true
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
+	err = p.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // syncWait bounds how long `paws sync` (and login's first sync) waits for a hook round in progress: longer than a

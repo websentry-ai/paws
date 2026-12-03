@@ -532,3 +532,32 @@ func TestSyncGivesUpOnARoundThatKeepsTheLock(t *testing.T) {
 		t.Errorf("exit %d, stderr %q, requests %v", code, errOut, srv.requests)
 	}
 }
+
+// The round lock's holder keeps it fresh while it runs, so a sync longer than syncLockStale is never taken for a dead
+// round; and its unlock leaves a lock another process took over.
+func TestRoundLockStaysFreshAndOwned(t *testing.T) {
+	syncEnv(t)
+	old := lockHeartbeat
+	lockHeartbeat = 20 * time.Millisecond
+	t.Cleanup(func() { lockHeartbeat = old })
+	unlock, ok := lockSyncRound()
+	if !ok {
+		t.Fatal("couldn't take the round lock")
+	}
+	path := syncRoundLock()
+	long := time.Now().Add(-2 * syncLockStale)
+	os.Chtimes(path, long, long) // as if the sync had run for two minutes
+	time.Sleep(100 * time.Millisecond)
+	if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) > time.Second {
+		t.Fatalf("the held lock wasn't refreshed: %v %v", fi, err)
+	}
+	if _, ok := lockSyncRound(); ok {
+		t.Fatal("another round took a lock that is held")
+	}
+	os.WriteFile(path, []byte("another-process"), 0o600) // taken over (its holder died, say)
+	unlock()
+	if b, err := os.ReadFile(path); err != nil || string(b) != "another-process" {
+		t.Errorf("unlock removed or changed a lock it no longer owns: %q %v", b, err)
+	}
+	os.Remove(path)
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -116,6 +117,9 @@ func syncRound(cwd string, every time.Duration) {
 // round ends within stopHookDeadline.
 const syncLockStale = time.Minute
 
+// lockHeartbeat is how often the round lock's holder touches it, well inside syncLockStale. Tests shorten it.
+var lockHeartbeat = 15 * time.Second
+
 // syncRoundLock is the background-round lock's path, $PAWS_HOME/sync-round.lock. Not in portal/: everything there is
 // the login's, written under the credentials lock, so login can swap the folder whole (see setPortalAside).
 func syncRoundLock() string {
@@ -137,8 +141,36 @@ func lockSyncRound() (unlock func(), ok bool) {
 	}
 	for try := 0; try < 2; try++ {
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+			// The lock names its holder, and the holder touches it while it runs: a long sync (a big backlog on a slow
+			// link) is never taken for a dead round, and its unlock never removes a lock another process took.
+			token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+			f.WriteString(token)
 			f.Close()
-			return func() { os.Remove(path) }, true
+			owns := func() bool { b, err := os.ReadFile(path); return err == nil && string(b) == token }
+			stop, stopped, every := make(chan struct{}), make(chan struct{}), lockHeartbeat
+			go func() {
+				defer close(stopped)
+				t := time.NewTicker(every)
+				defer t.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case <-t.C:
+						if owns() {
+							now := time.Now()
+							os.Chtimes(path, now, now)
+						}
+					}
+				}
+			}()
+			return func() {
+				close(stop)
+				<-stopped
+				if owns() {
+					os.Remove(path)
+				}
+			}, true
 		}
 		if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < syncLockStale {
 			return nil, false

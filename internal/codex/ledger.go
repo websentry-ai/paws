@@ -467,9 +467,19 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 			return nil, start, err
 		}
 		ran := ranCalls(recs)
+		// The subagent started at its ledger's first record, which may be a turn or more ago: it was running before
+		// this turn's calls, not launched by them.
+		var started time.Time
+		for _, r := range recs {
+			if started.IsZero() || r.At.Before(started) {
+				started = r.At
+			}
+		}
 		for _, r := range recs {
 			if r.Kind == "call" && !r.At.Before(start) && !r.At.After(until) {
-				calls = append(calls, toCall(r, ran))
+				c := toCall(r, ran)
+				c.AgentStart = started
+				calls = append(calls, c)
 			}
 		}
 	}

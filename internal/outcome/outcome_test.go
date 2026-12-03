@@ -469,8 +469,8 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, prior, turn, 0, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
 		t.Errorf("a listing in the turn before didn't count: %s %v", g.Outcome, g.Checks)
 	}
-	// A subagent (Codex: no AgentStart) that also ran in the turn before still starts after the block in this turn: its
-	// retry here is the retry, whatever prior holds.
+	// A subagent whose start is unknown (no AgentStart) and that also ran in the turn before: prior doesn't change the
+	// retry scope, so its retry here is the retry.
 	prior = []Call{bash(-600, "ls build", false, "sub")}
 	sub := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "sub")}
 	if g := Grade(r, prior, sub, 0, nil); g.Outcome != Fixed {

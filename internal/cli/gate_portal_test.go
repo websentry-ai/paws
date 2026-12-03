@@ -30,7 +30,7 @@ func runGate(t *testing.T, event map[string]any) string {
 	old := os.Stdin
 	os.Stdin = in
 	defer func() { os.Stdin = old }()
-	code, out := captureStdout(t, Gate)
+	code, out := captureStdout(t, func() int { return Gate(nil) })
 	if code != 0 {
 		t.Fatalf("gate exit %d", code)
 	}

@@ -499,12 +499,6 @@ func uninstallHookOnly(args []string) int {
 	return 0
 }
 
-// settingsTarget resolves the settings.json path from flags; code is -1 to proceed, else the exit code.
-func settingsTarget(args []string) (path string, code int) {
-	_, path, code = installTarget(args)
-	return path, code
-}
-
 // installTarget resolves the harness (--agent, default Claude Code) and its hook file from flags: the project's,
 // the user's with --global, or --settings <path>. code is -1 to proceed, else the exit code.
 func installTarget(args []string) (a harness.Adapter, path string, code int) {
@@ -654,11 +648,6 @@ func sameFile(a, b string) (bool, error) {
 	}
 	return bytes.Equal(da, db), nil
 }
-
-// pawsSkillDir is the skills directory Claude Code reads beside settingsPath, or "" when the
-// settings file isn't in a .claude directory or $CLAUDE_CONFIG_DIR (a --settings path elsewhere,
-// managed settings).
-func pawsSkillDir(settingsPath string) string { return hook.Claude{}.SkillsDirFor(settingsPath) }
 
 // Skill installs the paws skill (how the agent writes and checks rules) beside the target
 // hook file: `paws skill [--agent A] [--global | --settings <path>]`. Re-running it replaces an older or

@@ -56,13 +56,10 @@ func hostileRepo(t *testing.T) (home, repo string) {
 // asPerson makes stdin a terminal-like pipe holding input, as a person at a terminal answers.
 func asPerson(t *testing.T, input string) {
 	t.Helper()
-	old, oldStdin := interactive, os.Stdin
+	old := interactive
 	interactive = func() bool { return true }
-	r, w, _ := os.Pipe()
-	w.WriteString(input)
-	w.Close()
-	os.Stdin = r
-	t.Cleanup(func() { interactive, os.Stdin = old, oldStdin; r.Close() })
+	t.Cleanup(func() { interactive = old })
+	withStdin(t, input)
 }
 
 func systemMessage(t *testing.T, out string) string {
@@ -483,14 +480,14 @@ func TestAddProjectTrustsForAPerson(t *testing.T) {
 // printable drops bidi overrides and isolates, zero-width characters and line separators, not only control
 // characters: a rule name can't show text in another order than it reads.
 func TestPrintableDropsFormatCharacters(t *testing.T) {
-	if got := printable("a‮b⁦c⁩d​e f\x1bg"); got != "abcdefg" {
+	if got := printable("a\u202eb\u2066c\u2069d\u200be\u2028f\x1bg"); got != "abcdefg" {
 		t.Errorf("printable = %q", got)
 	}
 	_, repo := hostileRepo(t)
-	writeFile(t, filepath.Join(repo, ".paws", "bidi.md"), "---\nname: \"safe‮gnp.exe\"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n  deny_message: \"ok⁦hidden⁩\"\n---\n")
+	writeFile(t, filepath.Join(repo, ".paws", "bidi.md"), "---\nname: \"safe\u202egnp.exe\"\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n  deny_message: \"ok\u2066hidden\u2069\"\n---\n")
 	asPerson(t, "n\n")
 	_, out := captureStdout(t, func() int { return Trust(nil) })
-	if strings.ContainsAny(out, "‮⁦⁩") || !strings.Contains(out, "safegnp.exe") || !strings.Contains(out, "deny message: okhidden") {
+	if strings.ContainsAny(out, "\u202e\u2066\u2069") || !strings.Contains(out, "safegnp.exe") || !strings.Contains(out, "deny message: okhidden") {
 		t.Errorf("the trust listing drops format characters:\n%q", out)
 	}
 	resetDryRun(t)

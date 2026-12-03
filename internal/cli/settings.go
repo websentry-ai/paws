@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/websentry-ai/paws/internal/harness"
-	"github.com/websentry-ai/paws/internal/hook"
 )
 
 // settingsDoc keeps every top-level value as raw bytes so foreign keys survive a rewrite verbatim.
@@ -97,9 +96,12 @@ func inside(path, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// maxLinkHops bounds how many links danglingTarget follows, as the kernel bounds a path's links (Linux's limit).
+const maxLinkHops = 40
+
 // danglingTarget follows a chain of links from path to the file at its end that isn't there yet.
 func danglingTarget(path string) (string, error) {
-	for range 40 {
+	for range maxLinkHops {
 		fi, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return path, nil
@@ -164,38 +166,11 @@ func writeSettings(path string, doc settingsDoc) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".settings-*.json")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(append(b, '\n')); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
 	mode := os.FileMode(0o600)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
 	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-// ensureHooks is ensureHooksFor Claude Code.
-func ensureHooks(doc settingsDoc, command string, guard bool) (bool, error) {
-	return ensureHooksFor(hook.Claude{}, doc, command, guard)
+	return writeAtomic(path, append(b, '\n'), mode)
 }
 
 // ensureHooksFor adds (or repoints, if the binary moved) a paws entry per event the harness registers; idempotent,

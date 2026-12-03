@@ -407,3 +407,12 @@ func TestScanPairsASKILLmdReadWithItsSkillAction(t *testing.T) {
 		t.Errorf("a default Read of a 2500-line skill is no load: loaded %+v", got.Loaded)
 	}
 }
+
+func loadScanState() scanState {
+	var st scanState
+	if dir := portalDir(); dir != "" {
+		data, _ := os.ReadFile(filepath.Join(dir, scanStateFile))
+		json.Unmarshal(data, &st)
+	}
+	return st
+}

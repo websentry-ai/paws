@@ -458,13 +458,17 @@ func runsPaws(word string) bool {
 // of= it, and cp, mv, ln, install or rsync with it as the last word (the destination). Each yields the words that are
 // written to; writesTrustFile resolves them.
 var (
-	writeRedirect = regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*(['"]?[^\s|;&<>]+)`)
-	writeArgs     = regexp.MustCompile(`\b(tee|truncate|sed|perl)\b([^|;&\n]*)`)
-	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(\S+)`)
-	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b[^|;&\n]*\s(\S+)[ \t]*(?:$|[|;&\n])`)
+	writeRedirect = regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*(` + shellWord + `)`)
+	writeArgs     = regexp.MustCompile(`\b(tee|truncate|sed|perl)\b((?:\s+` + shellWord + `)*)`)
+	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(` + shellWord + `)`)
+	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b(?:\s+` + shellWord + `)*\s+(` + shellWord + `)[ \t]*(?:$|[|;&\n])`)
+	shellWords    = regexp.MustCompile(shellWord)
 	inPlace       = regexp.MustCompile(`(?:^|\s)-[a-zA-Z]*i`)
 	changesDir    = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\b`)
 )
+
+// shellWord is one shell word: quoted parts ('a b', "a b") and backslash escapes (a\ b) run into it.
+const shellWord = `(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\|;&<>])+`
 
 // writtenPaths are the words a Bash command writes to, as typed.
 func writtenPaths(command string) []string {
@@ -476,7 +480,7 @@ func writtenPaths(command string) []string {
 		if (m[1] == "sed" || m[1] == "perl") && !inPlace.MatchString(m[2]) {
 			continue
 		}
-		out = append(out, strings.Fields(m[2])...)
+		out = append(out, shellWords.FindAllString(m[2], -1)...)
 	}
 	for _, re := range []*regexp.Regexp{writeDD, writeLast} {
 		for _, m := range re.FindAllStringSubmatch(command, -1) {
@@ -489,7 +493,7 @@ func writtenPaths(command string) []string {
 // shellPath is a written word as a path: quotes gone, ~, $HOME and $PAWS_HOME expanded, relative to cwd. ok is false
 // when another variable is left in it.
 func shellPath(word, cwd string) (path string, ok bool) {
-	p := strings.Trim(word, `'"`)
+	p := unquote(word)
 	home := os.Getenv("HOME")
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		p = home + p[1:]
@@ -502,6 +506,35 @@ func shellPath(word, cwd string) (path string, ok bool) {
 		p = filepath.Join(cwd, p)
 	}
 	return p, true
+}
+
+// unquote is a shell word as the shell passes it: quotes removed, backslash escapes resolved. Variables stay as typed.
+func unquote(word string) string {
+	var b strings.Builder
+	for i := 0; i < len(word); i++ {
+		switch c := word[i]; {
+		case c == '\'':
+			j := strings.IndexByte(word[i+1:], '\'')
+			if j < 0 {
+				j = len(word) - i - 1
+			}
+			b.WriteString(word[i+1 : i+1+j])
+			i += j + 1
+		case c == '"':
+			for i++; i < len(word) && word[i] != '"'; i++ {
+				if word[i] == '\\' && i+1 < len(word) {
+					i++
+				}
+				b.WriteByte(word[i])
+			}
+		case c == '\\' && i+1 < len(word):
+			i++
+			b.WriteByte(word[i])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // isTrustFile reports whether path is gate.TrustFile(), through symlinks to its folder.
@@ -532,7 +565,8 @@ func writesTrustFile(c gate.Event) bool {
 			// Where paws can't be sure of the path, a write to a file named trusted.json may be the list, so it is
 			// denied: a variable it can't expand, or a relative path after the command changes folder (cd ~/.paws &&
 			// echo x > trusted.json).
-			relative := !filepath.IsAbs(strings.Trim(w, `'"`)) && !strings.HasPrefix(strings.Trim(w, `'"`), "~") && !strings.HasPrefix(strings.Trim(w, `'"`), "$")
+			u := unquote(w)
+			relative := !filepath.IsAbs(u) && !strings.HasPrefix(u, "~") && !strings.HasPrefix(u, "$")
 			if ok && isTrustFile(path) || named && (!ok || moves && relative) {
 				return true
 			}

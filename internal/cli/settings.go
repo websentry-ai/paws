@@ -56,16 +56,40 @@ func marshalPlain(v any, indent string) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// danglingTarget follows a chain of links from path to the file at its end that isn't there yet.
+func danglingTarget(path string) (string, error) {
+	for range 40 {
+		fi, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		next, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(next) {
+			next = filepath.Join(filepath.Dir(path), next)
+		}
+		path = next
+	}
+	return "", errors.New("too many links")
+}
+
 // writeSettings replaces the settings file atomically. A settings.json that is a link (to a dotfiles repo, say) stays
 // a link: the file it points to is the one replaced. A file that isn't writable is left alone, with an error.
 func writeSettings(path string, doc settingsDoc) error {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		target, err := filepath.EvalSymlinks(path)
 		if errors.Is(err, os.ErrNotExist) {
-			// A link to a file not there yet (a dotfiles repo not filled in): paws writes that file.
-			if target, err = os.Readlink(path); err == nil && !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(path), target)
-			}
+			// A link to a file not there yet (a dotfiles repo not filled in): paws writes that file, at the end of
+			// the chain of links.
+			target, err = danglingTarget(path)
 		}
 		if err != nil {
 			return fmt.Errorf("%s is a link paws can't follow (%v); it left it as it is", path, err)

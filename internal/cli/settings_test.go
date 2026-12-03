@@ -479,3 +479,29 @@ func TestWriteSettingsFillsADanglingLink(t *testing.T) {
 		t.Errorf("the linked file should hold the hook: %s %v", data, err)
 	}
 }
+
+// A chain of links whose last target isn't there: paws creates that last file, and every link in the chain stays.
+func TestWriteSettingsFollowsADanglingChain(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "settings.json")
+	mid := filepath.Join(dir, "mid.json")
+	link := filepath.Join(dir, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(real, mid); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	os.Symlink(mid, link)
+	doc := settingsDoc{}
+	ensureHooks(doc, pawsCmd, false)
+	if err := writeSettings(link, doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{link, mid} {
+		if fi, err := os.Lstat(l); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s should stay a link: %v %v", l, fi, err)
+		}
+	}
+	if data, err := os.ReadFile(real); err != nil || !strings.Contains(string(data), "PreToolUse") {
+		t.Errorf("the last file should hold the hook: %s %v", data, err)
+	}
+}

@@ -162,6 +162,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
 		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
 		"cd " + filepath.Join(home, ".paws") + " && echo x > " + trusted, "echo x > $SOMEWHERE/trusted.json",
+		"echo '{}' > '" + trusted + "'", `echo x > "` + trusted + `"`, "cp /tmp/t.json '" + trusted + "'",
 		"cd ~/.paws && echo '{}' > trusted.json", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
 	} {
 		call := map[string]any{"hook_event_name": "PreToolUse", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
@@ -742,5 +743,25 @@ func TestUntrustRefusesWithoutAPerson(t *testing.T) {
 	}
 	if len(gate.LoadTrusted().Repos) != 1 {
 		t.Errorf("the repo should stay trusted: %v", gate.LoadTrusted().Repos)
+	}
+}
+
+// A written path with spaces, quoted or escaped, is read whole.
+func TestWrittenPathsKeepsSpaces(t *testing.T) {
+	want := "/home/Alice Smith/.paws/trusted.json"
+	for _, cmd := range []string{
+		`echo '{}' > '/home/Alice Smith/.paws/trusted.json'`, `echo x >> "/home/Alice Smith/.paws/trusted.json"`,
+		`echo x > /home/Alice\ Smith/.paws/trusted.json`, `cp /tmp/t.json '/home/Alice Smith/.paws/trusted.json'`,
+		`echo x | tee -a "/home/Alice Smith/.paws/trusted.json"`,
+	} {
+		found := false
+		for _, w := range writtenPaths(cmd) {
+			if p, ok := shellPath(w, "/"); ok && p == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q: written paths %q, want %q among them", cmd, writtenPaths(cmd), want)
+		}
 	}
 }

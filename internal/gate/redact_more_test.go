@@ -33,6 +33,8 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"printf into --password-stdin", "printf '%s' 'S3cretDocker' | podman login --password-stdin -u bot quay.io", "S3cretDocker", "quay.io"},
 		{"url password with @", "curl https://admin:p@ssw0rd123@host.example/api", "ssw0rd123", "@host.example/api"},
 		{"url password with /", "git clone https://oauth2:abc/def+ghi@gitlab.com/x.git", "def+ghi", "@gitlab.com/x.git"},
+		{"url password before a scoped IPv6 host", "curl https://alice:S3cretV6@[fe80::1%25en0]:8443/", "S3cretV6", "@[fe80::1%25en0]:8443/"},
+		{"url password before an underscore host", "curl https://alice:S3cretUs@my_host.internal/x", "S3cretUs", "@my_host.internal/x"},
 		{"url password before an IPv6 host", "curl https://alice:S3cretV6@[::1]:8443/", "S3cretV6", "@[::1]:8443/"},
 		{"url password, @ in the path", "curl https://u:S3cretUrl@host.example/a@b", "S3cretUrl", "@b"},
 		{"url password with @ and :", "curl https://alice:abc@def:S3cretUrl@host.example/", "S3cretUrl", "@host.example/"},

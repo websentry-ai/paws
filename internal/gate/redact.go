@@ -36,10 +36,10 @@ var redactPatterns = []struct {
 	{regexp.MustCompile(`(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|CREDS)[A-Z0-9_]*|[A-Z0-9_]*_(?:PASS|PWD|KEY|AUTH)|PASS)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|credentials?)=)` + val), "${1}***"},
 	{regexp.MustCompile(`(?i)([?&][\w.-]*(?:key|token|secret|sig|passw|auth|credential)[\w.-]*=)[^&\s'"#]+`), "${1}***"},
-	// The password runs to the last @ that a host follows (a name or a bracketed IPv6 address, then a port, path, query,
-	// quote, space or the end): a password may hold @, : or / itself (a:p@ss:x@host, oauth2:abc/def@gitlab.com). An @
-	// later in the URL's path masks the host too: more than the password goes, never less.
-	{regexp.MustCompile(`(://[^:/@\s]+:)\S*(@(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?:[:/?#'"\s]|$))`), "${1}***${2}"},
+	// The password runs to the URL's last @: it may hold @, : or / itself (a:p@ss:x@host, oauth2:abc/def@gitlab.com), and
+	// the host after it can be any name or address. An @ later in the URL's path masks the host too: more than the
+	// password goes, never less.
+	{regexp.MustCompile(`(://[^:/@\s'"]+:)[^\s'"]*(@)`), "${1}***${2}"},
 	// curl -u user:pass, --user=user:pass: the user stays.
 	// A quoted password runs on through any quoted or plain part the shell joins to it ('admin:abc'"def ghi").
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:=|\s*)'[^:'\n]*:)[^']*(?:'` + wordRest + `)?`), "${1}***'"},

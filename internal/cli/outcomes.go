@@ -111,22 +111,23 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 
 // priorCalls reads the session's calls in the outcome.Lookback before its turn began at start, once, the first time a
 // before check asks: most blocks have none, and then the log isn't read again.
-func priorCalls(turns harness.TurnLog, start time.Time) func() []outcome.Call {
+func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, error) {
 	var calls []outcome.Call
+	var err error
 	read := start.IsZero()
-	return func() []outcome.Call {
+	return func() ([]outcome.Call, error) {
 		if !read {
 			read = true
-			calls, _ = turns.CallsBetween(start.Add(-outcome.Lookback), start)
+			calls, err = turns.CallsBetween(start.Add(-outcome.Lookback), start)
 		}
-		return calls
+		return calls, err
 	}
 }
 
 // gradeCalls grades each deny against the calls of its turn and appends the outcome records; prior reads the calls
 // before the turn, for before checks. It reports false when a deny's call isn't in the calls (another agent's turn, or
-// the log isn't flushed): that deny is left ungraded.
-func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
+// the log isn't flushed), or its before checks can't read the calls before the turn: that deny is left ungraded.
+func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([]outcome.Call, error), denies, allows []auditRecord, graded map[string]int) bool {
 	complete := true
 	rules := map[string]*rule.Rule{}
 	for _, r := range gate.Collect(cwd).Rules {
@@ -173,7 +174,11 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() []
 		}
 		var before []outcome.Call
 		if hasBefore(r) {
-			before = prior()
+			var perr error
+			if before, perr = prior(); perr != nil {
+				complete = false // graded with no history, a before check would fail for a call it can't see
+				continue
+			}
 		}
 		res := outcome.Grade(r, before, calls, i, applied)
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,

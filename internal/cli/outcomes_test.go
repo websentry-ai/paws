@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
+	"github.com/websentry-ai/paws/internal/outcome"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
@@ -1239,5 +1241,40 @@ func TestAPackCopyOfAPortalActionGradesOnce(t *testing.T) {
 	}
 	if len(outcomes) != 1 || outcomes[0]["rule"] != "coreutils--rm-gate" || outcomes[0]["outcome"] != "fixed" {
 		t.Errorf("want one outcome, the portal rule's, fixed; got %v", outcomes)
+	}
+}
+
+// noHistory is a Claude Code TurnLog whose calls before the turn can't be read.
+type noHistory struct{ harness.TurnLog }
+
+func (noHistory) CallsBetween(time.Time, time.Time) ([]outcome.Call, error) {
+	return nil, errors.New("unreadable")
+}
+
+// A before check whose earlier calls can't be read isn't graded (it would fail for a call it can't see): the deny stays
+// eligible, and the next Stop that reads them grades it.
+func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	transcript := filepath.Join(t.TempDir(), "sess-nh.jsonl")
+	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh", "transcript_path": transcript, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+	start := time.Now().Add(-20 * time.Second)
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
+	in := &hook.Input{SessionID: "sess-nh", TranscriptPath: transcript, CWD: cwd}
+	ev := gate.Event{Session: "sess-nh", Cwd: cwd}
+	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("graded without its history: %v", got)
+	}
+	gradeTurn(in, ev, time.Now())
+	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
+		t.Errorf("the next Stop: outcomes %v; want [same_retry rm -rf build]", got)
 	}
 }

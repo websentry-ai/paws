@@ -138,6 +138,9 @@ func TestTurnCallsFailsOnAnUnreadableSubagentLog(t *testing.T) {
 	if _, _, err := TurnCalls(path, time.Time{}); err == nil {
 		t.Error("an unreadable subagent log was skipped")
 	}
+	if _, err := CallsBetween(path, time.Now().Add(-time.Hour), time.Now()); err == nil {
+		t.Error("CallsBetween skipped an unreadable subagent log")
+	}
 }
 
 // CallsBetween reads every call in its window across turns, the subagents' too, and nothing at or after until. A call in

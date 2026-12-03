@@ -471,7 +471,11 @@ func runsUpdate(command string) bool {
 			names := pawsWord.MatchString(command)
 			mentions := regexp.MustCompile(`\bupdate\b`).MatchString(command)
 			isUpdate := func(a string) bool { return a == "update" || strings.HasPrefix(a, "$") && mentions }
+			launcher := slices.Contains([]string{"npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun", "xargs", "find", "parallel"}, filepath.Base(args[0]))
 			for i, a := range args {
+				if i > 0 && !launcher {
+					break // only a launcher runs a later word as a program: `echo unbound-paws update` prints it
+				}
 				if runsPaws(a) || i == 0 && strings.HasPrefix(a, "$") && names {
 					// xargs takes paws's arguments from its input (echo update | xargs unbound-paws).
 					if slices.ContainsFunc(args[i+1:], isUpdate) || filepath.Base(args[0]) == "xargs" && mentions {

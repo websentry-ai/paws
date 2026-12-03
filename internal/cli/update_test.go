@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -263,7 +264,7 @@ func TestUpdateWarnsOfAShadowedCopy(t *testing.T) {
 	os.WriteFile(filepath.Join(other, cliName), []byte(script("0.1.0")), 0o755)
 	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+other+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
 	code, out := captureStdout(t, func() int { return Update(nil) })
-	if code != 0 || !strings.Contains(out, filepath.Join(other, cliName)) || !strings.Contains(out, "stays at its version") {
+	if code != 0 || !strings.Contains(out, "other/"+cliName+" is also on PATH") || !strings.Contains(out, "stays at its version") {
 		t.Errorf("exit %d, stdout %q", code, out)
 	}
 }
@@ -313,7 +314,8 @@ func TestGateDeniesAnAgentRunningUpdate(t *testing.T) {
 	}
 	for _, cmd := range []string{"git commit -m 'update paws docs'", "brew update", "npm update", "unbound-paws sync",
 		"git commit -m 'Document paws update'", "echo 'paws update'", "grep -n update ~/paws/README.md",
-		"cat x | sh", "bash", "script"} { // a bare shell must not crash the check (the gate would fail open)
+		"cat x | sh", "bash", "script", // a bare shell must not crash the check (the gate would fail open)
+		"echo unbound-paws update", "git log --grep unbound-paws update"} {
 		if runsUpdate(cmd) {
 			t.Errorf("%q doesn't run paws update", cmd)
 		}
@@ -423,5 +425,35 @@ func TestUpdateSaysWhenTheToolLeftTheOldVersion(t *testing.T) {
 	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Update(nil) }); return c })
 	if code != 1 || !strings.Contains(errOut, "brew finished, but unbound-paws is 1.0.0, not 9.9.9: the Homebrew tap doesn't have it yet") {
 		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+// A release server that redirects to plain http is refused: the archive and its checksum could both be swapped.
+func TestUpdateRefusesARedirectToHTTP(t *testing.T) {
+	updateEnv(t, "1.0.0")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	if _, err := fetch(context.Background(), srv.URL+"/repos/"+releaseRepo+"/releases/latest", 1<<20); err != nil {
+		t.Fatalf("a loopback mirror over http is allowed: %v", err)
+	}
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.invalid/paws.tar.gz", http.StatusFound)
+	}))
+	t.Cleanup(redirect.Close)
+	if _, err := fetch(context.Background(), redirect.URL+"/x", 1<<20); err == nil || !strings.Contains(err.Error(), "refusing a redirect to http://example.invalid") {
+		t.Errorf("err = %v; want the http redirect refused", err)
+	}
+}
+
+// Already on the latest release, update still runs the refresh, so one that failed after an earlier update runs again.
+func TestUpdateAlreadyLatestRetriesTheRefresh(t *testing.T) {
+	_, mark := updateEnv(t, "9.9.9")
+	srv, _ := fakeReleases(t, "9.9.9", nil)
+	t.Setenv("PAWS_RELEASE_SERVER", srv.URL)
+	if code, out := captureStdout(t, func() int { return Update(nil) }); code != 0 || !strings.Contains(out, "is the latest release") {
+		t.Fatalf("exit %d, %q", code, out)
+	}
+	if data, _ := os.ReadFile(mark); strings.TrimSpace(string(data)) != "--finish" {
+		t.Errorf("update --finish didn't run: %q", data)
 	}
 }

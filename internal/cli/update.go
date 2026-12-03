@@ -136,7 +136,11 @@ func Update(args []string) int {
 	}
 	if !newerVersion(latest, current) {
 		fmt.Printf("unbound-paws %s is the latest release.\n", current)
-		return 0
+		if check {
+			return 0
+		}
+		// A refresh that failed after an earlier update (and was fixed since) runs again.
+		return runFinish(target, false)
 	}
 	if check {
 		fmt.Printf("unbound-paws %s is installed; %s is out. Run `%s update`.\n", current, latest, cliName)
@@ -176,22 +180,35 @@ func Update(args []string) int {
 		fmt.Fprintf(os.Stderr, "paws: %s finished, but unbound-paws is %s, not %s: %s doesn't have it yet. Try again in a while.\n", m.kind, printable(got), latest, map[string]string{"brew": "the Homebrew tap", "npm": "the npm registry", "release": "the release"}[m.kind])
 		return 1
 	}
-	// A release from before `update` doesn't know --finish (an unknown command, exit 2): it has nothing to refresh.
-	var errBuf bytes.Buffer
-	finish := runnable(newBin, "update", "--finish")
-	finish.Stdout, finish.Stderr = os.Stdout, &errBuf
-	if err := finish.Run(); err != nil {
-		var exit *exec.ExitError
-		if !(errors.As(err, &exit) && exit.ExitCode() == 2 && strings.Contains(errBuf.String(), "unknown command")) {
-			os.Stderr.Write(errBuf.Bytes())
-			fmt.Fprintf(os.Stderr, "paws: updated, but refreshing the hook failed (%v); run `%s init` again.\n", err, cliName)
-			return 1
-		}
-	} else {
-		os.Stderr.Write(errBuf.Bytes())
+	if code := runFinish(newBin, true); code != 0 {
+		return code
 	}
 	fmt.Printf("Updated to %s.\n", latest)
 	fmt.Printf("A repo set up with `%s init` (not --global) gets new hook entries when you run `%s init` there again.\n", cliName, cliName)
+	return 0
+}
+
+// runFinish runs `update --finish` in the binary at bin: the hook's copy and hook entries. A release from before
+// `update` doesn't know --finish (an unknown command, exit 2) and has nothing to refresh. updated says the binary was
+// just replaced, for the message on a failure.
+func runFinish(bin string, updated bool) int {
+	var errBuf bytes.Buffer
+	finish := runnable(bin, "update", "--finish")
+	finish.Stdout, finish.Stderr = os.Stdout, &errBuf
+	err := finish.Run()
+	var exit *exec.ExitError
+	if err != nil && errors.As(err, &exit) && exit.ExitCode() == 2 && strings.Contains(errBuf.String(), "unknown command") {
+		return 0
+	}
+	os.Stderr.Write(errBuf.Bytes())
+	if err != nil {
+		what := "refreshing the hook failed"
+		if updated {
+			what = "updated, but " + what
+		}
+		fmt.Fprintf(os.Stderr, "paws: %s (%v); fix that and run `%s update` again.\n", what, err, cliName)
+		return 1
+	}
 	return 0
 }
 
@@ -373,6 +390,20 @@ func newerVersion(a, b string) bool {
 	return len(p) > len(q)
 }
 
+// releaseClient follows a redirect only to https (or http on this machine, for a local mirror): a redirect to plain
+// http would let anyone on the network swap the archive and its checksum together.
+var releaseClient = &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if req.URL.Scheme != "https" {
+		if _, err := checkPortalAPI(req.URL.Scheme + "://" + req.URL.Host); err != nil {
+			return fmt.Errorf("refusing a redirect to %s: not https", req.URL.Redacted())
+		}
+	}
+	return nil
+}}
+
 // fetch GETs url into memory, at most limit bytes.
 func fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -380,7 +411,7 @@ func fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "unbound-paws/"+Version)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := releaseClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -218,7 +218,9 @@ func othersBefore(calls []Call, blocked int, batchStart time.Time, retry Call) [
 	starts := agentStarts(calls)
 	var out []Call
 	for _, c := range calls[blocked+1:] {
-		if c.Agent != calls[blocked].Agent && starts[c.Agent].Before(batchStart) && c.At.Before(retry.At) {
+		// Logged at the blocked call's own moment, it didn't come after it: only later calls count.
+		if c.Agent != calls[blocked].Agent && starts[c.Agent].Before(batchStart) && c.At.After(calls[blocked].At) &&
+			c.At.Before(retry.At) {
 			out = append(out, c)
 		}
 	}

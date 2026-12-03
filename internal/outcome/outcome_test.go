@@ -412,6 +412,12 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, nil, []Call{launch, blockedInBatch, afterBlock, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
 		t.Error("a subagent launched in the blocked call's batch counted between the block and the retry")
 	}
+	// A running subagent's listing logged at the blocked call's own moment didn't come first either.
+	same := []Call{bash(0, "rm -rf build", true, ""), bash(0, "ls build", false, "bg"), bash(3, "rm -rf build", false, "")}
+	same[1].AgentStart = t0.Add(-time.Minute)
+	if g := Grade(r, nil, same, 0, nil); g.Checks["listed-first"] {
+		t.Error("another agent's listing at the blocked call's own moment counted")
+	}
 	mate := bash(1, "ls build", false, "")
 	mate.Batch = "msg_1"
 	if g := Grade(r, nil, []Call{launch, mate, blockedInBatch, bash(5, "rm -rf build", false, "")}, 2, nil); g.Checks["listed-first"] {

@@ -20,6 +20,9 @@ import (
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
+// maxTurnsBack bounds how many earlier turns one Stop reads for denies an earlier Stop left eligible.
+const maxTurnsBack = 5
+
 // outcomeTail bounds how much of the audit log's end the turn grader reads: a turn's records, many times over.
 const outcomeTail = 4 << 20
 
@@ -88,28 +91,35 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 			earlier = append(earlier, d)
 		}
 	}
-	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet) belong to the turn before
-	// this one: read that turn, which ended when this one began.
-	if len(earlier) > 0 && !start.IsZero() {
-		if prev, prevStart, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
-			var mine []auditRecord
-			for _, d := range all {
-				if denyIn(d, prevStart, start.Add(-time.Nanosecond)) {
-					mine = append(mine, d)
-				}
-			}
-			// Graded once more, as the turn before, unless the calls before that turn couldn't be read: then the next
-			// Stop tries again, as a before check graded without them would fail for a call it can't see.
-			read := priorCalls(turns, prevStart)
-			prior := func() ([]outcome.Call, error) {
-				calls, err := read()
-				if err != nil {
-					settle = false
-				}
-				return calls, err
-			}
-			gradeCalls(cwd, ev, prev, prior, mine, allows, graded)
+	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet), or whose before check
+	// couldn't read the calls before it, belong to earlier turns: read those turns back from this one, each ending when
+	// the next began, until none is older (at most maxTurnsBack).
+	for cur, n := start, 0; !cur.IsZero() && n < maxTurnsBack && slices.ContainsFunc(earlier, func(d auditRecord) bool {
+		return denyIn(d, time.Time{}, cur.Add(-time.Nanosecond))
+	}); n++ {
+		end := cur.Add(-time.Nanosecond)
+		prev, prevStart, err := turns.TurnCalls(end)
+		if err != nil || len(prev) == 0 || !prevStart.Before(cur) {
+			break
 		}
+		var mine []auditRecord
+		for _, d := range all {
+			if denyIn(d, prevStart, end) {
+				mine = append(mine, d)
+			}
+		}
+		// Graded once more, unless the calls before that turn couldn't be read: then a later Stop tries again, as a
+		// before check graded without them would fail for a call it can't see.
+		read := priorCalls(turns, prevStart)
+		prior := func() ([]outcome.Call, error) {
+			calls, err := read()
+			if err != nil {
+				settle = false
+			}
+			return calls, err
+		}
+		gradeCalls(cwd, ev, prev, prior, mine, allows, graded)
+		cur = prevStart
 	}
 	if len(denies) == 0 {
 		return

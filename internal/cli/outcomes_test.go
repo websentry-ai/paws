@@ -1295,7 +1295,7 @@ func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
 }
 
 // A deny left for the turn after (its own Stop couldn't read the log) whose before check can't read its history either
-// stays eligible past that Stop too, and is graded once the history reads.
+// stays eligible past that Stop too, and is graded once the history reads, a turn later.
 func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	cwd, _ := os.Getwd()
@@ -1319,6 +1319,9 @@ func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
 	if got := outcomesIn(t, home); len(got) != 0 {
 		t.Fatalf("graded without its history: %v", got)
 	}
+	// Another turn starts before the history reads: its Stop reads back two turns to the deny.
+	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(14*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"and then"}}`,
+		`{"type":"assistant","timestamp":"`+start.Add(15*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n2","name":"Bash","input":{"command":"pwd"}}]}}`)
 	gradeTurn(in, ev, time.Now())
 	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
 		t.Errorf("once the history reads: outcomes %v; want [same_retry rm -rf build]", got)

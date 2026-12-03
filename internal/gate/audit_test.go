@@ -11,9 +11,9 @@ import (
 
 func TestLogAuditWritesJSONL(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
-	r := mustRule(t, "---\nname: audited\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, skillRule("audited"))
 	logAudit(Event{Agent: "claude-code", Tool: "Bash", Target: "ls"}, r, outcome{verdict: Allow, fired: true})
 
 	data, err := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
@@ -27,12 +27,11 @@ func TestLogAuditWritesJSONL(t *testing.T) {
 }
 
 func TestLogAuditDryRunWritesNothing(t *testing.T) {
-	DryRun = true
-	defer func() { DryRun = false }()
+	dryRun(t)
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
-	r := mustRule(t, "---\nname: audited\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, skillRule("audited"))
 	logAudit(Event{}, r, outcome{verdict: Allow, fired: true})
 
 	if _, err := os.Stat(filepath.Join(home, ".paws", "audit.log")); !os.IsNotExist(err) {
@@ -42,9 +41,9 @@ func TestLogAuditDryRunWritesNothing(t *testing.T) {
 
 func TestDecideLogsADeny(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 
-	r := mustRule(t, "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, skillRule("a"))
 	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "ls", Agent: "claude-code"}
 	if d := Decide(ev, []*rule.Rule{r}); d.Verdict != Deny {
 		t.Fatalf("an unloaded skill must deny, got %+v", d)
@@ -56,11 +55,11 @@ func TestDecideLogsADeny(t *testing.T) {
 }
 
 func TestLogAuditHonorsPawsHome(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	custom := filepath.Join(t.TempDir(), "paws-home")
 	t.Setenv("PAWS_HOME", custom)
 
-	r := mustRule(t, "---\nname: audited\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	r := mustRule(t, skillRule("audited"))
 	logAudit(Event{Agent: "claude-code", Tool: "Bash", Target: "ls"}, r, outcome{verdict: Allow, fired: true})
 
 	if _, err := os.Stat(filepath.Join(custom, "audit.log")); err != nil {
@@ -70,7 +69,7 @@ func TestLogAuditHonorsPawsHome(t *testing.T) {
 
 func TestAuditMarksContextAdded(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	r := mustRule(t, "---\nname: s\nevent: session-start\naction:\n  type: require-skill\n  skill: k\n---\n")
 	Decide(Event{Kind: rule.KindSession, Target: "startup"}, []*rule.Rule{r})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
@@ -81,7 +80,7 @@ func TestAuditMarksContextAdded(t *testing.T) {
 
 func TestLogTelemetryIsCountOnly(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	LogTelemetry("tool_result", Event{Agent: "claude-code", Session: "s1", Target: "rm -rf /secret"}, map[string]any{"tool": "Bash"})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
 	line := string(data)
@@ -95,7 +94,7 @@ func TestLogTelemetryIsCountOnly(t *testing.T) {
 
 func TestAuditRotates(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	old := maxAuditBytes
 	maxAuditBytes = 100
 	defer func() { maxAuditBytes = old }()
@@ -113,8 +112,8 @@ func TestAuditRotates(t *testing.T) {
 
 func TestAuditCapsTarget(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	r := mustRule(t, "---\nname: a\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n")
+	setHome(t, home)
+	r := mustRule(t, skillRule("a"))
 	logAudit(Event{Tool: "Bash", Target: strings.Repeat("x", 10000)}, r, outcome{verdict: Allow, fired: true})
 	data, _ := os.ReadFile(filepath.Join(home, ".paws", "audit.log"))
 	if len(data) > maxTarget+500 || !strings.Contains(string(data), "[truncated]") {
@@ -124,13 +123,12 @@ func TestAuditCapsTarget(t *testing.T) {
 
 func TestRotationSkipsWhenAnotherProcessRotated(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	old := maxAuditBytes
 	maxAuditBytes = 10
 	defer func() { maxAuditBytes = old }()
 	log := filepath.Join(home, ".paws", "audit.log")
-	os.MkdirAll(filepath.Dir(log), 0o700)
-	os.WriteFile(log+".1", []byte("precious rotated history\n"), 0o600)
+	mustWrite(t, log+".1", "precious rotated history\n")
 	// A small fresh log (another process just rotated) must not be rotated over the history.
 	LogTelemetry("turn_end", Event{Session: "s"}, nil)
 	if got, _ := os.ReadFile(log + ".1"); string(got) != "precious rotated history\n" {

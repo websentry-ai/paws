@@ -3,7 +3,6 @@ package hook
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,15 +13,10 @@ import (
 // A read of a skill's SKILL.md answers a deny the way the Skill tool does: it is neither the retry of a catch-all
 // Bash rule nor another route.
 func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	md := filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git", "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(md), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(md, []byte("# git\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeLog(t, md, "# git")
 	r, err := rule.Parse([]byte("---\nname: any-bash\nevent: pre-tool\nmatcher:\n  tool: Bash\naction:\n  type: require-skill\n  skill: git\n---\n"), "r.md")
 	if err != nil {
 		t.Fatal(err)
@@ -57,14 +51,12 @@ func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
 func TestTurnCallsResolveRelativeReadsFromTheSessionCwd(t *testing.T) {
 	repo := t.TempDir()
 	md := filepath.Join(repo, ".claude", "skills", "git", "SKILL.md")
-	os.MkdirAll(filepath.Dir(md), 0o755)
-	os.WriteFile(md, []byte("# git\n"), 0o644)
+	writeLog(t, md, "# git")
 	log := filepath.Join(t.TempDir(), "s.jsonl")
-	lines := []string{
-		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":"` + repo + `","message":{"role":"user","content":"go"}}`,
-		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":"` + repo + `","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
-	}
-	os.WriteFile(log, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	writeLog(t, log,
+		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":"`+repo+`","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":"`+repo+`","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
+	)
 	calls, _, err := TurnCalls(log, time.Time{})
 	if err != nil || len(calls) != 1 || calls[0].SkillLoad != "git" {
 		t.Fatalf("want the relative read to load git, got %+v %v", calls, err)

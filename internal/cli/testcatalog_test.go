@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -22,16 +21,6 @@ func hashOf(t *testing.T, fsys fstest.MapFS) string {
 		t.Fatal(err)
 	}
 	return h
-}
-
-func writeFile(t *testing.T, path, data string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // writeTestCatalog lays out a small catalog folder: two upstream skills, one skill

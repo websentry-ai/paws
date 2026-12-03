@@ -3,17 +3,62 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
+// pawsBin is the paws binary TestMain builds once for every test here.
+var pawsBin string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "paws-e2e")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	pawsBin = filepath.Join(dir, "paws")
+	if out, err := exec.Command("go", "build", "-o", pawsBin, ".").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// runGate feeds stdin to `paws gate` for the user at home and returns what it printed. The gate must exit 0. Every
+// config dir paws reads is under home, so the developer's own rules and skills never reach the test.
+func runGate(t *testing.T, home, stdin string) string {
+	t.Helper()
+	cmd := exec.Command(pawsBin, "gate")
+	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "PAWS_HOME="+filepath.Join(home, ".paws"),
+		"CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CODEX_HOME="+filepath.Join(home, ".codex"))
+	cmd.Stdin = bytes.NewReader([]byte(stdin))
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("paws gate must exit 0, got: %v", err)
+	}
+	return stdout.String()
+}
+
+// ruleRepo is a git repo with a .paws folder whose rules the user at home trusts.
+func ruleRepo(t *testing.T, home string) string {
+	t.Helper()
+	repo := t.TempDir()
+	mustMkdirAll(t, filepath.Join(repo, ".git"))
+	mustMkdirAll(t, filepath.Join(repo, ".paws"))
+	trustRepo(t, home, repo)
+	return repo
+}
+
 // TestGateFailsOpen: whatever paws gate is fed, it always prints a valid decision and exits 0.
 func TestGateFailsOpen(t *testing.T) {
-	bin := buildPaws(t)
 	home := t.TempDir()
-
 	cases := []struct {
 		name  string
 		stdin string
@@ -26,15 +71,7 @@ func TestGateFailsOpen(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cmd := exec.Command(bin, "gate")
-			cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
-			cmd.Stdin = bytes.NewReader([]byte(c.stdin))
-			var stdout bytes.Buffer
-			cmd.Stdout = &stdout
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("paws gate must exit 0 even on bad input, got: %v", err)
-			}
-			if got := stdout.String(); got != "{}" {
+			if got := runGate(t, home, c.stdin); got != "{}" {
 				t.Errorf("expected an allow decision {}, got %q", got)
 			}
 		})
@@ -42,24 +79,13 @@ func TestGateFailsOpen(t *testing.T) {
 }
 
 func TestGateDeniesAnUnloadedSkill(t *testing.T) {
-	bin := buildPaws(t)
 	home := t.TempDir()
-	repo := t.TempDir()
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, filepath.Join(repo, ".paws"))
-	trustRepo(t, home, repo)
+	repo := ruleRepo(t, home)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "rm.md"),
 		"---\nname: rm-skill\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: require-skill\n  skill: s\n---\n")
 
-	cmd := exec.Command(bin, "gate")
-	cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
-	cmd.Stdin = bytes.NewReader([]byte(`{"cwd":"` + repo + `","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`))
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("gate exited non-zero: %v", err)
-	}
-	if got := stdout.String(); !bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)) {
+	got := runGate(t, home, `{"cwd":"`+repo+`","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`)
+	if !bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)) {
 		t.Errorf("expected a deny decision, got %q", got)
 	}
 }
@@ -67,42 +93,26 @@ func TestGateDeniesAnUnloadedSkill(t *testing.T) {
 // A rule written for a removed action (or the removed user-prompt event) is skipped with a
 // notice; it never denies, and the require-skill rules beside it still work.
 func TestGateSkipsRemovedActionRules(t *testing.T) {
-	bin := buildPaws(t)
 	home := t.TempDir()
-	repo := t.TempDir()
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, filepath.Join(repo, ".paws"))
-	trustRepo(t, home, repo)
+	repo := ruleRepo(t, home)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "old-block.md"),
 		"---\nname: old-block\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: block\n---\n")
 	mustWriteFile(t, filepath.Join(repo, ".paws", "old-prompt.md"),
 		"---\nname: old-prompt\nevent: user-prompt\naction:\n  type: prompt-inject\n  message: hi\n---\n")
 
-	run := func(stdin string) string {
-		t.Helper()
-		cmd := exec.Command(bin, "gate")
-		cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
-		cmd.Stdin = bytes.NewReader([]byte(stdin))
-		var stdout bytes.Buffer
-		cmd.Stdout = &stdout
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("gate exited non-zero: %v", err)
-		}
-		return stdout.String()
-	}
 	rm := `{"cwd":"` + repo + `","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`
-	if got := run(rm); bytes.Contains([]byte(got), []byte("deny")) || !bytes.Contains([]byte(got), []byte("2 rule file(s) failed to parse")) {
+	if got := runGate(t, home, rm); bytes.Contains([]byte(got), []byte("deny")) || !bytes.Contains([]byte(got), []byte("2 rule file(s) failed to parse")) {
 		t.Errorf("removed actions must be skipped with a notice, got %q", got)
 	}
 	// UserPromptSubmit runs no rules: it stays a silent allow, without rule notices, whatever the rule files say.
 	prompt := `{"cwd":"` + repo + `","hook_event_name":"UserPromptSubmit","prompt":"hi"}`
-	if got := run(prompt); bytes.Contains([]byte(got), []byte("decision")) || bytes.Contains([]byte(got), []byte("systemMessage")) {
+	if got := runGate(t, home, prompt); bytes.Contains([]byte(got), []byte("decision")) || bytes.Contains([]byte(got), []byte("systemMessage")) {
 		t.Errorf("UserPromptSubmit must allow silently, got %q", got)
 	}
 
 	mustWriteFile(t, filepath.Join(repo, ".paws", "skill.md"),
 		"---\nname: rm-skill\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: require-skill\n  skill: s\n---\n")
-	if got := run(rm); !bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)) || !bytes.Contains([]byte(got), []byte(`\"s\" skill`)) {
+	if got := runGate(t, home, rm); !bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)) || !bytes.Contains([]byte(got), []byte(`\"s\" skill`)) {
 		t.Errorf("the require-skill rule beside the skipped ones should still deny, got %q", got)
 	}
 }
@@ -110,12 +120,8 @@ func TestGateSkipsRemovedActionRules(t *testing.T) {
 // The full wire path for the skill unlock: a real transcript file on disk, its path
 // arriving only as transcript_path in the hook payload.
 func TestGateSkillUnlockOverTheWire(t *testing.T) {
-	bin := buildPaws(t)
 	home := t.TempDir()
-	repo := t.TempDir()
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, filepath.Join(repo, ".paws"))
-	trustRepo(t, home, repo)
+	repo := ruleRepo(t, home)
 	mustWriteFile(t, filepath.Join(repo, ".paws", "release.md"),
 		"---\nname: release-gate\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^echo release-\naction:\n  type: require-skill\n  skill: release-checklist\n---\n")
 
@@ -140,17 +146,9 @@ func TestGateSkillUnlockOverTheWire(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			in := `{"cwd":"` + repo + `","transcript_path":"` + c.transcript +
 				`","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo release-1.2.0"}}`
-			cmd := exec.Command(bin, "gate")
-			cmd.Env = append(os.Environ(), "HOME="+home, "PAWS_HOME="+filepath.Join(home, ".paws"))
-			cmd.Stdin = bytes.NewReader([]byte(in))
-			var stdout bytes.Buffer
-			cmd.Stdout = &stdout
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("gate exited non-zero: %v", err)
-			}
-			denied := bytes.Contains(stdout.Bytes(), []byte(`"permissionDecision":"deny"`))
-			if denied != c.wantDeny {
-				t.Errorf("denied = %v, want %v (output %q)", denied, c.wantDeny, stdout.String())
+			got := runGate(t, home, in)
+			if denied := bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)); denied != c.wantDeny {
+				t.Errorf("denied = %v, want %v (output %q)", denied, c.wantDeny, got)
 			}
 		})
 	}
@@ -166,16 +164,6 @@ func trustRepo(t *testing.T, home, repo string) {
 	data, _ := json.Marshal(map[string][]string{"repos": {real}})
 	mustMkdirAll(t, filepath.Join(home, ".paws"))
 	mustWriteFile(t, filepath.Join(home, ".paws", "trusted.json"), string(data))
-}
-
-func buildPaws(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "paws")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	return bin
 }
 
 func mustMkdirAll(t *testing.T, p string) {

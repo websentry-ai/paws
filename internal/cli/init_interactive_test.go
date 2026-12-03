@@ -13,25 +13,21 @@ import (
 func askEnv(t *testing.T, input string, raw bool) (home, repo string) {
 	t.Helper()
 	home = t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("PATH", t.TempDir()) // neither claude nor codex on PATH
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	repo = filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo = enterRepo(t, filepath.Join(home, "repo"))
 
-	oldInteractive, oldRaw := interactive, makeRaw
-	interactive = func() bool { return true }
-	makeRaw = func() (func(), error) {
+	swap(t, &interactive, func() bool { return true })
+	swap(t, &makeRaw, func() (func(), error) {
 		if raw {
 			return func() {}, nil
 		}
 		return nil, errors.New("not a raw terminal")
-	}
-	t.Cleanup(func() { interactive, makeRaw = oldInteractive, oldRaw })
+	})
 	withStdin(t, input)
 	return home, repo
 }
@@ -52,7 +48,9 @@ func TestInitAsksWithArrowKeys(t *testing.T) {
 	if strings.Count(out, "asks you to trust a repo's hook in each repo") != 1 {
 		t.Errorf("Codex in this repo only: say once that it asks to trust the hook in each repo:\n%s", out)
 	}
-	for _, l := range strings.Split(out, "\n") {
+	// The temp repo's path is as long as the OS makes it: count it as a short one.
+	real, _ := filepath.EvalSymlinks(repo)
+	for _, l := range strings.Split(strings.ReplaceAll(out, real, "~/repo"), "\n") {
 		if len(l) > 100 && !strings.Contains(l, "\x1b") {
 			t.Errorf("a line wraps at 100 columns: %q", l)
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakePortal is the portal API. /sync answers with statuses[i] (200 once they run out) and
@@ -180,14 +181,10 @@ func ruleRecord(ts, name, verdict, satisfiedBy, session, source, skill string) s
 	return string(b)
 }
 
+// writeRule writes a rule file with this frontmatter and trusts the repo it's in.
 func writeRule(t *testing.T, path, frontmatter string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("---\n"+frontmatter+"---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, "---\n"+frontmatter+"---\n")
 	trustRulesAt(t, path)
 }
 
@@ -464,5 +461,70 @@ func TestUploadSendsNothingAfterTheLoginChanged(t *testing.T) {
 	captureStdout(t, func() int { return Sync(nil) }) // the new login's sync
 	if sent := sentRecords(t, srv.bodies); len(sent) != 1 || len(sent[0]) != 1 || srv.auths[0] != "Bearer tok-new" {
 		t.Errorf("the record must go out once, with the new login: %v %v", sent, srv.auths)
+	}
+}
+
+// A manual sync while a hook's detached round is uploading waits for the round, then reads the cursor it moved:
+// every record goes up once.
+func TestSyncWaitsForAHookRoundInProgress(t *testing.T) {
+	home, srv := syncEnv(t)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"), rec("2026-10-01T10:00:00Z", "a"), rec("2026-10-01T10:00:01Z", "b"))
+	inFlight, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	srv.before = map[string]func(){"POST /paws/v1/sync": func() {
+		once.Do(func() { close(inFlight); <-release }) // the hook round's upload, held open
+	}}
+	cwd := t.TempDir()
+	// Stdout is redirected once, around both: a capture inside a goroutine would swap os.Stdout under the other.
+	captureStdout(t, func() int {
+		// The hook round, as the detached process runs it: hold the round lock, upload what's pending, let go. (Its
+		// shorter portal client isn't swapped in: in one test process that swap would race this sync's requests.)
+		unlock, ok := lockSyncRound()
+		if !ok {
+			t.Fatal("couldn't take the round lock")
+		}
+		creds, _ := loadCredentials()
+		hook := make(chan struct{})
+		go func() {
+			defer close(hook)
+			defer unlock()
+			recs, _ := pendingRecords()
+			uploadRecords(creds, "", cwd, recs, true)
+		}()
+		<-inFlight
+		done := make(chan int)
+		go func() { done <- Sync(nil) }()
+		select {
+		case <-done:
+			t.Error("sync finished while the hook round held the lock")
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(release)
+		<-hook
+		if code := <-done; code != 0 {
+			t.Errorf("sync exit %d", code)
+		}
+		return 0
+	})
+	if sent := sentRecords(t, srv.bodies); fmt.Sprint(sent) != "[[a b]]" {
+		t.Errorf("requests carried %v, want each record once: [[a b]]", sent)
+	}
+}
+
+// A round that holds the lock longer than paws sync waits: sync gives up with a message and sends nothing.
+func TestSyncGivesUpOnARoundThatKeepsTheLock(t *testing.T) {
+	_, srv := syncEnv(t)
+	old := syncWait
+	syncWait = 200 * time.Millisecond
+	t.Cleanup(func() { syncWait = old })
+	unlock, ok := lockSyncRound()
+	if !ok {
+		t.Fatal("couldn't take the round lock")
+	}
+	defer unlock()
+	code, errOut := capture(t, &os.Stderr, func() int { c, _ := captureStdout(t, func() int { return Sync(nil) }); return c })
+	if code != 1 || !strings.Contains(errOut, "another paws sync is still running") || srv.count("POST /paws/v1/sync") != 0 {
+		t.Errorf("exit %d, stderr %q, requests %v", code, errOut, srv.requests)
 	}
 }

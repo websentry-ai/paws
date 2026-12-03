@@ -53,9 +53,7 @@ func writeScanSessions(t *testing.T) {
 }
 
 func fixScanClock(t *testing.T) {
-	old := scanNow
-	scanNow = func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) }
-	t.Cleanup(func() { scanNow = old })
+	swap(t, &scanNow, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
 }
 
 func TestScanUploadsCountsOnly(t *testing.T) {

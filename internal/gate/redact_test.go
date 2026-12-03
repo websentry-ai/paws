@@ -44,7 +44,7 @@ func TestRedact(t *testing.T) {
 		{"generic api_key", `./run api_key=abc123`, "abc123", "api_key="},
 		{"no secret, unchanged", `git push origin main`, "", "git push origin main"},
 
-		// Leaks a security review found. Tokens are split so secret scanners don't flag this file.
+		// Credentials in tool flags, headers, bodies and config text. Tokens are split so secret scanners don't flag this file.
 		{"curl -u user:pass", `curl -u admin:hunter2 https://internal.example/api`, "hunter2", "-u admin:***"},
 		{"curl --user=user:pass", `curl --user=admin:hunter2 https://x`, "hunter2", "--user=admin:"},
 		{"docker login -p", `docker login -u ci -p S3cretPass registry.example`, "S3cretPass", "-u ci -p *** registry.example"},

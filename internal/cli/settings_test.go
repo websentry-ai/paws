@@ -391,13 +391,11 @@ func TestInitGuardsOnlyTheUnboundPawsOnPathCommand(t *testing.T) {
 		t.Skip("no guard on this OS")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PATH", "") // off PATH: init copies the binary and registers "$HOME/.paws/bin/paws" gate
-	repo := filepath.Join(home, "repo")
-	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
-	t.Chdir(repo)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if code, _ := captureStdout(t, func() int { return Init(nil) }); code != 0 {
 		t.Fatalf("init exit %d", code)
 	}

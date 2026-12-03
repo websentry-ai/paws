@@ -129,7 +129,9 @@ func TestValidateProblems(t *testing.T) {
 			write(t, filepath.Join(root, "catalog/aws/orphan.md"), "---\nname: orphan\nevent: pre-tool\naction:\n  type: require-skill\n  skill: ghost\ntags: [org]\n---\n")
 		}, `require-skill "ghost" has no upstream and no local skill`},
 		{"missing digest file", func(t *testing.T, root string) {
-			os.Remove(filepath.Join(root, "catalog/aws/digests/aws-s3.md"))
+			if err := os.Remove(filepath.Join(root, "catalog/aws/digests/aws-s3.md")); err != nil {
+				t.Fatal(err)
+			}
 		}, "digest file digests/aws-s3.md not found"},
 		{"oversize digest", func(t *testing.T, root string) {
 			write(t, filepath.Join(root, "catalog/aws/digests/aws-s3.md"), strings.Repeat("x", 7001))
@@ -162,7 +164,9 @@ func TestValidateProblems(t *testing.T) {
 			write(t, filepath.Join(root, "packs/extra.yml"), "name: extra\n")
 		}, "use the .yaml extension"},
 		{"digest is a directory", func(t *testing.T, root string) {
-			os.Remove(filepath.Join(root, "catalog/aws/digests/aws-s3.md"))
+			if err := os.Remove(filepath.Join(root, "catalog/aws/digests/aws-s3.md")); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.MkdirAll(filepath.Join(root, "catalog/aws/digests/aws-s3.md"), 0o755); err != nil {
 				t.Fatal(err)
 			}

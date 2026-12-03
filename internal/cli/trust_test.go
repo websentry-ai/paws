@@ -166,7 +166,7 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"cp /tmp/replacement ~/.paws/trusted.json # update list", "sudo cp /tmp/t ~/.paws/trusted.json",
 		"env X=1 tee ~/.paws/trusted.json < /tmp/t", "sudo -u root cp /tmp/t ~/.paws/trusted.json", "nice -n 10 tee ~/.paws/trusted.json < /tmp/t",
 		"mv ~/.paws/trusted.json /tmp/x", "rm -f ~/.paws/trusted.json",
-		"cp /tmp/trusted.json ~/.paws/", "cp /tmp/trusted.json " + filepath.Join(home, ".paws"), "cp -t ~/.paws /tmp/trusted.json",
+		"cp /tmp/trusted.json ~/.paws/", "cp /tmp/trusted.json " + filepath.Join(home, ".paws"), "cp -t ~/.paws /tmp/trusted.json", "cp --target-directory ~/.paws /tmp/trusted.json",
 		`bash -lc "echo '{}' > ~/.paws/trusted.json"`, "sh -ec 'cp /tmp/t ~/.paws/trusted.json'", `bash -c "echo '{}' > ~/.paws/trusted.json"`, "eval 'echo x > ~/.paws/trusted.json'", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",
 		"echo '{}' > '" + trusted + "'", `echo x > "` + trusted + `"`, "cp /tmp/t.json '" + trusted + "'",
 		"cd ~/.paws && echo '{}' > trusted.json", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",

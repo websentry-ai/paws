@@ -89,7 +89,7 @@ var redactPatterns = []struct {
 	// An INI line, password = x: at the start of a line (a heredoc), after \n (a printf) or a quote (echo "x = y"). Spaces
 	// around the = tell it from a shell assignment, which the patterns above take.
 	{regexp.MustCompile(`(?i)((?:^|\n)[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))[^\s=][^\n]*`), "${1}***"},
-	{regexp.MustCompile(`(?i)(\\n[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:\\?"(?:[^"\\\n]|\\[^"n])*\\?"|'[^'\n\\]*'|(?:[^\s\\='"]|\\[^n])(?:[^\n\\'"]|\\[^n])*)`), "${1}***"},
+	{regexp.MustCompile(`(?i)(\\n[ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:\\?"(?:[^"\\\n]|\\[^"n])*\\?"|'[^'\n]*'|(?:[^\s\\='"]|\\[^n])(?:[^\n\\'"]|\\[^n])*)`), "${1}***"},
 	{regexp.MustCompile(`(?i)(["'][ \t]*` + keyName + `(?:[ \t]+=[ \t]*|=[ \t]+))(?:'[^'\n]*'|"[^"\n]*"|\\"(?:[^"\\\n]|\\[^"])*\\"|[^\s'"=\\][^'"\n]*)`), "${1}***"},
 	// YAML-style "password: x" and JSON {"password": "x"}, also with the quotes escaped inside a shell string.
 	{regexp.MustCompile(`(?i)((?:^|[\s'"{,])` + keyName + `:[ \t]+)(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s'",}\\]+)`), "${1}***"},

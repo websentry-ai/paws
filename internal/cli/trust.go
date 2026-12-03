@@ -576,7 +576,7 @@ func copyTargets(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "-t" && i+1 < len(args):
+		case (a == "-t" || a == "--target-directory") && i+1 < len(args):
 			dir = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--target-directory="):

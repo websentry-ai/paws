@@ -1273,7 +1273,9 @@ func TestACutOffStopIsGradedLater(t *testing.T) {
 				if got := outcomesIn(t, home); len(got) != 0 || spawned == "" {
 					t.Fatalf("the SessionStart hook graded %v itself, spawned %q; want it left to the background sync", got, spawned)
 				}
-				syncRound(spawned, sessionStartFloor) // what `sync --background` runs
+				if code := Sync([]string{"--background"}); code != 0 { // what the spawned process runs
+					t.Fatalf("sync --background exit %d", code)
+				}
 			} else if code := Sync(nil); code != 0 {
 				t.Fatalf("sync exit %d", code)
 			}
@@ -1443,5 +1445,67 @@ func TestCatchUpGivesUpOnAnOldUngradableTurn(t *testing.T) {
 	}
 	if mark := gradedThrough("sess-gone"); mark.IsZero() {
 		t.Error("the old ungradable turn should be passed")
+	}
+}
+
+// A prompt's round runs in the UserPromptSubmit hook's own process: it never grades a cut-off turn. The background
+// syncs do.
+func TestAPromptsRoundDoesNotCatchUp(t *testing.T) {
+	home, _ := syncEnv(t)
+	t.Setenv("PAWS_SYNC_INTERVAL", "0s")
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	cutOffStop(t, blockedTurn(t, home, cwd, "sess-cut"))
+	runGate(t, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "sess-next", "cwd": cwd, "prompt": "hi"})
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("the prompt hook graded %v", got)
+	}
+	if code := Sync([]string{"--background-turn"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Errorf("outcomes %v; want the background sync to grade the cut-off turn", got)
+	}
+}
+
+// A run of cut-off Stops, then one that runs whole: that Stop grades its turn and the one before, and leaves the turn
+// before that to catch-up instead of settling past it.
+func TestAStopDoesNotSettlePastAMissedTurn(t *testing.T) {
+	home, _ := syncEnv(t)
+	spawnTurnSync = func(string) {} // portalEnv restores it
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	full := twoBlockedTurns(t, home, cwd, "sess-run", path, path) // turns A and B, both Stops cut off
+	// Turn C: no block. Its Stop runs whole and reads C and the turn before (B), not A.
+	c1 := time.Now().Add(-20 * time.Second).UTC().Format(time.RFC3339Nano)
+	c2 := time.Now().Add(-19 * time.Second).UTC().Format(time.RFC3339Nano)
+	full = append(full, []byte(`{"type":"user","timestamp":"`+c1+`","message":{"role":"user","content":"thanks"}}`+"\n"+
+		`{"type":"assistant","timestamp":"`+c2+`","message":{"content":[{"type":"text","text":"done"}]}}`+"\n")...)
+	os.WriteFile(path, full, 0o600)
+	runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": "sess-run", "transcript_path": path, "cwd": cwd})
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Fatalf("outcomes after the Stop: %v; want turn B graded", got)
+	}
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 2 {
+		t.Errorf("outcomes %v; want turn A graded by catch-up", got)
+	}
+}
+
+// Catch-up reads as far back as the Stop's own grader (4 MB): a deny more than 1 MB of records before its turn_end
+// (a long, busy turn) is still graded, not passed.
+func TestCatchUpSeesADenyFarBackInTheLog(t *testing.T) {
+	home, _ := syncEnv(t)
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	stop := blockedTurn(t, home, cwd, "sess-busy")
+	filler := strings.Repeat(actionLine("2026-10-01T10:00:00Z", `"tool":"Bash","action":"ls","command":"ls"`)+"\n", (3<<20)/200)
+	appendLines(t, filepath.Join(home, "audit.log"), strings.TrimSuffix(filler, "\n"))
+	cutOffStop(t, stop)
+	catchUpGrades()
+	if got := outcomesIn(t, home); len(got) != 1 {
+		t.Errorf("outcomes %v; want the turn graded", got)
 	}
 }

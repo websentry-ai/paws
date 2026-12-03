@@ -146,6 +146,7 @@ func Sync(args []string) int {
 		// Internal: the SessionStart (--background) or Stop (--background-turn) hook's detached round. Silent and
 		// throttled like a prompt hook's; a session start uploads if the last upload is a minute old.
 		cwd, _ := os.Getwd()
+		catchUpGrades() // a turn whose Stop hook was cut off: graded here, in a process nobody waits on
 		if args[0] == "--background" {
 			syncRound(cwd, sessionStartFloor)
 		} else {

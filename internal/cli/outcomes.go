@@ -104,8 +104,10 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 	}
 	// Denies left eligible by a Stop that couldn't read its turn (the log not flushed yet) belong to the turn before
 	// this one: read that turn, which ended when this one began.
+	var prevStart time.Time // zero: the turn before wasn't read
 	if len(earlier) > 0 && !start.IsZero() {
-		if prev, prevStart, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
+		if prev, ps, err := turns.TurnCalls(start.Add(-time.Nanosecond)); err == nil && len(prev) > 0 {
+			prevStart = ps
 			var mine []auditRecord
 			for _, d := range all {
 				if denyIn(d, prevStart, start.Add(-time.Nanosecond)) {
@@ -114,6 +116,17 @@ func gradeTurnWith(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt t
 			}
 			gradeCalls(cwd, ev, prev, mine, allows, graded)
 		}
+	}
+	// Denies from before the turn before (a run of Stops cut off) aren't read here: while one has no outcome, the
+	// session isn't settled through this Stop, so catch-up, which walks the session's turns in order, still grades it.
+	var missed []auditRecord
+	for _, d := range earlier {
+		if prevStart.IsZero() || !denyIn(d, prevStart, start) {
+			missed = append(missed, d)
+		}
+	}
+	if ungraded(missed, graded) {
+		settle = false
 	}
 	if len(denies) == 0 {
 		return true
@@ -474,11 +487,11 @@ func blockedWhen(exact, ts string) string {
 
 // Catch-up grading. A Stop hook is async, and `claude -p` and `codex exec` exit without waiting for it, so a hook can
 // be cut off before it grades its turn. It logs its turn_end record first, naming the turn (see turnEndFields), and a
-// later portal round grades the turn from it: the one a session start spawns in the background, a prompt's or a Stop's,
-// or `paws sync`. Never in a hook's own path. Bounded: the audit log's last MB (and its rotated file's), the last week,
-// and a few sessions a run.
+// later process grades the turn from it: the background sync a session start or a Stop spawns, or `paws sync`. Never
+// a hook's own process. Bounded: the audit log's last 4 MB (and its rotated file's), the last week, and a few sessions a
+// run.
 const (
-	catchUpTail     = 1 << 20
+	catchUpTail     = outcomeTail // what the Stop's own grader reads (turnDenies), so a deny it can see isn't missed
 	catchUpWindow   = 7 * 24 * time.Hour
 	catchUpSessions = 3
 	catchUpTries    = 2         // a grader holds the lock under a second; a cut-off one's goes stale and is taken over

@@ -40,7 +40,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	if r.Matcher.MCPAction != "" && !matchMCPAction(r.Matcher.MCPAction, tool) {
 		return false
 	}
-	if r.fileRe != nil && (!fileTools[tool] || !r.fileRe.MatchString(target)) {
+	if r.fileRe != nil && (!fileTools[tool] || !r.fileRe.MatchString(SlashPath(target))) {
 		return false
 	}
 	if tool != "Bash" {

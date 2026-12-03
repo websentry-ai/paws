@@ -30,6 +30,7 @@ func Init(args []string) int {
 	}
 	var set []string
 	var did initDone
+	var ok []initTarget // the targets whose hook init wrote: only those get the trust step and the notes
 	for i, t := range targets {
 		if i > 0 {
 			fmt.Println() // a blank line between each agent's lines
@@ -41,13 +42,14 @@ func Init(args []string) int {
 			continue
 		}
 		set = append(set, fmt.Sprintf("  %-12s %s", t.a.Title(), shortPath(t.path)))
+		ok = append(ok, t)
 	}
 	if len(set) > 0 {
 		fmt.Println("\npaws is set up for:")
 		fmt.Println(strings.Join(set, "\n"))
-		initTrust(targets)
+		initTrust(ok)
 	}
-	initNotes(targets, did)
+	initNotes(ok, did)
 	return max(code, 0)
 }
 
@@ -291,15 +293,22 @@ func initTargets(args []string) (targets []initTarget, code int) {
 		agents = []harness.Adapter{defaultAdapter()}
 	}
 	cwd, _ := os.Getwd()
-	if !global && explicit == "" && !inRepo(cwd) {
-		fmt.Println("Not in a git repo: paws is set up for this folder only.")
-	}
+	user := true // every target is the agent's user settings file, which every folder uses
 	for _, a := range agents {
 		path := explicit
 		if path == "" {
 			path = a.HookFile(global, projectRoot(cwd))
 		}
 		targets = append(targets, initTarget{a, path})
+		user = user && filepath.Clean(path) == filepath.Clean(a.HookFile(true, ""))
+	}
+	if !global && explicit == "" && !inRepo(cwd) {
+		if user {
+			// In the home folder, this folder's settings are the user settings (~/.claude/settings.json).
+			fmt.Println("Not in a git repo: this folder's settings are your user settings, so paws is set up for every folder.")
+		} else {
+			fmt.Println("Not in a git repo: paws is set up for this folder only.")
+		}
 	}
 	return targets, -1
 }

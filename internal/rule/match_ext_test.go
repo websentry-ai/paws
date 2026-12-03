@@ -191,3 +191,20 @@ func TestSessionStartValidation(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code and Codex on Windows send backslash paths: a glob with a folder in it matches them as it matches the same
+// path with forward slashes. A backslash in a Unix file name stays an ordinary character.
+func TestFileGlobMatchesWindowsPaths(t *testing.T) {
+	r := mustRule(t, "---\nname: x\nevent: pre-tool\nmatcher:\n  file_glob: \"src/**/*.tsx\"\naction:\n  type: require-skill\n  skill: s\n---\n")
+	for path, want := range map[string]bool{
+		`C:\Users\dev\repo\src\app\page.tsx`: true,
+		`c:/Users/dev/repo/src/app/page.tsx`: true,
+		`\\server\share\repo\src\a.tsx`:      true,
+		`C:\Users\dev\repo\lib\page.tsx`:     false,
+		`/home/dev/repo/src\app\page.tsx`:    false, // a Unix file named "src\app\page.tsx"
+	} {
+		if got := r.Matches("Edit", path); got != want {
+			t.Errorf("Matches(Edit, %q) = %v, want %v", path, got, want)
+		}
+	}
+}

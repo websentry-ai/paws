@@ -368,3 +368,55 @@ func TestInitOffPathSaysHowToInstall(t *testing.T) {
 		t.Errorf("init off PATH should say how to install: %d %q", code, out)
 	}
 }
+
+// initHome is a temp HOME with every paws and agent folder in it, and the working folder dir.
+func initHome(t *testing.T, dir func(home string) string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	d := dir(home)
+	os.MkdirAll(d, 0o755)
+	t.Chdir(d)
+	return home
+}
+
+// init in the home folder, with no repo, writes the user settings, which every folder uses: it says so, not "this
+// folder only". Outside a repo anywhere else it is this folder only.
+func TestInitInHomeSaysEveryFolder(t *testing.T) {
+	home := initHome(t, func(home string) string { return home })
+	code, out := captureStdout(t, func() int { return Init(nil) })
+	if code != 0 || strings.Contains(out, "this folder only") || !strings.Contains(out, "paws is set up for every folder") {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+	if !hasPawsHook(filepath.Join(home, ".claude", "settings.json")) {
+		t.Error("the user settings should hold the hook")
+	}
+	initHome(t, func(home string) string { return filepath.Join(home, "notes") })
+	if _, out := captureStdout(t, func() int { return Init(nil) }); !strings.Contains(out, "paws is set up for this folder only") {
+		t.Errorf("outside a repo, not home: %q", out)
+	}
+}
+
+// A Codex init that fails (a hooks.json it can't parse) exits 1 and doesn't tell the user to trust a hook it never wrote.
+func TestInitFailedCodexGetsNoTrustNote(t *testing.T) {
+	home := initHome(t, func(home string) string { return filepath.Join(home, "repo") })
+	repo := filepath.Join(home, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(repo, ".codex"), 0o755)
+	os.WriteFile(filepath.Join(repo, ".codex", "hooks.json"), []byte("not json\n"), 0o644)
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int {
+		c, o := captureStdout(t, func() int { return Init([]string{"--agent", "codex"}) })
+		out = o
+		return c
+	})
+	if code != 1 || strings.Contains(out, "run /hooks") || strings.Contains(out, "paws is set up for") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if data, _ := os.ReadFile(filepath.Join(repo, ".codex", "hooks.json")); string(data) != "not json\n" {
+		t.Errorf("hooks.json changed: %q", data)
+	}
+}

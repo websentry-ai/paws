@@ -1869,3 +1869,25 @@ func TestGateRestoresTheOldPortalFolderOfALoginWithNoEmail(t *testing.T) {
 		})
 	}
 }
+
+// login --api with no host, and add --pick with an empty side, are refused with a message that says what is wrong.
+func TestBadLoginAPIAndPickSayWhy(t *testing.T) {
+	srv := &fakePortal{t: t}
+	portalEnv(t, srv)
+	code, errOut := capture(t, &os.Stderr, func() int {
+		c, _ := captureStdout(t, func() int { return Login([]string{"--api", "https://"}) })
+		return c
+	})
+	if code != 1 || !strings.Contains(errOut, `portal address "https:" is not a URL with a host`) || srv.count("") != 0 {
+		t.Errorf("login --api https://: exit %d, stderr %q, requests %v", code, errOut, srv.requests)
+	}
+	for _, pick := range []string{"=x", "g=", "nope"} {
+		code, errOut := capture(t, &os.Stderr, func() int {
+			c, _ := captureStdout(t, func() int { return Add([]string{"--pick", pick, "writing"}) })
+			return c
+		})
+		if code != 2 || !strings.Contains(errOut, "--pick wants group=option") {
+			t.Errorf("add --pick %s: exit %d, stderr %q", pick, code, errOut)
+		}
+	}
+}

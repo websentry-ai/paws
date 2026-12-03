@@ -306,7 +306,7 @@ func (s session) EditedMatching(glob *regexp.Regexp) bool {
 		}
 	}
 	for _, r := range recs {
-		if r.Kind != "call" || r.Verdict != "allow" || r.Tool != "Edit" && r.Tool != "Write" || !glob.MatchString(r.Target) || !ok[r.ID] {
+		if r.Kind != "call" || r.Verdict != "allow" || r.Tool != "Edit" && r.Tool != "Write" || !glob.MatchString(rule.SlashPath(r.Target)) || !ok[r.ID] {
 			continue
 		}
 		if slices.Contains(changed[r.ID], filepath.Clean(r.Target)) { // only a file apply_patch says it changed

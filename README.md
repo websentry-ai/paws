@@ -154,7 +154,7 @@ Claude Code's folder trust: review rule changes like any other code you pull. `u
 When the repo already has rules (other than the ones `add` just wrote), they list them and ask first, as `trust` does;
 `init --global` trusts nothing. Without a terminal, `add --project` says the rules it added are off until you trust.
 
-The limits: `trust` refuses to run without a terminal or inside an agent's command (`CLAUDECODE`, or Codex's
+The limits: `trust` and `untrust` refuse to run without a terminal or inside an agent's command (`CLAUDECODE`, or Codex's
 `CODEX_THREAD_ID` or `CODEX_SANDBOX`, is set). The hook denies an agent's command that names paws and `trust` or
 `untrust` together, however it is wrapped, and an agent's write to `~/.paws/trusted.json` (a Bash redirect, `tee`,
 `cp`, `mv` or `sed -i`, or the Write and Edit tools). These are speed bumps for an agent that follows instructions,

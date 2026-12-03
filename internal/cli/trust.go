@@ -237,6 +237,8 @@ func trustPath(args []string) (string, bool) {
 	case len(args) == 1:
 		abs, err := filepath.Abs(args[0])
 		if st, serr := os.Stat(abs); err != nil || serr != nil || !st.IsDir() {
+			// Say what's wrong with the path, not just the usage line.
+			fmt.Fprintf(os.Stderr, "paws: %s is not a folder\n", printable(args[0]))
 			return "", false
 		}
 		return abs, true

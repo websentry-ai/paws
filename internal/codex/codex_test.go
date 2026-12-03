@@ -873,3 +873,26 @@ func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 		}
 	}
 }
+
+// CallsBetween reads the main and subagent ledgers; a missing ledger is no history, an unreadable one is an error (a
+// before check graded without it would fail for a call it can't see).
+func TestCallsBetweenFailsOnAnUnreadableLedger(t *testing.T) {
+	ledgerEnv(t)
+	tl := turns{session: "s1"}
+	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 0 {
+		t.Fatalf("no ledger: %v, %v; want no calls and no error", calls, err)
+	}
+	sub := ledgerPath("s1", "a1")
+	mustWrite(t, sub, `{"kind":"call","at":"`+time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)+`","id":"c1","tool":"Bash","target":"ls"}`+"\n")
+	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 1 || calls[0].Target != "ls" {
+		t.Fatalf("a subagent ledger: %v, %v; want its call", calls, err)
+	}
+	ledgerCache = map[string][]record{}
+	if err := os.Chmod(sub, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(sub, 0o600) })
+	if _, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err == nil {
+		t.Error("an unreadable subagent ledger read as no history")
+	}
+}

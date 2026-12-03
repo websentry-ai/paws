@@ -23,8 +23,9 @@ func run(args []string) int {
 		usage(os.Stderr)
 		return 2
 	}
-	// `<command> --help` for every command a person types: its usage on stdout, and nothing done.
-	if args[0] != "gate" && wantsHelp(args[0], args[1:]) {
+	// `<command> --help` for every command: its usage on stdout, and nothing done. A hook never passes --help to
+	// gate, so `gate --help` from a person prints its usage instead of waiting on stdin.
+	if wantsHelp(args[0], args[1:]) {
 		if help := commandHelp(args[0]); help != "" {
 			fmt.Print(help)
 			return 0

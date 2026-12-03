@@ -64,7 +64,7 @@ func TestHelpGoesToStdout(t *testing.T) {
 // and does nothing else.
 func TestEveryCommandTakesHelp(t *testing.T) {
 	home := sandbox(t)
-	for _, c := range []string{"init", "uninstall", "skill", "trust", "untrust", "explain", "add", "remove", "list", "search",
+	for _, c := range []string{"gate", "init", "uninstall", "skill", "trust", "untrust", "explain", "add", "remove", "list", "search",
 		"ui", "login", "logout", "sync", "scan", "validate", "index", "pin"} {
 		for _, flag := range []string{"--help", "-h"} {
 			code, out, errOut := output(t, c, flag)

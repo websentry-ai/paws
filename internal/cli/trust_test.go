@@ -162,7 +162,9 @@ func TestGateDeniesAnAgentWritingTheTrustFile(t *testing.T) {
 		"mv /tmp/t.json ~/.paws/trusted.json", "sed -i '' 's/a/b/' ~/.paws/trusted.json", "printf x >> $PAWS_HOME/trusted.json",
 		`echo '{}' > "$HOME/.paws/trusted.json"`, "dd if=/tmp/t of=" + trusted, "truncate -s 0 ~/.paws/trusted.json && echo ok",
 		"cd " + filepath.Join(home, ".paws") + " && echo x > " + trusted, "echo x > $SOMEWHERE/trusted.json",
-		"sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",
+		"sed --in-place 's/a/b/' ~/.paws/trusted.json", "cp /tmp/replacement ~/.paws/trusted.json 2>/dev/null",
+		"cp /tmp/replacement ~/.paws/trusted.json # update list", "sudo cp /tmp/t ~/.paws/trusted.json",
+		"env X=1 tee ~/.paws/trusted.json < /tmp/t", `bash -c "echo '{}' > ~/.paws/trusted.json"`, "eval 'echo x > ~/.paws/trusted.json'", "mv /tmp/t ~/.paws/trusted.json >/dev/null 2>&1 && echo ok",
 		"echo '{}' > '" + trusted + "'", `echo x > "` + trusted + `"`, "cp /tmp/t.json '" + trusted + "'",
 		"cd ~/.paws && echo '{}' > trusted.json", "cd && cp /tmp/t.json .paws/trusted.json", "pushd ~/.paws; tee trusted.json < /tmp/t",
 	} {
@@ -764,14 +766,15 @@ func TestWrittenPathsKeepsSpaces(t *testing.T) {
 		`echo x > /home/Alice\ Smith/.paws/trusted.json`, `cp /tmp/t.json '/home/Alice Smith/.paws/trusted.json'`,
 		`echo x | tee -a "/home/Alice Smith/.paws/trusted.json"`,
 	} {
+		words, _, _ := shellWrites(cmd)
 		found := false
-		for _, w := range writtenPaths(cmd) {
+		for _, w := range words {
 			if p, ok := shellPath(w, "/"); ok && p == want {
 				found = true
 			}
 		}
 		if !found {
-			t.Errorf("%q: written paths %q, want %q among them", cmd, writtenPaths(cmd), want)
+			t.Errorf("%q: written paths %q, want %q among them", cmd, words, want)
 		}
 	}
 }

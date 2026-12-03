@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -454,51 +456,163 @@ func runsPaws(word string) bool {
 	return b == "paws" || b == cliName
 }
 
-// The ways a Bash command writes a file it names: a redirect into it, tee or truncate on it, sed or perl -i on it, dd
-// of= it, and cp, mv, ln, install or rsync with it as the last word (the destination). Each yields the words that are
-// written to; writesTrustFile resolves them.
-var (
-	writeRedirect = regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*(` + shellWord + `)`)
-	writeArgs     = regexp.MustCompile(`\b(tee|truncate|sed|perl)\b((?:\s+` + shellWord + `)*)`)
-	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(` + shellWord + `)`)
-	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b(?:\s+` + shellWord + `)*\s+(` + shellWord + `)(?:\s+(?:&>|\d*>>?|<)\s*(?:&\d+|` + shellWord + `))*[ \t]*(?:$|[|;&\n])`)
-	shellWords    = regexp.MustCompile(shellWord)
-	inPlace       = regexp.MustCompile(`(?:^|\s)(?:-[a-zA-Z]*i|--in-place)`)
-	changesDir    = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|pushd)\b`)
-)
-
-// shellWord is one shell word: quoted parts ('a b', "a b") and backslash escapes (a\ b) run into it.
-const shellWord = `(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\|;&<>])+`
-
-// writtenPaths are the words a Bash command writes to, as typed.
-func writtenPaths(command string) []string {
-	var out []string
-	for _, m := range writeRedirect.FindAllStringSubmatch(command, -1) {
-		out = append(out, m[1])
+// shellWrites is what a Bash command writes, read with the shell parser paws uses for rules: the target of each
+// output redirect, the files of tee, truncate and sed or perl -i, dd's of=, and the destination (last argument) of cp,
+// mv, ln, install and rsync, also through sudo, env and the like, and inside sh -c or eval. A word comes back
+// unquoted, with any variable as $NAME. moves reports a cd or pushd, after which a relative path can't be placed.
+// parsed is false when the command doesn't parse.
+func shellWrites(command string) (words []string, moves, parsed bool) {
+	f, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, false, false
 	}
-	for _, m := range writeArgs.FindAllStringSubmatch(command, -1) {
-		if (m[1] == "sed" || m[1] == "perl") && !inPlace.MatchString(m[2]) {
-			continue
+	var visit func(node syntax.Node, depth int)
+	visit = func(node syntax.Node, depth int) {
+		syntax.Walk(node, func(n syntax.Node) bool {
+			switch x := n.(type) {
+			case *syntax.Stmt:
+				for _, r := range x.Redirs {
+					switch r.Op {
+					case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
+						if r.Word != nil {
+							words = append(words, wordText(r.Word))
+						}
+					}
+				}
+			case *syntax.CallExpr:
+				args := make([]string, len(x.Args))
+				for i, a := range x.Args {
+					args[i] = wordText(a)
+				}
+				args = unwrap(args)
+				if len(args) == 0 {
+					return true
+				}
+				switch filepath.Base(args[0]) {
+				case "cd", "pushd":
+					moves = true
+				case "tee", "truncate":
+					words = append(words, operands(args[1:])...)
+				case "sed", "perl", "gsed":
+					if slices.ContainsFunc(args[1:], func(a string) bool {
+						return a == "--in-place" || strings.HasPrefix(a, "--in-place=") || inPlace.MatchString(a)
+					}) {
+						words = append(words, operands(args[1:])...)
+					}
+				case "dd":
+					for _, a := range args[1:] {
+						if v, ok := strings.CutPrefix(a, "of="); ok {
+							words = append(words, v)
+						}
+					}
+				case "cp", "mv", "ln", "install", "rsync":
+					if ops := operands(args[1:]); len(ops) > 0 {
+						words = append(words, ops[len(ops)-1])
+					}
+				case "sh", "bash", "zsh", "dash", "ksh":
+					for i, a := range args[:len(args)-1] {
+						if a == "-c" && depth < 4 {
+							if nested, err := syntax.NewParser().Parse(strings.NewReader(args[i+1]), ""); err == nil {
+								visit(nested, depth+1)
+							}
+						}
+					}
+				case "eval":
+					if nested, err := syntax.NewParser().Parse(strings.NewReader(strings.Join(args[1:], " ")), ""); err == nil && depth < 4 {
+						visit(nested, depth+1)
+					}
+				}
+			}
+			return true
+		})
+	}
+	visit(f, 0)
+	return words, moves, true
+}
+
+// inPlace is a short flag group with -i in it (sed -i, perl -pi).
+var inPlace = regexp.MustCompile(`^-[a-zA-Z]*i`)
+
+// unwrap drops the commands that run another one: sudo, env (and its NAME=value and flags), command, exec, nohup,
+// nice, time, doas.
+func unwrap(args []string) []string {
+	for len(args) > 0 {
+		switch filepath.Base(args[0]) {
+		case "sudo", "doas", "command", "exec", "nohup", "nice", "time":
+			args = args[1:]
+			for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+				args = args[1:]
+			}
+		case "env":
+			args = args[1:]
+			for len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.Contains(args[0], "=")) {
+				if args[0] == "-u" && len(args) > 1 {
+					args = args[1:]
+				}
+				args = args[1:]
+			}
+		default:
+			return args
 		}
-		out = append(out, shellWords.FindAllString(m[2], -1)...)
 	}
-	for _, re := range []*regexp.Regexp{writeDD, writeLast} {
-		for _, m := range re.FindAllStringSubmatch(command, -1) {
-			out = append(out, m[1])
+	return args
+}
+
+// operands are the arguments that aren't flags.
+func operands(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			out = append(out, a)
 		}
 	}
 	return out
 }
 
-// shellPath is a written word as a path: quotes gone, ~, $HOME and $PAWS_HOME expanded, relative to cwd. ok is false
-// when another variable is left in it.
+// wordText is a shell word as the command receives it: quotes removed, escapes resolved, a variable as $NAME, and
+// anything paws can't know (a command substitution) as $?.
+func wordText(w *syntax.Word) string {
+	var b strings.Builder
+	for _, p := range w.Parts {
+		partText(&b, p, false)
+	}
+	return b.String()
+}
+
+func partText(b *strings.Builder, p syntax.WordPart, inDouble bool) {
+	switch x := p.(type) {
+	case *syntax.Lit:
+		v := x.Value
+		for i := 0; i < len(v); i++ {
+			if v[i] == '\\' && i+1 < len(v) && (!inDouble || strings.IndexByte("$`\"\\\n", v[i+1]) >= 0) {
+				i++
+			}
+			b.WriteByte(v[i])
+		}
+	case *syntax.SglQuoted:
+		b.WriteString(x.Value)
+	case *syntax.DblQuoted:
+		for _, q := range x.Parts {
+			partText(b, q, true)
+		}
+	case *syntax.ParamExp:
+		if x.Param != nil {
+			b.WriteString("$" + x.Param.Value)
+		}
+	default:
+		b.WriteString("$?")
+	}
+}
+
+// shellPath is a written word as a path: ~, $HOME and $PAWS_HOME expanded, relative to cwd. ok is false when another
+// variable is left in it.
 func shellPath(word, cwd string) (path string, ok bool) {
-	p := unquote(word)
+	p := word
 	home := os.Getenv("HOME")
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		p = home + p[1:]
 	}
-	p = strings.NewReplacer("${HOME}", home, "$HOME", home, "${PAWS_HOME}", os.Getenv("PAWS_HOME"), "$PAWS_HOME", os.Getenv("PAWS_HOME")).Replace(p)
+	p = strings.NewReplacer("$HOME", home, "$PAWS_HOME", os.Getenv("PAWS_HOME")).Replace(p)
 	if strings.Contains(p, "$") {
 		return p, false
 	}
@@ -506,35 +620,6 @@ func shellPath(word, cwd string) (path string, ok bool) {
 		p = filepath.Join(cwd, p)
 	}
 	return p, true
-}
-
-// unquote is a shell word as the shell passes it: quotes removed, backslash escapes resolved. Variables stay as typed.
-func unquote(word string) string {
-	var b strings.Builder
-	for i := 0; i < len(word); i++ {
-		switch c := word[i]; {
-		case c == '\'':
-			j := strings.IndexByte(word[i+1:], '\'')
-			if j < 0 {
-				j = len(word) - i - 1
-			}
-			b.WriteString(word[i+1 : i+1+j])
-			i += j + 1
-		case c == '"':
-			for i++; i < len(word) && word[i] != '"'; i++ {
-				if word[i] == '\\' && i+1 < len(word) {
-					i++
-				}
-				b.WriteByte(word[i])
-			}
-		case c == '\\' && i+1 < len(word):
-			i++
-			b.WriteByte(word[i])
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
 }
 
 // isTrustFile reports whether path is gate.TrustFile(), through symlinks to its folder.
@@ -567,15 +652,18 @@ func isTrustFile(path string) bool {
 func writesTrustFile(c gate.Event) bool {
 	switch c.Tool {
 	case "Bash":
-		moves := changesDir.MatchString(c.Target)
-		for _, w := range writtenPaths(c.Target) {
+		words, moves, parsed := shellWrites(c.Target)
+		if !parsed {
+			// A command the parser can't read: one that names trusted.json is denied, since paws can't tell.
+			return strings.Contains(c.Target, filepath.Base(gate.TrustFile()))
+		}
+		for _, w := range words {
 			path, ok := shellPath(w, c.Cwd)
 			named := filepath.Base(path) == filepath.Base(gate.TrustFile())
 			// Where paws can't be sure of the path, a write to a file named trusted.json may be the list, so it is
 			// denied: a variable it can't expand, or a relative path after the command changes folder (cd ~/.paws &&
 			// echo x > trusted.json).
-			u := unquote(w)
-			relative := !filepath.IsAbs(u) && !strings.HasPrefix(u, "~") && !strings.HasPrefix(u, "$")
+			relative := !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") && !strings.HasPrefix(w, "$")
 			if ok && isTrustFile(path) || named && (!ok || moves && relative) {
 				return true
 			}

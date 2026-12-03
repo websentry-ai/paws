@@ -30,12 +30,9 @@ func init() {
 	}
 }
 
-// Gate is the hook entrypoint for a hook command that names no harness.
-func Gate() int { return GateFor(nil) }
-
-// GateFor is `paws gate [--agent <harness>]`, the hook entrypoint: fail-open by contract — any error or panic
+// Gate is `paws gate [--agent <harness>]`, the hook entrypoint: fail-open by contract — any error or panic
 // prints "{}" and exits 0.
-func GateFor(args []string) (code int) {
+func Gate(args []string) (code int) {
 	wrote := false
 	defer func() {
 		if recover() != nil {

@@ -250,15 +250,6 @@ func saveScanState(st scanState) error {
 	return writeAtomic(filepath.Join(dir, scanStateFile), append(data, '\n'), 0o600)
 }
 
-func loadScanState() scanState {
-	var st scanState
-	if dir := portalDir(); dir != "" {
-		data, _ := os.ReadFile(filepath.Join(dir, scanStateFile))
-		json.Unmarshal(data, &st)
-	}
-	return st
-}
-
 // scanNow is replaceable in tests: the clock the window ends at when no login bounds it.
 var scanNow = time.Now
 

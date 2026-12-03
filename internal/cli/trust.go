@@ -298,26 +298,35 @@ func setTrust(roots []string, on bool) error {
 // holds it for a read and a rename.
 const trustLockStale = 30 * time.Second
 
-// trustLock takes <trust file>.lock, a file only one process can create, waiting up to 5 s for another trust or
-// untrust to finish. (A lock file, not flock: paws builds for Windows too, as the other paws locks do.)
+// trustLock takes <trust file>.lock (see createLock), waiting up to 5 s for another trust or untrust to finish.
 func trustLock(path string) (unlock func(), err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	lock := path + ".lock"
-	for i := 0; i < 100; i++ {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	unlock, ok := createLock(path+".lock", trustLockStale, 100, 50*time.Millisecond)
+	if !ok {
+		return nil, fmt.Errorf("%s is busy: another trust or untrust is running; try again", path)
+	}
+	return unlock, nil
+}
+
+// createLock takes the lock at path by creating the file, which only one process can do. (A lock file, not flock:
+// paws builds for Windows too.) It tries up to tries times, pause apart, and takes over a lock older than stale, left
+// by a run that died. ok is false when another process still holds it.
+func createLock(path string, stale time.Duration, tries int, pause time.Duration) (unlock func(), ok bool) {
+	for i := 0; i < tries; i++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			f.Close()
-			return func() { os.Remove(lock) }, nil
+			return func() { os.Remove(path) }, true
 		}
-		if st, err := os.Stat(lock); err == nil && time.Since(st.ModTime()) > trustLockStale {
-			os.Remove(lock)
+		if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) > stale {
+			os.Remove(path)
 			continue
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(pause)
 	}
-	return nil, fmt.Errorf("%s is busy: another trust or untrust is running; try again", path)
+	return nil, false
 }
 
 // describeRule is what trust shows of one rule, every value printable: a rule's text is the repo's, not paws's.

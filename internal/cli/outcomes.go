@@ -15,18 +15,12 @@ import (
 
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
-	"github.com/websentry-ai/paws/internal/hook"
 	"github.com/websentry-ai/paws/internal/outcome"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
 // outcomeTail bounds how much of the audit log's end the turn grader reads: a turn's records, many times over.
 const outcomeTail = 4 << 20
-
-// gradeTurn grades the turn a Claude Code Stop hook ended (see gradeTurnIn).
-func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
-	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
-}
 
 // gradeTurnIn runs in the Stop hook (async: the agent isn't waiting). For each call a require-skill rule denied in the
 // turn that just ended, it reads what followed in the harness's log of the turn and appends an outcome record: the
@@ -230,8 +224,8 @@ func portalSent(r *rule.Rule, st portalState) bool {
 // gradeLockStale is when a grader's lock is taken over: past the Stop hook's 15 s timeout its holder is gone.
 const gradeLockStale = 16 * time.Second
 
-// lockGrading takes ~/.paws/outcomes.lock by creating it (portable: no flock on Windows), waiting up to 12 s for
-// another grader. ok is false when it couldn't: that turn stays ungraded rather than graded twice.
+// lockGrading takes ~/.paws/outcomes-<session>.lock (see createLock), waiting up to 2 s for another grader of the
+// session. ok is false when it couldn't: that turn stays ungraded rather than graded twice.
 func lockGrading(session string) (unlock func(), ok bool) {
 	dir := gate.UserDir()
 	if dir == "" {
@@ -240,19 +234,7 @@ func lockGrading(session string) (unlock func(), ok bool) {
 	// One lock per session: graders of different sessions never touch the same denies, so they never wait on each
 	// other. A grader takes well under a second, so the wait is short and leaves the Stop hook time to sync.
 	path := filepath.Join(dir, "outcomes-"+lockName(session)+".lock")
-	for i := 0; i < 20; i++ { // up to 2 s
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			f.Close()
-			return func() { os.Remove(path) }, true
-		}
-		if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) > gradeLockStale {
-			os.Remove(path)
-			continue
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return nil, false
+	return createLock(path, gradeLockStale, 20, 100*time.Millisecond)
 }
 
 // lockName keeps a session id's letters, digits and dashes, so it is a safe file name.
@@ -400,8 +382,11 @@ func denyIn(rec auditRecord, since, until time.Time) bool {
 	return err == nil && !ts.Before(since.Truncate(time.Second)) && !ts.After(until)
 }
 
+// gradedMarkTTL is how long a session's graded mark outlives its last graded Stop.
+const gradedMarkTTL = 7 * 24 * time.Hour
+
 // gradedThrough is when this session's last Stop was graded (zero if never); markGraded records it, and drops the
-// marks of sessions idle for a week.
+// marks of sessions idle past gradedMarkTTL.
 func gradedThrough(session string) time.Time {
 	data, err := os.ReadFile(gradedMark(session))
 	if err != nil {
@@ -420,11 +405,10 @@ func markGraded(session string, at time.Time) {
 		return
 	}
 	os.WriteFile(path, []byte(at.UTC().Format(time.RFC3339Nano)), 0o600)
-	if old, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*")); len(old) > 0 {
-		for _, f := range old {
-			if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) > 7*24*time.Hour {
-				os.Remove(f)
-			}
+	old, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*"))
+	for _, f := range old {
+		if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) > gradedMarkTTL {
+			os.Remove(f)
 		}
 	}
 }

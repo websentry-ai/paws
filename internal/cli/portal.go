@@ -286,7 +286,7 @@ func Login(args []string) int {
 	// keeps the old login and gives the new device back.
 	if old != nil && !switched && !sameAccount(old, c.AccountEmail, api) {
 		if !confirmSwitch(in, old, c.AccountEmail, api) {
-			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			logoutDevice(api, c.Token)
 			return 1
 		}
 		switched = true
@@ -331,13 +331,13 @@ func Login(args []string) int {
 			return nil
 		})
 		if asideErr != nil {
-			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			logoutDevice(api, c.Token)
 			fmt.Fprintf(os.Stderr, "paws: couldn't move the old login's portal rules out of %s (%v); kept the old login. Remove that folder's rule files, then run `%s login` again\n", portalDir(), asideErr, cliName)
 			return 1
 		}
 		if err != nil {
 			// The old credentials stay (the write is atomic); give the new device back so it doesn't linger.
-			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			logoutDevice(api, c.Token)
 			fmt.Fprintf(os.Stderr, "paws: saving credentials: %v; kept the old login\n", err)
 			if restoreErr != nil {
 				fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are in %s and couldn't go back (%v); move that folder to %s\n", aside, restoreErr, portalDir())
@@ -364,7 +364,7 @@ func Login(args []string) int {
 			}
 		}
 		if !ok {
-			postJSON(api+"/paws/v1/device/logout", c.Token, map[string]string{})
+			logoutDevice(api, c.Token)
 			return 1
 		}
 	}
@@ -374,15 +374,37 @@ func Login(args []string) int {
 			fmt.Fprintf(os.Stderr, "paws: the old login's portal rules are set aside in %s and couldn't be removed (%v); delete that folder\n", aside, err)
 		}
 	}
-	// Only once the new login is saved: another account's or portal's device is logged out where it lives, as
-	// `paws logout` does; the same account's hands its scan and inventory over to the new device.
+	saved = handOver(path, &c, old, switched, saved)
+	// A handover an earlier login left pending is dropped with the login it belonged to: its device is logged out.
+	if old != nil {
+		logoutPending(old)
+	}
+	whileLoggedIn(&c, func() error {
+		if st := loadPortalState(); st.Revoked {
+			st.Revoked, st.AccountDeleted = false, false
+			return savePortalState(st)
+		}
+		return nil
+	})
+	if c.AccountEmail != "" {
+		fmt.Printf("Logged in as %s.\n", c.AccountEmail)
+	} else {
+		fmt.Println("Logged in.")
+	}
+	return firstSync(&c, saved, scan, days)
+}
+
+// handOver runs once login c is saved over old (saved is credentials.json as login wrote it): another account's or
+// portal's device is logged out where it lives, as `paws logout` does; the same account's hands its scan and
+// inventory over to the new device. It returns credentials.json as this login last wrote it.
+func handOver(path string, c, old *credentials, switched bool, saved credsState) credsState {
 	switch {
 	case switched:
 		retireOld(old)
 	case old != nil:
-		if err := replaceOld(&c, old); err != nil {
+		if err := replaceOld(c, old); err != nil {
 			// Keep the old token for `paws sync` to try again, only in the login this command saved.
-			pending := c
+			pending := *c
 			pending.Replaces = old.Token
 			changed, werr := withCredentials(saved, func() error {
 				if err := writePrivate(path, pending); err != nil {
@@ -404,30 +426,19 @@ func Login(args []string) int {
 			}
 		}
 	}
-	// A handover an earlier login left pending is dropped with the login it belonged to: its device is logged out.
-	if old != nil {
-		logoutPending(old)
-	}
-	whileLoggedIn(&c, func() error {
-		if st := loadPortalState(); st.Revoked {
-			st.Revoked, st.AccountDeleted = false, false
-			return savePortalState(st)
-		}
-		return nil
-	})
-	if c.AccountEmail != "" {
-		fmt.Printf("Logged in as %s.\n", c.AccountEmail)
-	} else {
-		fmt.Println("Logged in.")
-	}
-	// The first sync uploads with this login's token and applies its account's config: only while credentials.json
-	// still holds this login. Another login saved meanwhile (the handover above waits on the network) owns the laptop now.
+	return saved
+}
+
+// firstSync is login's first sync, and the scan --scan asked for. It uploads with this login's token and applies its
+// account's config only while credentials.json still holds this login (saved): another login saved meanwhile (the
+// handover waits on the network) owns the laptop now.
+func firstSync(c *credentials, saved credsState, scan bool, days int) int {
 	if changed, err := withCredentials(saved, func() error { return nil }); changed || err != nil {
 		fmt.Fprintf(os.Stderr, "paws: another paws command changed the login on this laptop meanwhile; skipped the first sync for this one\n")
 		return 1
 	}
 	cwd, _ := os.Getwd()
-	rep, err := syncNow(&c, cwd)
+	rep, err := syncNow(c, cwd)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: first sync failed: %v (run `%s sync` to retry)\n", err, cliName)
 		if scan {
@@ -439,7 +450,7 @@ func Login(args []string) int {
 	if !globallyHooked() {
 		fmt.Printf("Skills you turn on in the portal apply only where paws is registered. To use them in every project: %s init --global\n", cliName)
 	}
-	if scan && runScan(&c, days, false) != 0 {
+	if scan && runScan(c, days, false) != 0 {
 		fmt.Fprintf(os.Stderr, "paws: logged in, but the scan didn't go through (run `%s scan` to retry)\n", cliName)
 	}
 	return 0
@@ -563,8 +574,7 @@ func logoutPendingQuietly(c *credentials) bool {
 	if c.Replaces == "" {
 		return true
 	}
-	status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Replaces, map[string]string{})
-	return err == nil && retired(status)
+	return logoutDevice(c.API, c.Replaces)
 }
 
 // retryReplace is `paws sync`'s one more try at a handover login couldn't finish. Either way the pending token is
@@ -608,8 +618,7 @@ func retryReplace(c *credentials) bool {
 
 // retireOld logs a login this laptop just left out of its portal; if that fails, it says where to remove it.
 func retireOld(old *credentials) {
-	status, _, err := postJSON(strings.TrimSuffix(old.API, "/")+"/paws/v1/device/logout", old.Token, map[string]string{})
-	if err == nil && retired(status) {
+	if logoutDevice(old.API, old.Token) {
 		return
 	}
 	who := "the account"
@@ -738,6 +747,13 @@ func Logout(args []string) int {
 	return logout(false)
 }
 
+// logoutDevice logs the device token names out of portal api (POST /device/logout) and reports whether it is gone
+// (see retired).
+func logoutDevice(api, token string) bool {
+	status, _, err := postJSON(strings.TrimSuffix(api, "/")+"/paws/v1/device/logout", token, map[string]string{})
+	return err == nil && retired(status)
+}
+
 // retired reports whether a device/logout status means nothing is left to retire: success, a login the portal
 // already forgot (401), or a portal from before the endpoint (404).
 func retired(status int) bool {
@@ -765,8 +781,8 @@ func logoutFrom(snap credsState, strict bool) int {
 	// Best effort: the portal retires this laptop's device, so its history scan and laptop slot stop counting.
 	// Offline, or a portal from before this endpoint, logs out locally all the same.
 	if c, err := snap.login(path); err == nil && c != nil && c.Token != "" {
-		status, _, err := postJSON(strings.TrimSuffix(c.API, "/")+"/paws/v1/device/logout", c.Token, map[string]string{})
-		if strict && (err != nil || !retired(status)) {
+		loggedOut := logoutDevice(c.API, c.Token)
+		if strict && !loggedOut {
 			fmt.Fprintln(os.Stderr, "paws: couldn't disconnect this laptop in the portal; kept your login so you can run this again when the portal answers")
 			return 1
 		}

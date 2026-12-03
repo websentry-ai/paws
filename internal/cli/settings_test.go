@@ -567,3 +567,8 @@ func TestWriteSettingsFollowsALinkTheUserNamed(t *testing.T) {
 		t.Errorf("the linked file should hold the hook: %s %v", data, err)
 	}
 }
+
+// ensureHooks is ensureHooksFor Claude Code.
+func ensureHooks(doc settingsDoc, command string, guard bool) (bool, error) {
+	return ensureHooksFor(hook.Claude{}, doc, command, guard)
+}

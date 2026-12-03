@@ -17,8 +17,6 @@ type uninstallFixture struct {
 	logouts              *atomic.Int32
 }
 
-func (f uninstallFixture) path(parts ...string) string { return filepath.Join(parts...) }
-
 func setupUninstall(t *testing.T) uninstallFixture {
 	t.Helper()
 	b := &fakeCatalogBackend{files: map[string][]pushFile{}}
@@ -84,6 +82,7 @@ func kept(t *testing.T, paths ...string) {
 	}
 }
 
+// withStdin makes stdin a pipe holding input.
 func withStdin(t *testing.T, input string) {
 	t.Helper()
 	r, w, err := os.Pipe()

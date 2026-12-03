@@ -31,12 +31,8 @@ func askEnv(t *testing.T, input string, raw bool) (home, repo string) {
 		}
 		return nil, errors.New("not a raw terminal")
 	}
-	r, w, _ := os.Pipe()
-	w.WriteString(input)
-	w.Close()
-	oldStdin := os.Stdin
-	os.Stdin = r
-	t.Cleanup(func() { interactive, makeRaw, os.Stdin = oldInteractive, oldRaw, oldStdin; r.Close() })
+	t.Cleanup(func() { interactive, makeRaw = oldInteractive, oldRaw })
+	withStdin(t, input)
 	return home, repo
 }
 

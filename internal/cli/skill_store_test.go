@@ -73,29 +73,6 @@ func codexDeny(t *testing.T, id, cmd string) string {
 		"tool_input": map[string]any{"command": cmd}})))
 }
 
-// codexReads makes Codex read file in full, as the deny tells it to.
-func codexReads(t *testing.T, id, file string) {
-	t.Helper()
-	read := "cat " + file
-	data, _ := os.ReadFile(file)
-	if r := codexDeny(t, id, read); r != "" {
-		t.Fatalf("the read of %s was gated: %s", file, r)
-	}
-	runGate(t, codexCall("PostToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_use_id": id,
-		"tool_input": map[string]any{"command": read}, "tool_response": string(data)}))
-}
-
-// claudeLoads is a Claude Code transcript where the Skill tool loaded skill.
-func claudeLoads(t *testing.T, skill string) string {
-	t.Helper()
-	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	p := filepath.Join(t.TempDir(), "s.jsonl")
-	writeFile(t, p, `{"type":"user","isSidechain":false,"timestamp":"`+ts+`","message":{"role":"user","content":"open the PR"}}`+"\n"+
-		`{"type":"assistant","isSidechain":false,"timestamp":"`+ts+`","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Skill","input":{"skill":"`+skill+`"}}]}}`+"\n"+
-		`{"type":"user","isSidechain":false,"timestamp":"`+ts+`","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Launching skill"}]},"toolUseResult":{"success":true,"commandName":"`+skill+`"}}`+"\n")
-	return p
-}
-
 // claudeDeny is the reason Claude Code is denied a Bash command with in a session whose log is transcript.
 func claudeDeny(t *testing.T, cmd, transcript string) string {
 	t.Helper()

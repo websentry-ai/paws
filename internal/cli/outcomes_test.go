@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/gate"
+	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -1139,4 +1141,9 @@ func TestSyncBackgroundTurnRunsTheHookRound(t *testing.T) {
 	if srv.count("") != n {
 		t.Errorf("a second round right after: %v", srv.requests)
 	}
+}
+
+// gradeTurn grades the turn a Claude Code Stop hook ended (see gradeTurnIn).
+func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
+	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
 }

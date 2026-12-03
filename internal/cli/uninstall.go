@@ -28,7 +28,7 @@ type removal struct {
 
 type uninstallFlags struct {
 	project, global, keepSkills, yes, hookOnly bool
-	rest                                       []string // flags for the old hook-only uninstall
+	rest                                       []string // flags for the hook-only uninstall
 }
 
 func parseUninstallFlags(args []string) (uninstallFlags, error) {
@@ -60,8 +60,8 @@ func parseUninstallFlags(args []string) (uninstallFlags, error) {
 }
 
 // Uninstall removes everything paws added: `paws uninstall [--project] [--global] [--keep-skills] [--yes]`.
-// It lists what it will remove and asks first. With --hook-only it does what uninstall used to: it removes the
-// hook from one settings.json and nothing else.
+// It lists what it will remove and asks first. With --hook-only it removes the hook from one settings.json and nothing
+// else.
 func Uninstall(args []string) int {
 	f, err := parseUninstallFlags(args)
 	if err != nil {

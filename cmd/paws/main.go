@@ -3,7 +3,9 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/websentry-ai/paws/internal/cli"
 )
@@ -18,8 +20,16 @@ func main() {
 func run(args []string) int {
 	cli.Version = version
 	if len(args) == 0 {
-		usage()
+		usage(os.Stderr)
 		return 2
+	}
+	// `<command> --help` for every command: its usage on stdout, and nothing done. A hook never passes --help to
+	// gate, so `gate --help` from a person prints its usage instead of waiting on stdin.
+	if wantsHelp(args[0], args[1:]) {
+		if help := commandHelp(args[0]); help != "" {
+			fmt.Print(help)
+			return 0
+		}
 	}
 	switch args[0] {
 	case "gate":
@@ -64,17 +74,63 @@ func run(args []string) int {
 		fmt.Println("paws " + version)
 		return 0
 	case "help", "--help", "-h":
-		usage()
+		usage(os.Stdout) // asked for: on stdout, so `help | grep login` and `| less` work
 		return 0
 	default:
 		fmt.Fprintf(os.Stderr, "paws: unknown command %q\n\n", args[0])
-		usage()
+		usage(os.Stderr)
 		return 2
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `paws — Pre-tool Agent Workflow System
+// usage prints the command list to w: stdout when asked for, stderr after a usage error.
+func usage(w io.Writer) {
+	fmt.Fprint(w, usageText)
+}
+
+// commandHelp is one command's lines of usageText ("" for a command it doesn't list): every line that runs it, with
+// the description lines under it.
+func commandHelp(name string) string {
+	var b strings.Builder
+	in := false
+	for _, line := range strings.Split(usageText, "\n") {
+		switch {
+		case strings.HasPrefix(line, "        "):
+			if in {
+				b.WriteString(line + "\n")
+			}
+		case strings.Contains(line, "unbound-paws "+name+" ") || strings.HasSuffix(line, "unbound-paws "+name):
+			in = true
+			b.WriteString(line + "\n")
+		default:
+			in = false
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Usage:\n" + b.String()
+}
+
+// wantsHelp reports whether a command's arguments ask for its help (-h or --help) before `--`, or, for explain,
+// before the command to dry-run (its --tool and --event values skipped).
+func wantsHelp(name string, args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			return false
+		case a == "-h" || a == "--help":
+			return true
+		case name == "explain" && (a == "--tool" || a == "--event"):
+			i++ // the flag's value
+		case name == "explain" && !strings.HasPrefix(a, "-"):
+			return false
+		}
+	}
+	return false
+}
+
+const usageText = `paws — Pre-tool Agent Workflow System
 
 Usage:
   unbound-paws gate [--agent codex]                      Run as an agent hook (reads event JSON on stdin).
@@ -127,5 +183,4 @@ portal, and later commands (add and search too) use the portal you logged in
 to. Not logged in, add and search use the default portal too; they ignore
 $PAWS_PORTAL_API, as login does. An agent's command (CLAUDECODE,
 CODEX_THREAD_ID or CODEX_SANDBOX set) can't log in.
-`)
-}
+`

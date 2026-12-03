@@ -51,7 +51,7 @@ var (
 func checkPortalAPI(api string) (loopback bool, err error) {
 	u, err := url.Parse(api)
 	if err != nil || u.Host == "" {
-		return false, fmt.Errorf("portal address %q is not a URL", api)
+		return false, fmt.Errorf("portal address %q is not a URL with a host, like https://paws-api.example.com", api)
 	}
 	switch host := u.Hostname(); {
 	case u.Scheme == "https":

@@ -1251,9 +1251,8 @@ func (noHistory) CallsBetween(time.Time, time.Time) ([]outcome.Call, error) {
 	return nil, errors.New("unreadable")
 }
 
-// A before check whose earlier calls can't be read isn't graded (it would fail for a call it can't see): the deny stays
-// eligible, and the next Stop that reads them grades it.
-func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
+// A before check whose earlier calls can't be read is unknown, not failed: the block is graded at once without it.
+func TestUnreadableHistoryLeavesTheBeforeCheckOut(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	cwd, _ := os.Getwd()
 	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
@@ -1268,106 +1267,14 @@ func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
 		isErr  bool
 	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
 	in := &hook.Input{SessionID: "sess-nh", TranscriptPath: transcript, CWD: cwd}
-	ev := gate.Event{Session: "sess-nh", Cwd: cwd}
-	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
-	if got := outcomesIn(t, home); len(got) != 0 {
-		t.Fatalf("graded without its history: %v", got)
+	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, gate.Event{Session: "sess-nh", Cwd: cwd}, cwd, time.Now())
+	var got []map[string]any
+	for _, rec := range auditLines(t, home) {
+		if rec["event"] == "outcome" {
+			got = append(got, rec)
+		}
 	}
-	gradeTurn(in, ev, time.Now())
-	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
-		t.Errorf("the next Stop: outcomes %v; want [same_retry rm -rf build]", got)
-	}
-	// A block with no retry grades no before check, so it needs no history: graded at once.
-	stopped := filepath.Join(t.TempDir(), "sess-nh2.jsonl")
-	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh2", "transcript_path": stopped, "cwd": cwd,
-		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
-	denyAt(t, home, start.Add(1100*time.Millisecond))
-	transcriptLines(t, stopped, start, []struct {
-		cmd    string
-		result string
-		isErr  bool
-	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}})
-	in2 := &hook.Input{SessionID: "sess-nh2", TranscriptPath: stopped, CWD: cwd}
-	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in2})}, gate.Event{Session: "sess-nh2", Cwd: cwd}, cwd, time.Now())
-	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "stopped <nil>" {
-		t.Errorf("a stopped block with no history: outcomes %v; want it graded stopped", got)
-	}
-}
-
-// A deny left for the turn after (its own Stop couldn't read the log) whose before check can't read its history either
-// stays eligible past that Stop too, and is graded once the history reads, a turn later.
-func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
-	home := portalEnv(t, http.NotFoundHandler())
-	cwd, _ := os.Getwd()
-	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
-	transcript := filepath.Join(t.TempDir(), "sess-nh3.jsonl")
-	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh3", "transcript_path": transcript, "cwd": cwd,
-		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
-	start := time.Now().Add(-20 * time.Second)
-	denyAt(t, home, start.Add(1100*time.Millisecond))
-	in := &hook.Input{SessionID: "sess-nh3", TranscriptPath: transcript, CWD: cwd}
-	ev := gate.Event{Session: "sess-nh3", Cwd: cwd}
-	gradeTurn(in, ev, time.Now()) // no transcript yet: the deny stays eligible
-	transcriptLines(t, transcript, start, []struct {
-		cmd    string
-		result string
-		isErr  bool
-	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
-	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(10*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
-		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n1","name":"Bash","input":{"command":"pwd"}}]}}`)
-	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
-	if got := outcomesIn(t, home); len(got) != 0 {
-		t.Fatalf("graded without its history: %v", got)
-	}
-	// Another turn starts before the history reads: its Stop reads back two turns to the deny.
-	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(14*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"and then"}}`,
-		`{"type":"assistant","timestamp":"`+start.Add(15*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n2","name":"Bash","input":{"command":"pwd"}}]}}`)
-	gradeTurn(in, ev, time.Now())
-	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
-		t.Errorf("once the history reads: outcomes %v; want [same_retry rm -rf build]", got)
-	}
-}
-
-// failBefore is a TurnLog that can't read any turn before cutoff.
-type failBefore struct {
-	harness.TurnLog
-	cutoff time.Time
-}
-
-func (f failBefore) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
-	if until.Before(f.cutoff) {
-		return nil, time.Time{}, errors.New("unreadable")
-	}
-	return f.TurnLog.TurnCalls(until)
-}
-
-// A Stop that can't read the earlier turn holding an eligible deny leaves it eligible: a later Stop grades it.
-func TestAnUnreadableEarlierTurnKeepsItsDenyEligible(t *testing.T) {
-	home := portalEnv(t, http.NotFoundHandler())
-	cwd, _ := os.Getwd()
-	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
-	transcript := filepath.Join(t.TempDir(), "sess-fb.jsonl")
-	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-fb", "transcript_path": transcript, "cwd": cwd,
-		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
-	start := time.Now().Add(-20 * time.Second)
-	denyAt(t, home, start.Add(1100*time.Millisecond))
-	in := &hook.Input{SessionID: "sess-fb", TranscriptPath: transcript, CWD: cwd}
-	ev := gate.Event{Session: "sess-fb", Cwd: cwd}
-	gradeTurn(in, ev, time.Now()) // no transcript yet: the deny stays eligible
-	transcriptLines(t, transcript, start, []struct {
-		cmd    string
-		result string
-		isErr  bool
-	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"ls build", "a.o", false}, {"rm -rf build", "", false}})
-	next := start.Add(10 * time.Second)
-	appendLines(t, transcript, `{"type":"user","timestamp":"`+next.UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
-		`{"type":"assistant","timestamp":"`+next.Add(time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_f1","name":"Bash","input":{"command":"pwd"}}]}}`)
-	gradeTurnIn(failBefore{hook.Claude{}.Turns(&harness.Hook{Native: in}), next}, ev, cwd, time.Now())
-	if got := outcomesIn(t, home); len(got) != 0 {
-		t.Fatalf("graded from a turn it couldn't read: %v", got)
-	}
-	gradeTurn(in, ev, time.Now())
-	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "fixed rm -rf build" {
-		t.Errorf("once the turn reads: outcomes %v; want [fixed rm -rf build]", got)
+	if len(got) != 1 || got[0]["outcome"] != "same_retry" || len(got[0]["checks"].(map[string]any)) != 0 || got[0]["check_defs"] != nil {
+		t.Errorf("outcomes %v; want same_retry with listed-first left out", got)
 	}
 }

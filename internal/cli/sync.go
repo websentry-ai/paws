@@ -218,6 +218,15 @@ type syncReport struct {
 // machine out (forgetIfRevoked).
 func syncNow(creds *credentials, cwd string) (syncReport, error) {
 	var rep syncReport
+	// One round at a time: a hook's detached round may be uploading right now. Wait for it, then read the cursor it
+	// moved, so its records aren't sent twice.
+	if syncRoundLock() != "" {
+		unlock, ok := waitSyncRound()
+		if !ok {
+			return rep, errors.New("another paws sync is still running; run this again in a moment")
+		}
+		defer unlock()
+	}
 	recs, err := pendingRecords()
 	if err != nil {
 		return rep, err

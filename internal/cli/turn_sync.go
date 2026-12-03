@@ -112,10 +112,6 @@ func syncRound(cwd string, every time.Duration) {
 	}
 }
 
-// syncLockStale is the age past which a round's lock is taken to be left by a round that died: a live
-// round ends within stopHookDeadline.
-const syncLockStale = time.Minute
-
 // syncRoundLock is the background-round lock's path, $PAWS_HOME/sync-round.lock. Not in portal/: everything there is
 // the login's, written under the credentials lock, so login can swap the folder whole (see setPortalAside).
 func syncRoundLock() string {
@@ -126,26 +122,53 @@ func syncRoundLock() string {
 	return filepath.Join(dir, "sync-round.lock")
 }
 
-// lockSyncRound takes the background-round lock (syncRoundLock), or reports false while
-// another process holds it. Without it, rounds in parallel processes (two sessions starting together, a
-// prompt hook beside a session start) could both pass the interval check before either saved its claim,
-// and upload the same records twice.
+// lockSyncRound takes the round lock (syncRoundLock), or reports false while another process holds it. It is a
+// kernel lock on the file, as the credentials lock is: it goes when its process does (a sync stopped with Ctrl-C
+// included), so no lock is ever left behind or taken over as stale. Without it, rounds in parallel processes (two
+// sessions starting together, a prompt hook beside a session start, `paws sync` beside the Stop round) could read the
+// same upload cursor and send the same records twice.
 func lockSyncRound() (unlock func(), ok bool) {
 	path := syncRoundLock()
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return nil, false
 	}
 	for try := 0; try < 2; try++ {
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-			f.Close()
-			return func() { os.Remove(path) }, true
-		}
-		if fi, err := os.Stat(path); err != nil || time.Since(fi.ModTime()) < syncLockStale {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
 			return nil, false
 		}
-		os.Remove(path) // stale: its round died without unlocking
+		if ok, err := tryLockFile(f); err != nil || !ok {
+			f.Close()
+			return nil, false
+		}
+		if lockedPathStill(f, path) {
+			return func() {
+				unlockFile(f)
+				f.Close()
+			}, true
+		}
+		unlockFile(f) // the file was removed (uninstall) between open and lock: lock the one the path names now
+		f.Close()
 	}
 	return nil, false
+}
+
+// syncWait bounds how long `paws sync` (and login's first sync) waits for a hook round in progress: longer than a
+// round's own deadline (stopHookDeadline). Tests shorten it.
+var syncWait = stopHookDeadline + 3*time.Second
+
+// waitSyncRound takes the round lock, waiting up to syncWait for a round that holds it to finish.
+func waitSyncRound() (unlock func(), ok bool) {
+	deadline := time.Now().Add(syncWait)
+	for {
+		if unlock, ok := lockSyncRound(); ok {
+			return unlock, true
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // syncInterval is PAWS_SYNC_INTERVAL (a Go duration), else the default.

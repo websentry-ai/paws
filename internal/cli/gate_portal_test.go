@@ -390,16 +390,21 @@ func TestSessionStartSpawnsABackgroundSync(t *testing.T) {
 	}
 }
 
-// Rounds in parallel processes are serialized by $PAWS_HOME/sync-round.lock: while another round holds
-// it, a round makes no request; a lock its round died holding is taken over once stale.
+// Rounds in parallel processes are serialized by a kernel lock on $PAWS_HOME/sync-round.lock: while another round holds
+// it, a round makes no request; a lock whose holder died is free at once.
 func TestSyncRoundLock(t *testing.T) {
 	home, srv := syncEnv(t)
 	lock := filepath.Join(home, "sync-round.lock")
 	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+	// Another round holds the lock: its own open file, locked.
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := tryLockFile(f); !ok || err != nil {
+		t.Fatalf("couldn't lock: %v %v", ok, err)
 	}
 	syncRound(t.TempDir(), 0)
 	if n := srv.count(""); n != 0 {
@@ -408,17 +413,16 @@ func TestSyncRoundLock(t *testing.T) {
 	if st := loadPortalState(); !st.LastUpload.IsZero() {
 		t.Errorf("a locked-out round claimed the slot: %v", st.LastUpload)
 	}
-
-	old := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(lock, old, old); err != nil {
-		t.Fatal(err)
-	}
+	// Its process dies without unlocking (Ctrl-C, a killed hook): the kernel drops the lock with its file.
+	f.Close()
 	syncRound(t.TempDir(), 0)
 	if srv.count("POST /paws/v1/sync") == 0 {
-		t.Fatalf("a stale lock blocked the round: %v", srv.requests)
+		t.Fatalf("a lock whose holder is gone blocked the round: %v", srv.requests)
 	}
-	if _, err := os.Stat(lock); !os.IsNotExist(err) {
-		t.Error("the round left its lock behind")
+	if unlock, ok := lockSyncRound(); !ok {
+		t.Error("the round kept its lock")
+	} else {
+		unlock()
 	}
 }
 

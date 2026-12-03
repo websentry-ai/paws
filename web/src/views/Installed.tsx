@@ -26,7 +26,7 @@ export function Installed({ load, portal }: { load: Load<InstalledPack[]>; porta
               <h2 className="grow">From the portal</h2>
               <span className="badge">portal</span>
             </div>
-            <p className="desc">Skills turned on in the paws portal. Change them there: a change reaches this machine the next time you send your agent a message, or at once with {run} sync.</p>
+            <p className="desc">Skills turned on in the paws portal. Change them there: paws checks for a change about every 30 seconds when you send your agent a message, and applies it in the background, so it can take a turn to arrive. Run {run} sync to apply it at once.</p>
             <table>
               <thead>
                 <tr>

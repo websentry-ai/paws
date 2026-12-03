@@ -220,9 +220,9 @@ laptop where nobody is using Claude sends nothing.
 Settings come down from the portal: the skills you turn on in the browser
 and the actions each one runs before. Each upload checks for a change, and
 between uploads the same hooks ask for the settings' hash alone at most every
-30 seconds (`PAWS_CHECK_INTERVAL`). A skill you turn on in the browser reaches
-the laptop the next time you send Claude a message, or at once with
-`unbound-paws sync`. paws then writes them as rule files
+30 seconds (`PAWS_CHECK_INTERVAL`). A skill you turn on in the browser usually
+reaches the laptop within a turn of your next message, since the check runs in the
+background, or at once with `unbound-paws sync`. paws then writes them as rule files
 under `~/.paws/portal/`. Each skill installs into `~/.claude/skills` from the
 paws server, pinned to a github.com repo at a commit and refused unless its files
 hash to the config's content hash.

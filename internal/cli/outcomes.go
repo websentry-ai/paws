@@ -98,7 +98,17 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 					mine = append(mine, d)
 				}
 			}
-			gradeCalls(cwd, ev, prev, priorCalls(turns, prevStart), mine, allows, graded)
+			// Graded once more, as the turn before, unless the calls before that turn couldn't be read: then the next
+			// Stop tries again, as a before check graded without them would fail for a call it can't see.
+			read := priorCalls(turns, prevStart)
+			prior := func() ([]outcome.Call, error) {
+				calls, err := read()
+				if err != nil {
+					settle = false
+				}
+				return calls, err
+			}
+			gradeCalls(cwd, ev, prev, prior, mine, allows, graded)
 		}
 	}
 	if len(denies) == 0 {

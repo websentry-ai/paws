@@ -1293,3 +1293,34 @@ func TestUnreadableHistoryLeavesABeforeCheckUngraded(t *testing.T) {
 		t.Errorf("a stopped block with no history: outcomes %v; want it graded stopped", got)
 	}
 }
+
+// A deny left for the turn after (its own Stop couldn't read the log) whose before check can't read its history either
+// stays eligible past that Stop too, and is graded once the history reads.
+func TestUnreadableHistoryKeepsTheTurnBeforeEligible(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	transcript := filepath.Join(t.TempDir(), "sess-nh3.jsonl")
+	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh3", "transcript_path": transcript, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+	start := time.Now().Add(-20 * time.Second)
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	in := &hook.Input{SessionID: "sess-nh3", TranscriptPath: transcript, CWD: cwd}
+	ev := gate.Event{Session: "sess-nh3", Cwd: cwd}
+	gradeTurn(in, ev, time.Now()) // no transcript yet: the deny stays eligible
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -rf build", "", false}})
+	appendLines(t, transcript, `{"type":"user","timestamp":"`+start.Add(10*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"role":"user","content":"next"}}`,
+		`{"type":"assistant","timestamp":"`+start.Add(11*time.Second).UTC().Format(time.RFC3339Nano)+`","message":{"content":[{"type":"tool_use","id":"toolu_n1","name":"Bash","input":{"command":"pwd"}}]}}`)
+	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, ev, cwd, time.Now())
+	if got := outcomesIn(t, home); len(got) != 0 {
+		t.Fatalf("graded without its history: %v", got)
+	}
+	gradeTurn(in, ev, time.Now())
+	if got := outcomesIn(t, home); len(got) != 1 || got[0] != "same_retry rm -rf build" {
+		t.Errorf("once the history reads: outcomes %v; want [same_retry rm -rf build]", got)
+	}
+}

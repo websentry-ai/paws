@@ -34,7 +34,8 @@ class Installer:
         if "\nsnapshot:" in base_cfg or "\ndist:" in base_cfg:
             raise SystemExit(".goreleaser.yaml now sets snapshot: or dist:; update Installer.npm to merge them")
         cfg.write_text(base_cfg + f'\ndist: "{dist}"\nsnapshot:\n  version_template: "{version}"\n')
-        r = sh(["goreleaser", "release", "--snapshot", "--clean", "--config", str(cfg)], REPO, timeout=600)
+        # No OIDC token here for cosign's keyless signing; the release job signs checksums.txt.
+        r = sh(["goreleaser", "release", "--snapshot", "--clean", "--skip=sign", "--config", str(cfg)], REPO, timeout=600)
         if r.returncode != 0:
             raise SystemExit(f"goreleaser snapshot failed:\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
         r = sh(["npm", "pack", "--pack-destination", str(run_dir)], REPO / "npm")

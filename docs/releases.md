@@ -16,7 +16,8 @@ checks only.
 
 GoReleaser builds macOS, Linux, and Windows binaries for x64 and arm64. It
 uploads the archives, two `unbound-paws_*_darwin_*` archives for the Homebrew
-cask, and `checksums.txt` to `v<VERSION>`. The npm wrapper
+cask, `checksums.txt` and its signature (see "Signatures and provenance") to
+`v<VERSION>`. The npm wrapper
 uses that same version and downloads those assets. Stable versions publish
 to `latest`. Prereleases publish to `next`.
 
@@ -107,6 +108,36 @@ unbound-paws version
 codesign -dv --verbose=2 "$(command -v unbound-paws)" 2>&1 | grep Authority   # Developer ID Application: ...
 spctl -a -vvv -t install "$(command -v unbound-paws)"                          # source=Notarized Developer ID
 ```
+
+## Signatures and provenance
+
+The release job signs `checksums.txt` with Sigstore keyless signing. cosign
+gets a short-lived certificate for the job's GitHub OIDC identity
+(`.github/workflows/ci.yml` on `main`) and records the signature in the public
+Rekor log. The release carries the result as `checksums.txt.sigstore.json`.
+There is no signing key to store or leak. The job also creates a GitHub build
+provenance attestation for every archive listed in `checksums.txt`.
+
+`install.sh` checks the signature when `cosign` is on `PATH`, and stops if the
+check fails. Without cosign it checks only the sha256 values, as before.
+Releases up to 0.5.2 carry no signature.
+
+To check a download by hand, put the archive, `checksums.txt` and
+`checksums.txt.sigstore.json` from the same release in one folder:
+
+```bash
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity https://github.com/websentry-ai/paws/.github/workflows/ci.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+sha256sum --ignore-missing -c checksums.txt     # macOS: shasum -a 256 --ignore-missing -c checksums.txt
+gh attestation verify paws_<VERSION>_linux_amd64.tar.gz --repo websentry-ai/paws
+```
+
+The first command proves that this repository's release workflow on `main`
+signed `checksums.txt`. The second proves that the archive matches it. The
+third checks the provenance attestation, which names the workflow run and the
+commit that built the archive.
 
 ## Verify the install
 

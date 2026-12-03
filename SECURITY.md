@@ -14,6 +14,13 @@ Only the latest release gets security fixes. Update the way you installed: run
 `curl -fsSL https://paws.getunbound.ai/install.sh | bash` again, `npm i -g unbound-paws@latest`, or
 `brew upgrade --cask unbound-paws`.
 
+## Verify a release
+
+Release archives are listed in `checksums.txt`, which the release workflow signs with Sigstore keyless signing
+(`checksums.txt.sigstore.json`). Each archive also has a GitHub build provenance attestation. The install script
+checks the signature when `cosign` is installed. To check by hand with `cosign verify-blob` and
+`gh attestation verify`, see [docs/releases.md](docs/releases.md#signatures-and-provenance).
+
 ## Scope
 
 In scope: the `unbound-paws` CLI and hook in this repository, its install script, and its release artifacts.

@@ -130,6 +130,21 @@ func TestWhenNoEditMatching(t *testing.T) {
 	}
 }
 
+// A test edited through a Windows path counts for no-edit-matching like the same path with forward slashes.
+func TestWhenNoEditMatchingWindowsPath(t *testing.T) {
+	r := mustRule(t, "---\nname: tdd\nevent: pre-tool\nmatcher:\n  file_glob: \"src/**\"\nwhen: no-edit-matching:tests/**\naction:\n  type: require-skill\n  skill: s\n---\n")
+	ev := Event{Kind: rule.KindTool, Tool: "Edit", Target: "/r/src/a.go"}
+	ev.Transcript = write(t, lnAssistant)
+	if !Applies(r, ev) {
+		t.Fatal("no test edited yet: the rule applies")
+	}
+	edit := `{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"C:\\r\\tests\\a_test.go"}}]}}`
+	ev.Transcript = write(t, edit, lnEditOK, lnAssistant)
+	if Applies(r, ev) {
+		t.Error("a test under tests\\ was edited: the rule must not apply")
+	}
+}
+
 func TestWhenAgentCount(t *testing.T) {
 	r := mustRule(t, "---\nname: par\nevent: pre-tool\nmatcher:\n  tool: Agent\nwhen: agent-count>1\naction:\n  type: require-skill\n  skill: s\n---\n")
 	ev := Event{Kind: rule.KindTool, Tool: "Agent", Target: "x"}

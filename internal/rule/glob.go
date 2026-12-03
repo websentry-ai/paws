@@ -6,6 +6,16 @@ import (
 	"strings"
 )
 
+// SlashPath is a Windows path (C:\Users\..., \\server\share\...) with forward slashes, as file globs match it;
+// any other path as it is, since a backslash is an ordinary character in a Unix file name.
+func SlashPath(p string) string {
+	if strings.HasPrefix(p, `\\`) || len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+		(p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z') {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return p
+}
+
 // globRegexp compiles a file glob into a regexp over an absolute path.
 //
 //	**       any characters, across directories

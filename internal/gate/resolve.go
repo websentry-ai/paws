@@ -75,10 +75,14 @@ type outcome struct {
 	skill       string // set on a deny that uses the default message: resolve merges these into one
 }
 
-// Decide filters rules to those matching the event and resolves them.
+// Decide filters rules to those matching the event and resolves them. A pack binding with a PortalCopy is left to that
+// copy, unless the copy can't enforce here (its skill isn't installed): then the binding gates as before.
 func Decide(ev Event, rules []*rule.Rule) Decision {
 	var matched []*rule.Rule
 	for _, r := range rules {
+		if r.PortalCopy != nil && !portalSkillMissing(r.PortalCopy, ev) {
+			continue
+		}
 		if Applies(r, ev) {
 			matched = append(matched, r)
 		}

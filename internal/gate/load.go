@@ -90,34 +90,30 @@ func Collect(cwd string) Result {
 		}
 		res.Off[i].Dirs = append(res.Off[i].Dirs, dir)
 	}
-	res.Rules = res.dropShadowed()
+	res.markShadowed()
 	return res
 }
 
-// dropShadowed is the rules without the pack rules the portal config replaces: a pack binding (from UserDir's packs or
-// a trusted repo's .paws/packs) whose skill and name a portal action has too, as its id, with the same event and
-// matcher. Both would deny the same
-// call, and each would grade and upload its own outcome of the one block. The portal's copy stays: it is what the
-// account set, checks and all.
-func (res Result) dropShadowed() []*rule.Rule {
+// markShadowed sets PortalCopy on each pack binding (from UserDir's packs or a trusted repo's .paws/packs) that a portal
+// action replaces: same skill, the binding's name as the action id, same event and matcher. Both would deny the same
+// call, and each would grade and upload its own outcome of the one block, so the gate uses the portal's (what the
+// account set, checks and all) and the binding only when the portal's can't enforce (see Decide). A binding the team
+// widened fires on other calls too, and stays a rule of its own.
+func (res Result) markShadowed() {
 	portal := map[string]*rule.Rule{}
 	for r, from := range res.from {
 		if from == "portal" && r.Action.Type == rule.ActionRequireSkill {
 			portal[r.Action.Skill+"\x00"+r.Name] = r
 		}
 	}
-	if len(portal) == 0 {
-		return res.Rules
-	}
-	return slices.DeleteFunc(res.Rules, func(r *rule.Rule) bool {
-		if res.from[r] != "packs" || r.Name == "" || r.Action.Type != rule.ActionRequireSkill {
-			return false
+	for r, from := range res.from {
+		if from != "packs" || r.Name == "" || r.Action.Type != rule.ActionRequireSkill {
+			continue
 		}
-		// Only the same trigger: a pack binding that fires on other calls (a team widened it, or an older version)
-		// keeps gating those.
-		p := portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]
-		return p != nil && p.Event == r.Event && p.Matcher == r.Matcher
-	})
+		if p := portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]; p != nil && p.Event == r.Event && p.Matcher == r.Matcher {
+			r.PortalCopy = p
+		}
+	}
 }
 
 // PortalRuleName is the file and rule name paws gives a portal action: "<skill>--<action id>", the id cut to file-name

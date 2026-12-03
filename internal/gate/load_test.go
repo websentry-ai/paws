@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/websentry-ai/paws/internal/rule"
 )
 
 func TestPawsDirsStopsAtRepoRoot(t *testing.T) {
@@ -208,9 +210,10 @@ func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
 	}
 }
 
-// A pack binding the portal config also sets (the same skill, and the binding's name as the action id) loads once: the
-// portal's copy. Both would deny the same call, and each would grade the one block. Other bindings stay.
-func TestCollectDropsAPackRuleThePortalSets(t *testing.T) {
+// A pack binding the portal config also sets (the same skill, the binding's name as the action id, the same trigger)
+// gets the portal rule as its PortalCopy: both would deny the same call, and each would grade the one block. Other
+// bindings, a binding with a wider trigger, and the user's own rules get none.
+func TestCollectLinksAPackRuleToItsPortalCopy(t *testing.T) {
 	repo := trustEnv(t)
 	trust(t, repo)
 	user := UserDir()
@@ -225,28 +228,44 @@ func TestCollectDropsAPackRuleThePortalSets(t *testing.T) {
 	mustWrite(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git", "commit.md"), requireRule("git-commit", "git"))
 	// A trusted repo's binding with that name but a wider trigger keeps gating the calls the portal's doesn't.
 	mustWrite(t, filepath.Join(repo, ".paws", "packs", "team", "commit.md"), strings.Replace(requireRule("git-commit", "git"), "event: pre-tool\n", "event: pre-tool\nmatcher:\n  command_regex: 'git (commit|push)'\n", 1))
-	// A rule outside packs with that name is the user's own: kept.
+	// A rule outside packs with that name is the user's own.
 	mustWrite(t, filepath.Join(user, "own.md"), requireRule("git-commit", "git"))
 
-	res := Collect(filepath.Join(repo, "sub"))
-	var got []string
-	for _, r := range res.Rules {
-		rel, _ := filepath.Rel(RealPath(filepath.Dir(repo)), r.SourcePath)
-		if strings.HasPrefix(rel, "..") {
-			rel, _ = filepath.Rel(RealPath(user), r.SourcePath)
+	var linked []string
+	for _, r := range Collect(filepath.Join(repo, "sub")).Rules {
+		if r.PortalCopy != nil {
+			rel, _ := filepath.Rel(RealPath(filepath.Dir(repo)), r.SourcePath)
+			if strings.HasPrefix(rel, "..") {
+				rel, _ = filepath.Rel(RealPath(user), r.SourcePath)
+			}
+			linked = append(linked, filepath.ToSlash(rel)+" -> "+r.PortalCopy.Name)
 		}
-		got = append(got, filepath.ToSlash(rel))
 	}
-	slices.Sort(got)
-	want := []string{"mine.md", "own.md", "packs/git/other.md", "packs/git/push.md", "portal/git--git-commit.md", "repo/.paws/a.md", "repo/.paws/packs/team/commit.md", "repo/sub/.paws/b.md"}
-	if !slices.Equal(got, want) {
-		t.Errorf("rules loaded:\n got %v\nwant %v", got, want)
+	slices.Sort(linked)
+	want := []string{"packs/git/commit.md -> git--git-commit", "repo/.paws/packs/_bindings/source-control/git/commit.md -> git--git-commit"}
+	if !slices.Equal(linked, want) {
+		t.Errorf("linked:\n got %v\nwant %v", linked, want)
 	}
+}
 
-	// Without the portal's action, the pack's bindings all load.
-	os.Remove(filepath.Join(user, "portal", "git--git-commit.md"))
-	if n := len(Collect(filepath.Join(repo, "sub")).Rules); n != 9 {
-		t.Errorf("no portal rule: %d rules, want 9", n)
+// The gate leaves a linked pack binding to its portal copy: one deny, by the portal rule. When the portal rule can't
+// enforce (its skill isn't installed, so it lets calls through), the binding gates as before.
+func TestDecideUsesThePortalCopy(t *testing.T) {
+	dryRun(t)
+	setHome(t, t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	user := UserDir()
+	mustWrite(t, filepath.Join(user, "portal", "git--git-commit.md"), requireRule("git--git-commit", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "commit.md"), requireRule("git-commit", "git"))
+	cwd := t.TempDir()
+	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "git commit -m x", Cwd: cwd}
+	rules := Collect(cwd).Rules
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal skill missing: %v %q; want the pack binding to deny", d.Verdict, d.Reason)
+	}
+	mustWrite(t, filepath.Join(SkillTool.SkillDirs(cwd)[0], "git", "SKILL.md"), "---\nname: git\n---\n")
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git--git-commit)") {
+		t.Errorf("portal skill installed: %v %q; want one deny, by the portal rule", d.Verdict, d.Reason)
 	}
 }
 

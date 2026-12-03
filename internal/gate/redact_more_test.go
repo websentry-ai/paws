@@ -33,6 +33,7 @@ func TestRedactMoreSecrets(t *testing.T) {
 		{"printf into --password-stdin", "printf '%s' 'S3cretDocker' | podman login --password-stdin -u bot quay.io", "S3cretDocker", "quay.io"},
 		{"url password with @", "curl https://admin:p@ssw0rd123@host.example/api", "ssw0rd123", "@host.example/api"},
 		{"url password with /", "git clone https://oauth2:abc/def+ghi@gitlab.com/x.git", "def+ghi", "@gitlab.com/x.git"},
+		{"url password before an IPv6 host", "curl https://alice:S3cretV6@[::1]:8443/", "S3cretV6", "@[::1]:8443/"},
 		{"url password, @ in the path", "curl https://u:S3cretUrl@host.example/a@b", "S3cretUrl", "@host.example/a@b"},
 		{"htpasswd -nb into a file", "htpasswd -nb alice S3cretHt > .htpasswd", "S3cretHt", "> .htpasswd"},
 		{"htpasswd -b, stderr redirected", "htpasswd -b .htpasswd alice S3cretHt 2>/dev/null", "S3cretHt", "2>/dev/null"},

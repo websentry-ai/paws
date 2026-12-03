@@ -454,43 +454,89 @@ func runsPaws(word string) bool {
 	return b == "paws" || b == cliName
 }
 
-// trustFileWrites are the ways a Bash command writes trusted.json: a redirect into it, tee or truncate on it, dd of=
-// it, cp, mv, ln, install or rsync with it as the last word (the destination), and sed or perl -i on it. Reading it
-// (cat, jq, a copy out of it, a redirect of something else) matches none of them.
-var trustFileWrites = []*regexp.Regexp{
-	regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*['"]?[^\s'"|;&<>]*trusted\.json`),
-	regexp.MustCompile(`\b(?:tee|truncate)\b[^|;&\n]*trusted\.json`),
-	regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=['"]?[^\s'"]*trusted\.json`),
-	regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b[^|;&\n]*\s['"]?[^\s'"]*trusted\.json['"]?[ \t]*(?:$|[|;&\n])`),
-	regexp.MustCompile(`\b(?:sed|perl)\b[^|;&\n]*\s-[a-zA-Z]*i[^|;&\n]*trusted\.json`),
+// The ways a Bash command writes a file it names: a redirect into it, tee or truncate on it, sed or perl -i on it, dd
+// of= it, and cp, mv, ln, install or rsync with it as the last word (the destination). Each yields the words that are
+// written to; writesTrustFile resolves them.
+var (
+	writeRedirect = regexp.MustCompile(`(?:&>|\d*>>?|>\|)\s*(['"]?[^\s|;&<>]+)`)
+	writeArgs     = regexp.MustCompile(`\b(tee|truncate|sed|perl)\b([^|;&\n]*)`)
+	writeDD       = regexp.MustCompile(`\bdd\b[^|;&\n]*\sof=(\S+)`)
+	writeLast     = regexp.MustCompile(`\b(?:cp|mv|ln|install|rsync)\b[^|;&\n]*\s(\S+)[ \t]*(?:$|[|;&\n])`)
+	inPlace       = regexp.MustCompile(`(?:^|\s)-[a-zA-Z]*i`)
+)
+
+// writtenPaths are the words a Bash command writes to, as typed.
+func writtenPaths(command string) []string {
+	var out []string
+	for _, m := range writeRedirect.FindAllStringSubmatch(command, -1) {
+		out = append(out, m[1])
+	}
+	for _, m := range writeArgs.FindAllStringSubmatch(command, -1) {
+		if (m[1] == "sed" || m[1] == "perl") && !inPlace.MatchString(m[2]) {
+			continue
+		}
+		out = append(out, strings.Fields(m[2])...)
+	}
+	for _, re := range []*regexp.Regexp{writeDD, writeLast} {
+		for _, m := range re.FindAllStringSubmatch(command, -1) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// shellPath is a written word as a path: quotes gone, ~, $HOME and $PAWS_HOME expanded, relative to cwd. ok is false
+// when another variable is left in it.
+func shellPath(word, cwd string) (path string, ok bool) {
+	p := strings.Trim(word, `'"`)
+	home := os.Getenv("HOME")
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = home + p[1:]
+	}
+	p = strings.NewReplacer("${HOME}", home, "$HOME", home, "${PAWS_HOME}", os.Getenv("PAWS_HOME"), "$PAWS_HOME", os.Getenv("PAWS_HOME")).Replace(p)
+	if strings.Contains(p, "$") {
+		return p, false
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	return p, true
+}
+
+// isTrustFile reports whether path is gate.TrustFile(), through symlinks to its folder.
+func isTrustFile(path string) bool {
+	trusted := gate.TrustFile()
+	if trusted == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
+		return false
+	}
+	dir, want := filepath.Dir(path), filepath.Dir(trusted)
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	if w, err := filepath.EvalSymlinks(want); err == nil {
+		want = w
+	}
+	return filepath.Clean(dir) == filepath.Clean(want)
 }
 
 // writesTrustFile reports whether a call may write the trusted-repos list (gate.TrustFile): the Write, Edit,
 // MultiEdit or NotebookEdit tool on it, or a Bash command that names trusted.json and writes.
 func writesTrustFile(c gate.Event) bool {
-	trusted := gate.TrustFile()
-	if trusted == "" {
-		return false
-	}
 	switch c.Tool {
 	case "Bash":
-		return slices.ContainsFunc(trustFileWrites, func(re *regexp.Regexp) bool { return re.MatchString(c.Target) })
+		for _, w := range writtenPaths(c.Target) {
+			path, ok := shellPath(w, c.Cwd)
+			// A variable paws can't expand: a write to a file named trusted.json may be the list, so it is denied.
+			if ok && isTrustFile(path) || !ok && filepath.Base(path) == filepath.Base(gate.TrustFile()) {
+				return true
+			}
+		}
 	case "Write", "Edit", "MultiEdit", "NotebookEdit":
 		path := c.Target
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(c.Cwd, path)
 		}
-		if !strings.EqualFold(filepath.Base(path), filepath.Base(trusted)) {
-			return false
-		}
-		dir, want := filepath.Dir(path), filepath.Dir(trusted)
-		if d, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = d
-		}
-		if w, err := filepath.EvalSymlinks(want); err == nil {
-			want = w
-		}
-		return filepath.Clean(dir) == filepath.Clean(want)
+		return isTrustFile(path)
 	}
 	return false
 }

@@ -725,7 +725,11 @@ func TestSkillEditedDuringItsDownloadIsKeptAndNotCopied(t *testing.T) {
 	origFiles := pack.SkillFiles
 	t.Cleanup(func() { pack.SkillFiles = origFiles })
 	useSkillFiles("http://portal.test")
-	if _, err := pack.InstallSkillByHash(context.Background(), a, "git", "catalog:git", h1); err != nil {
+	f, _, err := pack.FetchSkillByHash(context.Background(), a, "git", "catalog:git", h1)
+	if err != nil || f == nil {
+		t.Fatalf("fetch v1: %v", err)
+	}
+	if _, err := f.Install(); err != nil {
 		t.Fatal(err)
 	}
 	path = filepath.Join(a, "git", "SKILL.md")

@@ -94,9 +94,8 @@ func isRegular(fsys fs.FS, name string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// CatalogDir and PacksDir locate the two trees under a directory root.
+// CatalogDir is the catalog tree under a directory root.
 func CatalogDir(root string) string { return filepath.Join(root, "catalog") }
-func PacksDir(root string) string   { return filepath.Join(root, "packs") }
 
 // Load parses every binding and pack under a directory root.
 func Load(root string) (*Catalog, []Problem) { return LoadFS(os.DirFS(root), root) }

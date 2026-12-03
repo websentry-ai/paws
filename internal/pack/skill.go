@@ -410,17 +410,6 @@ func fetchSkill(ctx context.Context, want string) (fsys fs.FS, ok bool, err erro
 	return fsys, got == want, nil
 }
 
-// InstallSkillByHash installs skill name with the files that hash to want, recording source (repo@ref, or
-// catalog:<name>) in its marker. Same rules as `paws add`: a user's own or edited copy is kept, and a paws copy
-// already at this source and hash is not fetched again.
-func InstallSkillByHash(ctx context.Context, skillsDir, name, source, want string) (string, error) {
-	f, outcome, err := FetchSkillByHash(ctx, skillsDir, name, source, want)
-	if err != nil || f == nil {
-		return outcome, err
-	}
-	return f.Install()
-}
-
 // FetchedSkill is a skill FetchSkillByHash downloaded and checked; nothing is written until Install.
 type FetchedSkill struct {
 	fsys            fs.FS
@@ -429,7 +418,7 @@ type FetchedSkill struct {
 }
 
 // Install writes the fetched skill into its skills directory. A copy the user made their own or edited since the fetch
-// checked is left as it is: BundledKept, as InstallSkillByHash says for one it finds before fetching.
+// checked is left as it is: BundledKept, as FetchSkillByHash says for one it finds before fetching.
 func (f *FetchedSkill) Install() (string, error) {
 	installed, err := installSkill(f.fsys, f.skillsDir, f.name, f.m)
 	switch {
@@ -441,9 +430,11 @@ func (f *FetchedSkill) Install() (string, error) {
 	return BundledInstalled, nil
 }
 
-// FetchSkillByHash is InstallSkillByHash up to the write: its checks and the download, so a caller can check that the
-// install is still wanted before it writes anything. With nothing to install (a kept or current copy, a mismatch) it
-// returns nil and that outcome.
+// FetchSkillByHash downloads skill name with the files that hash to want, to install with source (repo@ref, or
+// catalog:<name>) in its marker; nothing is written until Install, so a caller can check that the install is still
+// wanted first. Same rules as `paws add`: a user's own or edited copy is kept, and a paws copy already at this source
+// and hash is not fetched again. With nothing to install (a kept or current copy, a mismatch) it returns nil and that
+// outcome.
 func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string) (*FetchedSkill, string, error) {
 	if !catalog.ValidSkillName(name) {
 		return nil, "", fmt.Errorf("invalid skill name %q", name)
@@ -498,13 +489,3 @@ func PawsSkills(skillsDir string) []PawsSkill {
 // RemoveBundledSkill removes a bundled skill paws installed and nobody edited; it reports
 // whether it did.
 func RemoveBundledSkill(skillsDir, name string) (bool, error) { return removeSkill(skillsDir, name) }
-
-func installedHash(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, markerFile))
-	if err != nil {
-		return ""
-	}
-	var m marker
-	json.Unmarshal(data, &m)
-	return m.Installed
-}

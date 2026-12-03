@@ -96,18 +96,16 @@ type skillResult struct {
 	Success     bool   `json:"success"`
 }
 
-// SkillLoaded reports whether skill was invoked successfully within the last `window`
+// skillLoaded reports whether skill was invoked successfully within the last `window`
 // turns of the transcript at path: with the Skill tool, or by reading its SKILL.md (see
-// SkillRead) with a result that isn't an error. A turn is one message the user typed and
-// everything the agent did to answer it, however many tool calls that took.
+// PastSkillRead) with a result that isn't an error. cwd is the session's, for a relative SKILL.md
+// read in a record that names none. A turn is one message the user typed and everything the agent
+// did to answer it, however many tool calls that took.
 //
 // False is the answer for every uncertain case — no transcript, unreadable file,
 // window exhausted, or a context compaction between the load and now — because
 // the caller gates on false. A compaction ends the search: the skill's text was
 // dropped from the agent's context, so the load no longer means it has the guidance.
-func SkillLoaded(path, skill string, window int) bool { return skillLoaded(path, skill, window, "") }
-
-// skillLoaded is SkillLoaded with the session's cwd, for a relative SKILL.md read in a record that names none.
 func skillLoaded(path, skill string, window int, cwd string) bool {
 	if skill == "" {
 		return false
@@ -306,6 +304,9 @@ var hookDenyPrefix = regexp.MustCompile(`^Error: PreToolUse:\S+ hook error: `)
 // blobDenyPrefix is the same deny as a request blob records it: the tool_result content,
 // without the "Error: " that toolUseResult adds.
 var blobDenyPrefix = regexp.MustCompile(`^PreToolUse:\S+ hook error: `)
+
+// IsHookDeny reports whether s, a tool_result's content, opens with a PreToolUse hook's deny (blobDenyPrefix).
+func IsHookDeny(s string) bool { return blobDenyPrefix.MatchString(s) }
 
 // DenyDelivered reports whether a paws deny whose reason starts with marker reached the
 // agent within the last `window` turns.

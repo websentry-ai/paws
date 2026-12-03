@@ -195,19 +195,13 @@ var SkillRoots = func(cwd string) (dirs, trees []string) {
 	return dirs, []string{filepath.Join(filepath.Dir(dirs[0]), "plugins")}
 }
 
-// SkillRead names the skill a call loads by reading its SKILL.md: the Read tool on <dir>/skills/<skill>/SKILL.md,
-// or a Bash line that does nothing but print that file (see rule.PlainRead). The file must exist and sit under one
-// of the SkillRoots, so a SKILL.md the agent wrote somewhere else loads nothing. A relative path is taken from cwd,
-// or from the hook's own working directory (the session's) when the record names none. "" for any other call.
-// Such a read is never gated, whatever part of the file it prints; the skill counts as loaded once successful
-// reads cover the whole file (Covered).
-func SkillRead(tool, target, cwd string) string {
-	r, _ := ReadOf(tool, target, nil, cwd, true)
-	return r.Skill
-}
-
-// PastSkillRead is SkillRead for a call already made: the file may be gone since, and the read still put the skill
-// in the agent's context.
+// PastSkillRead names the skill a call already made loaded by reading its SKILL.md: the Read tool on
+// <dir>/skills/<skill>/SKILL.md, or a Bash line that does nothing but print that file (see rule.PlainReads). The file
+// must sit under one of the SkillRoots, so a SKILL.md the agent wrote somewhere else loads nothing; it may be gone
+// since, and the read still put the skill in the agent's context. A relative path is taken from cwd, or from the
+// hook's own working directory (the session's) when the record names none. "" for any other call. Such a read is
+// never gated, whatever part of the file it prints; the skill counts as loaded once successful reads cover the whole
+// file (Covered).
 func PastSkillRead(tool, target, cwd string) string {
 	r, _ := ReadOf(tool, target, nil, cwd, false)
 	return r.Skill
@@ -251,7 +245,7 @@ func ShownLines(output string) (cut bool, shown int) {
 // readLimit is how many lines Claude Code's Read prints when the call sets no limit.
 const readLimit = 2000
 
-// ReadOf is the SKILL.md read a call makes (see SkillRead), with the lines it prints: a Read's offset and limit from
+// ReadOf is the SKILL.md read a call makes (see PastSkillRead), with the lines it prints: a Read's offset and limit from
 // input, a Bash reader's range. With exists false the file may be gone since. A read of several SKILL.md files is
 // its first; ReadsOf has them all.
 func ReadOf(tool, target string, input map[string]any, cwd string, exists bool) (FileRead, bool) {

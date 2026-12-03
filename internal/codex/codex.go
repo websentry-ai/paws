@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/history"
+	"github.com/websentry-ai/paws/internal/outcome"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
@@ -213,7 +213,7 @@ func canonical(in *Input) []call {
 		return []call{{tool: "Agent", target: prompt, text: prompt, input: map[string]any{"prompt": prompt}}}
 	case strings.HasPrefix(in.ToolName, "mcp__"):
 		b, _ := json.Marshal(ti)
-		return []call{{tool: in.ToolName, target: string(b), text: strings.Join(stringsIn(ti), "\n"), input: ti}}
+		return []call{{tool: in.ToolName, target: string(b), text: outcome.InputText(ti), input: ti}}
 	}
 	return []call{{tool: in.ToolName, target: in.ToolName, text: in.ToolName, input: ti}}
 }
@@ -465,32 +465,6 @@ func patchCalls(patch, cwd string) []call {
 	return calls
 }
 
-// stringsIn is every string value in v, keys in order, depth first: an MCP call's text, as expect checks see it.
-func stringsIn(v any) []string {
-	switch x := v.(type) {
-	case string:
-		return []string{x}
-	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var out []string
-		for _, k := range keys {
-			out = append(out, stringsIn(x[k])...)
-		}
-		return out
-	case []any:
-		var out []string
-		for _, e := range x {
-			out = append(out, stringsIn(e)...)
-		}
-		return out
-	}
-	return nil
-}
-
 type output struct {
 	SystemMessage  string          `json:"systemMessage,omitempty"`
 	SpecificOutput *specificOutput `json:"hookSpecificOutput,omitempty"`
@@ -711,11 +685,11 @@ func (Adapter) Events() []string {
 	return []string{"PreToolUse", "SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "PostCompact"}
 }
 
-// Entry is a hooks.json entry: an explicit 15 s timeout (Codex's default is 600 s), async where nothing waits on the
+// Entry is a hooks.json entry: an explicit timeout, harness.HookTimeout (Codex's default is 600 s), async where nothing waits on the
 // answer, and matcher * on tool events. PostToolUse and PostCompact are not async: the ledger must hold a call's
 // result, or a compaction, before the next call is gated.
 func (Adapter) Entry(event, command string) map[string]any {
-	h := map[string]any{"type": "command", "command": command, "timeout": 15}
+	h := map[string]any{"type": "command", "command": command, "timeout": harness.HookTimeout}
 	switch event {
 	case "UserPromptSubmit", "Stop":
 		h["async"] = true

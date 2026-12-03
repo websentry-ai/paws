@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-	"unicode/utf8"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -86,11 +85,7 @@ func capTarget(s string) string {
 	if len(s) <= maxTarget {
 		return s
 	}
-	cut := maxTarget
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…[truncated]"
+	return cutUTF8(s, maxTarget) + "…[truncated]"
 }
 
 // AuditSchema versions the record shape: v2 adds turn_end, tool_result and skill_invoked.

@@ -12,6 +12,9 @@ import (
 	"github.com/websentry-ai/paws/internal/outcome"
 )
 
+// HookTimeout is the timeout, in seconds, on every hook entry paws registers.
+const HookTimeout = 15
+
 // Adapter is one harness.
 type Adapter interface {
 	gate.Harness // where its skills live, and how a deny tells its agent to load one

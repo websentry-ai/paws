@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -152,11 +151,7 @@ func capText(s string) string {
 	if len(s) <= maxHookText {
 		return s
 	}
-	cut := maxHookText
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "\n[paws: truncated; run `unbound-paws explain` for the full text]"
+	return cutUTF8(s, maxHookText) + "\n[paws: truncated; run `unbound-paws explain` for the full text]"
 }
 
 // evaluate resolves a matched rule to an outcome.

@@ -2,7 +2,6 @@ package gate
 
 import (
 	"regexp"
-	"unicode/utf8"
 )
 
 // A value as a shell command spells it: one shell word, so quoted parts it runs into (abc"def ghi") belong to it and a
@@ -129,13 +128,7 @@ const maxRedact = 4 * maxTarget
 // redact masks values matched by redactPatterns, then by the gitleaks rules, keeping the flag/key name visible so
 // the log stays readable: only the value is replaced. Text past maxRedact bytes is dropped.
 func redact(s string) string {
-	if len(s) > maxRedact {
-		cut := maxRedact
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut]
-	}
+	s = cutUTF8(s, maxRedact)
 	for _, p := range redactPatterns {
 		s = p.re.ReplaceAllString(s, p.repl)
 	}

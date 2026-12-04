@@ -136,7 +136,12 @@ exit /b %ERRORLEVEL%
       # The sha256 check below only proves the zip matches checksums.txt from the same place. With cosign installed,
       # also check that checksums.txt was signed by this repo's release workflow on main (docs/releases.md). Releases
       # after 0.5.2 ship the signature, so from GitHub it must be there; a mirror may not carry it.
-      if (Get-Command cosign -ErrorAction SilentlyContinue) {
+      # An elevated (administrator) shell runs nothing from a folder the user's own programs can write: not cosign from
+      # PATH, and not the binaries below.
+      $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if ($admin -and (Get-Command cosign -ErrorAction SilentlyContinue)) {
+        Write-Host 'Skipped the Sigstore check in an elevated shell, which must not run cosign from PATH; checking the sha256 only.'
+      } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
         $bundle = 'checksums.txt.sigstore.json'
         $signed = $true
         try { Invoke-WebRequest -UseBasicParsing -UserAgent 'unbound-paws-installer' -Uri "$base/$bundle" -OutFile "$tmp\$bundle" } catch { $signed = $false }
@@ -189,7 +194,6 @@ exit /b %ERRORLEVEL%
       $copy = Join-Path $pawsHome 'bin\paws.exe'
       $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
       if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         if ($admin) {
           Write-Host "Left the hook's copy at $copy alone in an elevated shell; run the installer again in a normal one."
         } else {
@@ -245,7 +249,9 @@ exit /b %ERRORLEVEL%
     Write-Host '  unbound-paws init --global   # every project'
     Write-Host '  unbound-paws init            # just this repo'
   } catch {
-    $host.UI.WriteErrorLine("unbound-paws install: $($_.Exception.Message)")
+    # Write-Host, like every other message here: it reaches the console, and a `*>` redirect, which the host's own
+    # error line would skip.
+    Write-Host "unbound-paws install: $($_.Exception.Message)" -ForegroundColor Red
     # install.cmd and install.sh run this in a PowerShell of its own, which exits non-zero so `&&` after it stops.
     # Under `irm | iex` it runs in your session, which must stay open.
     if ($env:PAWS_INSTALL_EXIT) { exit 1 }

@@ -18,7 +18,7 @@ const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+
 	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["'{]?|(?i:iex|invoke-expression)(\s+-(?i:command))?\s+["']?|` +
 	`(["']([^"'\n]*[\\/])?(?i:cmd(\.exe)?)["']|(\S*[\\/])?(?i:cmd(\.exe)?))\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
-const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+["']?--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|[^\s'"]+))?["']?|\s+--%)*` // quoted options: & git '--no-pager' push; --%: PowerShell's stop-parsing token
+const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+-[Cc]("[^"\n]*"|'[^'\n]*')|\s+["']?--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|[^\s'"]+))?["']?|\s+--%)*` // quoted options: & git '--no-pager' push; --%: PowerShell's stop-parsing token
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
@@ -57,11 +57,12 @@ var (
 // psStart opens what PowerShell runs as commands of their own, which the Bash parser can't read:
 //   - a block: the { of an if, elseif, foreach, for, while, switch, else, try, catch, finally or do, of a script block
 //     that ForEach-Object (%), Where-Object (?), Invoke-Command, Start-Job or Start-ThreadJob runs (parameters and
-//     their values may come first), of one run by & or . on its own, or of one kept in a variable ($sb = { git push }).
+//     their values may come first), a later script-block parameter of the same call (-Process { }), one run by & or .
+//     on its own, or one kept in a variable ($sb = { git push }).
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
-	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
+	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|-\w+|[%?&.])\s*\{|` +
 	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after

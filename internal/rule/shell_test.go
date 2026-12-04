@@ -139,6 +139,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`& git "--no-pager" "commit" -m x`, true, false},
 		{`function p($x) { Write-Output ready; git push }; Write-Output "$(p 1)"`, false, true}, // a call inside "$( )"
 		{`function p($x) { Write-Output ready; git push }; Write-Output "p 1"`, false, false},
+		{`& git -C"C:\repo one" push`, false, true}, // an attached quoted value
+		{`& git -C'C:\repo' commit -m x`, true, false},
+		{`1 | ForEach-Object -Begin { Write-Output ready } -Process { git push }`, false, true}, // a later script block
+		{`1 | % -Begin { x } -End { git commit -m x }`, true, false},
+		{`Write-Output -InputObject { git push }`, false, false},                        // a script block as a value
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},

@@ -124,6 +124,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`git --% commit -m x`, true, false},
 		{`function outer { function inner { git push }; inner }; outer`, false, true}, // a nested function a called one calls
 		{`function outer { function inner { git push } }; outer`, false, false},
+		{`& git 'push'`, false, true}, // a quoted subcommand
+		{`& git "commit" -m x`, true, false},
+		{`git log 'push'`, false, false},
+		{`1 | foreach { git push }`, false, true}, // the foreach alias
+		{`$a | where { git commit -m x }`, true, false},
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},

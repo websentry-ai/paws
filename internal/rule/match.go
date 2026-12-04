@@ -48,8 +48,8 @@ func gitProcLate(sub string) string {
 }
 
 var (
-	gitCommitRe     = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe       = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe     = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+["']?commit(-tree)?` + gitEnd) // & git 'commit'
+	gitPushRe       = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+["']?push` + gitEnd)
 	gitCommitProcRe = regexp.MustCompile(gitProc + `commit(-tree)?` + gitEnd + `|` + gitProcLate(`commit(-tree)?`))
 	gitPushProcRe   = regexp.MustCompile(gitProc + `push` + gitEnd + `|` + gitProcLate(`push`))
 )
@@ -61,7 +61,7 @@ var (
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
-	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
+	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
 	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after

@@ -109,6 +109,13 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`& Start-Process -ArgumentList 'push' -FilePath git`, false, true}, // arguments before the program
 		{`Start-Process -ArgumentList 'commit','-m','push' -FilePath git.exe -Wait`, true, false},
 		{`Start-Process -ArgumentList 'push' -FilePath notepad`, false, false},
+		{`switch (1) { 1 { git push } }`, false, true}, // a switch arm
+		{`switch ($x) { "a" { Write-Output a } default { git commit -m x } }`, true, false},
+		{`function outer($x) { inner $x }; function inner($x) { git push }; outer 1`, false, true}, // a call from a called function
+		{`function a { b }; function b { if ($x) { git push } }`, false, false},                    // none of them called
+		{`<# note #> git push`, false, true},                                                       // a comment before git
+		{`git <# x #> push`, false, true},
+		{`Write-Output "<# x #> git push"`, false, false},
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},
@@ -284,6 +291,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		if caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule matched quoted text in %q", line)
 		}
+	}
+	if !caret.Matches("Bash", "if ($ok) { & npm install posthog-js }") {
+		t.Error("a ^ rule sees what & runs in a block")
 	}
 	if caret.Matches("Bash", "if ($ok) { Write-Output { npm install posthog-js } }") {
 		t.Error("a script block passed as a value doesn't run")

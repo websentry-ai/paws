@@ -84,13 +84,14 @@ func psTexts(line string, depth int) []string {
 	if brace {
 		bodies, called = funcBodies(u)
 	}
+	inBody, inParen := &cursor{ranges: bodies}, &cursor{ranges: bodies}
 	var found [][]int
 	if brace || hasScriptWord(u) {
 		found = psStart.FindAllStringIndex(u, -1)
 	}
 	var starts [][]int
 	for _, m := range found {
-		if inside(m[0], bodies) {
+		if inBody.at(m[0]) {
 			continue // a function's body runs where it is called, not where it is defined
 		}
 		before := strings.TrimRight(u[:m[0]], " \t")
@@ -117,12 +118,25 @@ func psTexts(line string, depth int) []string {
 			out = append(out, psTexts(t, depth+1)...)
 		}
 		out = append(out, strings.TrimLeft(t, " \t\r\n"))
+		if strings.HasPrefix(strings.ToLower(u[m[0]:m[1]]), "switch") {
+			// A switch's arms are blocks of their own: switch ($x) { 1 { git push } }.
+			tu := u[m[1]:end]
+			for i := 0; i < len(tu); i++ {
+				if tu[i] == '{' {
+					j := strings.IndexByte(tu[i+1:], '{')
+					if j < 0 {
+						j = len(tu) - i - 1
+					}
+					out = append(out, strings.TrimLeft(t[i+1:i+1+j], " \t\r\n"))
+				}
+			}
+		}
 	}
 	// A ( that starts a group runs what is in it: a condition (if (git push) { }) or an argument
 	// (Write-Output (git push)). Not one after a word, $, @ or ] (gitStart has those), nor one in quotes.
 	var parens []int
 	for i := 0; i < len(u); i++ {
-		if u[i] == '(' && !inside(i, bodies) && (i == 0 || strings.IndexByte(" \t\n;&|{}(=,!", u[i-1]) >= 0) {
+		if u[i] == '(' && !inParen.at(i) && (i == 0 || strings.IndexByte(" \t\n;&|{}(=,!", u[i-1]) >= 0) {
 			parens = append(parens, i)
 		}
 	}
@@ -139,6 +153,44 @@ func psTexts(line string, depth int) []string {
 	return out
 }
 
+// noComments is line with its # and <# #> comments (see unquoted) blanked whole, so a command after or around one
+// starts where the regexes look for it.
+func noComments(line string) string {
+	if !strings.Contains(line, "#") {
+		return line
+	}
+	b := []byte(line)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case q == '#':
+			if c == '\n' {
+				q = 0
+			} else {
+				b[i] = ' '
+			}
+		case q == '<':
+			b[i] = ' '
+			if c == '#' && i+1 < len(b) && b[i+1] == '>' {
+				q, b[i+1] = 0, ' '
+				i++
+			}
+		case c == '`' && q != '\'':
+			i++
+		case q == 0 && c == '<' && i+1 < len(b) && b[i+1] == '#':
+			q, b[i], b[i+1] = '<', ' ', ' '
+			i++
+		case q == 0 && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", b[i-1]) >= 0):
+			q, b[i] = '#', ' '
+		case q == 0 && (c == '\'' || c == '"'):
+			q = c
+		case q == c:
+			q = 0
+		}
+	}
+	return string(b)
+}
+
 // heredoc is a Bash heredoc operator (<<EOF, <<-'EOF', <<"EOF"), not a here-string (<<<).
 var heredoc = regexp.MustCompile(`(^|[^<])<<-?\s*(['"]?)([A-Za-z_]\w*)(['"]?)`)
 
@@ -153,7 +205,7 @@ func noHeredocs(line string) string {
 	var dropped [][2]int
 	last := 0 // where the last body dropped ends
 	for _, m := range heredoc.FindAllStringSubmatchIndex(u, -1) {
-		if inside(m[0], dropped) {
+		if len(dropped) > 0 && inside(m[0], dropped[len(dropped)-1:]) {
 			continue // in a body already dropped
 		}
 		p := max(m[1], last)
@@ -203,6 +255,50 @@ func hasScriptWord(u string) bool {
 	return false
 }
 
+// commandWords adds to words each word of seg (unquoted, from one line) that starts a command, in lower case, and each
+// quoted name after & or . (& 'p'). seg is changed: its strings are blanked.
+func commandWords(seg []byte, words map[string]bool) {
+	var q byte
+	from := 0
+	for i, c := range seg {
+		switch {
+		case q == 0 && (c == '\'' || c == '"'):
+			q, from = c, i+1
+		case q != 0 && c == q:
+			q = 0
+			if p := prevByte(seg, from-1); p == '&' || p == '.' {
+				words[strings.ToLower(string(seg[from:i]))] = true
+			}
+			for k := from - 1; k <= i; k++ {
+				seg[k] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(seg); i++ {
+		if !isWordByte(seg[i]) || i > 0 && isWordByte(seg[i-1]) {
+			continue
+		}
+		if p := prevByte(seg, i); p != 0 && strings.IndexByte(";&|\n{(.=", p) < 0 {
+			continue // an argument, not a command
+		}
+		j := i
+		for j < len(seg) && isWordByte(seg[j]) {
+			j++
+		}
+		words[strings.ToLower(string(seg[i:j]))] = true
+	}
+}
+
+// prevByte is the last byte of b before i that isn't a space or a tab, or 0.
+func prevByte(b []byte, i int) byte {
+	for i--; i >= 0; i-- {
+		if b[i] != ' ' && b[i] != '\t' {
+			return b[i]
+		}
+	}
+	return 0
+}
+
 func isWordByte(c byte) bool {
 	return isLetter(c) || c >= '0' && c <= '9' || c == '_' || c == '.' || c == ':' || c == '-'
 }
@@ -211,7 +307,15 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 
 // psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
 // outside quotes: Write-Output 'a; npm install x' is one command.
-func psCommands(text string) []string { return splitOutsideQuotes(text, psSplit) }
+func psCommands(text string) []string {
+	parts := splitOutsideQuotes(text, psSplit)
+	for _, p := range parts {
+		if rest, ok := strings.CutPrefix(p, "& "); ok { // the call operator runs what follows it
+			parts = append(parts, strings.TrimSpace(rest))
+		}
+	}
+	return parts
+}
 
 // splitOutsideQuotes is text cut at each match of sep outside quotes (see unquoted), each part trimmed, empty ones
 // dropped.
@@ -246,7 +350,7 @@ func funcBodies(u string) (idle, called [][2]int) {
 	var defs []def
 	var all [][2]int
 	for _, m := range funcStart.FindAllStringSubmatchIndex(u, -1) {
-		if inside(m[0], all) {
+		if len(all) > 0 && inside(m[0], all[len(all)-1:]) { // matches come in order: only the last body can hold it
 			continue // a function defined inside another one's body
 		}
 		end, depth := len(u), 0
@@ -273,52 +377,47 @@ func funcBodies(u string) (idle, called [][2]int) {
 	if len(defs) == 0 {
 		return nil, nil
 	}
-	rest := []byte(u) // the line without its definitions or strings: where a call would be
+	rest := []byte(u) // the line without its definitions: where a call would be
 	for _, d := range defs {
 		for i := d.start; i < d.end && i < len(rest); i++ {
 			rest[i] = ' '
 		}
 	}
 	words := map[string]bool{} // each word that starts a command, in lower case (PowerShell ignores case)
-	var q byte
-	from := 0
-	for i, c := range rest {
-		switch {
-		case q == 0 && (c == '\'' || c == '"'):
-			q, from, rest[i] = c, i+1, ' '
-		case q != 0:
-			if c == q {
-				q = 0
-				// & 'p' and . "p" call the function by a quoted name.
-				if before := strings.TrimRight(string(rest[:from-1]), " \t"); before != "" && strings.IndexByte("&.", before[len(before)-1]) >= 0 {
-					words[strings.ToLower(u[from:i])] = true
-				}
+	commandWords(rest, words)
+	// A called function's body runs, and so do the functions it calls (cycles stop at a body already read).
+	read := make([]bool, len(defs))
+	for more := true; more; {
+		more = false
+		for k, d := range defs {
+			if !read[k] && words[strings.ToLower(d.name)] {
+				read[k], more = true, true
+				commandWords([]byte(u[d.body[0]+1:d.body[1]]), words)
 			}
-			rest[i] = ' '
 		}
 	}
-	for i := 0; i < len(rest); i++ {
-		if !isWordByte(rest[i]) || i > 0 && isWordByte(rest[i-1]) {
-			continue
-		}
-		before := strings.TrimRight(string(rest[:i]), " \t")
-		if before != "" && strings.IndexByte(";&|\n{(.=", before[len(before)-1]) < 0 {
-			continue // an argument, not a command
-		}
-		j := i
-		for j < len(rest) && isWordByte(rest[j]) {
-			j++
-		}
-		words[strings.ToLower(string(rest[i:j]))] = true
-	}
-	for _, d := range defs {
-		if words[strings.ToLower(d.name)] {
+	for k, d := range defs {
+		if read[k] {
 			called = append(called, d.body)
 		} else {
 			idle = append(idle, d.body)
 		}
 	}
 	return idle, called
+}
+
+// cursor answers inside(i, ranges) for ranges sorted and apart, asked with i that never goes down: in time linear in
+// both.
+type cursor struct {
+	ranges [][2]int
+	k      int
+}
+
+func (c *cursor) at(i int) bool {
+	for c.k < len(c.ranges) && c.ranges[c.k][1] < i {
+		c.k++
+	}
+	return c.k < len(c.ranges) && i > c.ranges[c.k][0] && i <= c.ranges[c.k][1]
 }
 
 func inside(i int, ranges [][2]int) bool {
@@ -472,7 +571,10 @@ func (r *Rule) Matches(tool, target string) bool {
 	// and from the start of each block it runs (psTexts leaves out heredoc bodies, which are text a command reads).
 	cmds := parseLine(target)
 	texts := []string{target}
-	if t := noTicks(target); t != target {
+	if t := noComments(target); t != target { // <# note #> git push
+		texts = append(texts, t)
+	}
+	if t := noTicks(texts[len(texts)-1]); t != texts[len(texts)-1] {
 		texts = append(texts, t)
 	}
 	for _, t := range texts {

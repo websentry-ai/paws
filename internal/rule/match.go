@@ -18,9 +18,10 @@ const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
 const gitEnd = `($|[^\w-])`
 
-// gitName is the git program, also by a path and as Windows names it: C:\Git\cmd\git.exe (any case, as Windows
-// ignores it; PowerShell keeps the backslashes the shell parser would remove).
-const gitName = `(\S*[\\/])?(?i:git(\.exe)?)`
+// gitName is the git program, also by a path, quoted or not, and as Windows names it: C:\Git\cmd\git.exe or
+// & "C:\Program Files\Git\cmd\git.exe" (any case, as Windows ignores it). PowerShell keeps the backslashes the
+// shell parser would remove, and its & call doesn't parse as Bash.
+const gitName = `(["'][^"'\n]*[\\/](?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
 var (
 	gitCommitRe = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)

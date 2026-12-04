@@ -129,6 +129,9 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`git log 'push'`, false, false},
 		{`1 | foreach { git push }`, false, true}, // the foreach alias
 		{`$a | where { git commit -m x }`, true, false},
+		{`switch -Exact (1) { 1 { git push } }`, false, true},                           // switch options
+		{`& "C:\Windows\System32\cmd.exe" /c "git push"`, false, true},                  // a quoted cmd path
+		{`echo done # ; git push`, false, false},                                        // a comment, also for the whole-line regex
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},

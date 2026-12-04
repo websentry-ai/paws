@@ -528,8 +528,8 @@ func Commands(line string) []string {
 	}
 	// PowerShell's call operator runs what follows it: & git push runs git push.
 	for _, c := range out {
-		if m := callOp.FindStringIndex(c); m != nil && !slices.Contains(out, strings.TrimSpace(c[m[1]:])) {
-			out = append(out, strings.TrimSpace(c[m[1]:]))
+		if m := callOp.FindStringIndex(c); m != nil && !slices.Contains(out, called(c[m[1]:])) {
+			out = append(out, called(c[m[1]:]))
 		}
 	}
 	// PowerShell runs the commands of its blocks and scripts (if ($ok) { git push }, pwsh -Command "..."), which the

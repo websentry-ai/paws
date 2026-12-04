@@ -16,7 +16,7 @@ import (
 const gitStart = `((^|[;&|\n])\s*|[$@\]]\()`
 const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
 	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["'{]?|(?i:iex|invoke-expression)(\s+-(?i:command))?\s+["']?|` +
-	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
+	`(["']([^"'\n]*[\\/])?(?i:cmd(\.exe)?)["']|(\S*[\\/])?(?i:cmd(\.exe)?))\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
 const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?|\s+--%)*` // --%: PowerShell's stop-parsing token
 
@@ -60,9 +60,9 @@ var (
 //     their values may come first), of one run by & or . on its own, or of one kept in a variable ($sb = { git push }).
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
-var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
+var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
-	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
+	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
 // ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
@@ -323,11 +323,22 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 // callOp is PowerShell's call operator and its whitespace at the start of a command.
 var callOp = regexp.MustCompile(`^&[ \t]+`)
 
+// called is what & runs, its program unquoted: & 'git' push -f runs git push -f.
+func called(rest string) string {
+	rest = strings.TrimSpace(rest)
+	if rest != "" && (rest[0] == '\'' || rest[0] == '"') {
+		if j := closingQuote(rest[1:], rest[0]); j >= 0 {
+			rest = rest[1:j+1] + rest[j+2:]
+		}
+	}
+	return rest
+}
+
 func psCommands(text string) []string {
 	parts := splitOutsideQuotes(text, psSplit)
 	for _, p := range parts {
 		if m := callOp.FindStringIndex(p); m != nil { // the call operator runs what follows it
-			parts = append(parts, strings.TrimSpace(p[m[1]:]))
+			parts = append(parts, called(p[m[1]:]))
 		}
 	}
 	return parts
@@ -598,7 +609,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	}
 	for _, t := range texts { // & npm install runs npm install
 		if m := callOp.FindStringIndex(strings.TrimLeft(t, " \t")); m != nil {
-			texts = append(texts, strings.TrimLeft(t, " \t")[m[1]:])
+			texts = append(texts, called(strings.TrimLeft(t, " \t")[m[1]:]))
 		}
 	}
 	lines := len(texts) // the whole-line variants: as written, without comments, without ` escapes or a leading &
@@ -620,14 +631,20 @@ func (r *Rule) Matches(tool, target string) bool {
 		l := strings.ToLower(t)
 		proc = proc || strings.Contains(l, "start-process") || strings.Contains(l, "saps")
 	}
+	// The git events read the line without its comments (echo done # ; git push runs no git); a rule's own regex
+	// above sees it as written too.
+	git := texts
+	if len(texts) > 1 && texts[1] == noComments(target) && texts[1] != target {
+		git = texts[1:]
+	}
 	switch r.Event {
 	case "pre-commit":
-		return anyText(texts, gitCommitRe) || proc && anyText(texts, gitCommitProcRe) || anyCommand(cmds, func(c command) bool {
+		return anyText(git, gitCommitRe) || proc && anyText(git, gitCommitProcRe) || anyCommand(cmds, func(c command) bool {
 			sub := gitSubcommand(c.words)
 			return sub == "commit" || sub == "commit-tree"
 		})
 	case "pre-push":
-		return anyText(texts, gitPushRe) || proc && anyText(texts, gitPushProcRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
+		return anyText(git, gitPushRe) || proc && anyText(git, gitPushProcRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
 	}
 	return true
 }

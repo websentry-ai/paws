@@ -88,8 +88,8 @@ refusing to install tidy: its signature is for tidy sha256:539b…, not tidy sha
 
 A bundle that verifies but names another signer, or covers other files, is refused always. A bundle that doesn't verify
 at all (a forgery, or a key this build's trusted root lacks) counts as no signature: allowed until signatures are
-required, then refused. A copy installed with a valid signature is marked so (`signed` in `.paws-skill.json`), and paws
-never replaces it with files no signature vouches for, before the cutover too: a server that strips the signature of an
+required, then refused. A copy installed with a valid signature is marked so (`signed` in `.paws-skill.json`; the mark goes only to the
+skill name, files and modes the signature named), and paws never replaces it with files no signature vouches for, before the cutover too: a server that strips the signature of an
 update can't swap a signed skill out.
 
 **Trusted root updates.** Each release refreshes the built-in trusted root ([releases.md](releases.md)). If Sigstore
@@ -107,7 +107,7 @@ Each step is safe on its own; nothing changes for laptops until step 3.
 3. When no in-use version is unsigned, turn on `PAWS_SIGNED_CATALOG_ONLY` in paws-backend's prod values, then release a
    CLI with `requireSignatures = true`. From then on paws refuses unsigned files. `PAWS_REQUIRE_SIGNED_SKILLS=1` turns
    that on early, for one laptop or a test run. Nothing turns it off. A copy installed before then, not marked signed,
-   is downloaded again with its signature and checked once.
+   is downloaded again with its signature and checked once, and a portal config applied before is applied again.
 
 During the rollout a server can still strip the signature of a skill a laptop never installed signed, and CLIs from
 before step 2 never check. Signing fully protects laptops once they run a CLI from step 3. No AWS resource, secret or GitHub setting is needed at any step.

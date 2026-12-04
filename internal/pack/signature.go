@@ -85,16 +85,34 @@ type manifestFile struct {
 	Exec   bool   `json:"exec"`
 }
 
-// vouched holds the content hashes a signature vouched for in this run, so an install of those files marks its copy
-// signed (installSkill).
+// vouched holds what a signature vouched for in this run: a skill's name, its files' content hash and which of them
+// are executable (the hash covers neither), so an install of exactly those files as that skill marks its copy signed
+// (installSkill).
 var vouched sync.Map
 
-func vouchedFor(hash string) bool {
-	_, ok := vouched.Load(hash)
+// vouchKey is name's files fsys, which hash to hash, as vouched keys them.
+func vouchKey(name, hash string, fsys fs.FS) string {
+	key := name + "\x00" + hash
+	files, _ := skillFiles(fsys)
+	for _, p := range files {
+		if st, err := fs.Stat(fsys, p); err == nil && st.Mode().Perm()&0o111 != 0 {
+			key += "\x00" + p
+		}
+	}
+	return key
+}
+
+func vouchedFor(name string, fsys fs.FS) bool {
+	hash, err := HashSkill(fsys)
+	if err != nil {
+		return false
+	}
+	_, ok := vouched.Load(vouchKey(name, hash, fsys))
 	return ok
 }
 
-func signaturesRequired() bool {
+// SignaturesRequired says whether a catalog skill with no valid signature is refused.
+func SignaturesRequired() bool {
 	return requireSignatures || os.Getenv("PAWS_REQUIRE_SIGNED_SKILLS") == "1"
 }
 
@@ -134,7 +152,7 @@ func VerifySkill(name, hash string, fsys fs.FS, sigs []Signature) error {
 			refused = why
 		default:
 			if why = checkManifest(data, name, hash, fsys); why == "" {
-				vouched.Store(hash, true)
+				vouched.Store(vouchKey(name, hash, fsys), true)
 				return nil
 			}
 			refused = why
@@ -143,7 +161,7 @@ func VerifySkill(name, hash string, fsys fs.FS, sigs []Signature) error {
 	switch {
 	case refused != "":
 		return &SignatureError{Skill: name, Reason: refused}
-	case !signaturesRequired():
+	case !SignaturesRequired():
 		return nil
 	case unverified != "":
 		return &SignatureError{Skill: name, Reason: "its catalog signature doesn't verify: " + unverified}

@@ -35,6 +35,9 @@ type portalState struct {
 	LastUpload  time.Time `json:"last_upload"`       // the last upload, which also checks the config
 	LastCheck   time.Time `json:"last_check"`        // the last config check, with or without an upload
 	Revoked     bool      `json:"revoked,omitempty"` // the portal answered 401; login was forgotten
+	// SignaturesChecked: the applied config's catalog skills were installed while signatures were required. Once they
+	// are required, a config applied before is applied again, so each skill's signature is checked.
+	SignaturesChecked bool `json:"signatures_checked,omitempty"`
 	// AccountDeleted: the portal said the account was deleted (403 account_deleted); Revoked is set too.
 	AccountDeleted bool `json:"account_deleted,omitempty"`
 	// Clashes are the last applied config's notes on skills the user already has their own of: paws synced neither the
@@ -372,7 +375,7 @@ func pullConfig(creds *credentials, st *portalState, known, cwd string) (*applyR
 		}
 		hash = h.ConfigHash
 	}
-	if hash == "" || hash == st.AppliedHash && !portalDrifted(st, cwd) {
+	if hash == "" || hash == st.AppliedHash && !portalDrifted(st, cwd) && (st.SignaturesChecked || !pack.SignaturesRequired()) {
 		return nil, nil
 	}
 	var cfg portalConfig
@@ -389,7 +392,7 @@ func pullConfig(creds *credentials, st *portalState, known, cwd string) (*applyR
 		st.ExpectHashes = res.ExpectHashes
 	}
 	if err == nil && !res.Pending {
-		st.AppliedHash = cfg.ConfigHash
+		st.AppliedHash, st.SignaturesChecked = cfg.ConfigHash, pack.SignaturesRequired()
 	}
 	return &res, err
 }

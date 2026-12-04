@@ -324,3 +324,31 @@ func TestACopyFromBeforeEnforcementIsCheckedOnce(t *testing.T) {
 		t.Errorf("then current: outcome %q", outcome)
 	}
 }
+
+// The signed mark is for the files a signature named: the same bytes as another skill, or with other executable bits,
+// are not vouched for (the content hash covers neither).
+func TestTheSignedMarkIsBoundToTheSkillAndItsModes(t *testing.T) {
+	v, fsys := loadVector(t)
+	acceptBranch(t, v)
+	if err := VerifySkill(v.Skill, v.ContentHash, fsys, []Signature{v.sig()}); err != nil {
+		t.Fatal(err)
+	}
+	if !vouchedFor("tidy", fsys) {
+		t.Fatal("the verified files are vouched for")
+	}
+	noExec := fstest.MapFS{}
+	for p, f := range fsys {
+		noExec[p] = &fstest.MapFile{Data: f.Data, Mode: 0o644}
+	}
+	if vouchedFor("other", fsys) || vouchedFor("tidy", noExec) {
+		t.Error("another name, or other modes, must not count as signed")
+	}
+	// So they can't replace a signed copy.
+	dir := t.TempDir()
+	if ok, err := installSkill(fsys, dir, "tidy", marker{Skill: "tidy"}); !ok || err != nil {
+		t.Fatalf("install: %v %v", ok, err)
+	}
+	if _, err := installSkill(noExec, dir, "tidy", marker{Skill: "tidy"}); err == nil {
+		t.Error("other modes replaced the signed copy")
+	}
+}

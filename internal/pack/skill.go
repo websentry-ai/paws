@@ -163,8 +163,7 @@ func installSkill(src fs.FS, skillsDir, name string, m marker) (installed bool, 
 		return false, nil
 	}
 	if !m.Signed {
-		h, err := HashSkill(src)
-		m.Signed = err == nil && vouchedFor(h)
+		m.Signed = vouchedFor(name, src)
 	}
 	if !m.Signed && exists(dest) && readMarker(dest).Signed {
 		return false, &SignatureError{Skill: name, Reason: "the installed copy was signed and these files aren't; keeping it"}
@@ -462,7 +461,7 @@ func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string)
 		}
 		// A copy installed before signatures were required is checked once now: it is fetched again with its
 		// signature.
-		if m := readMarker(dest); m.Source == source && m.Hash == want && (m.Signed || !signaturesRequired()) {
+		if m := readMarker(dest); m.Source == source && m.Hash == want && (m.Signed || !SignaturesRequired()) {
 			return nil, BundledCurrent, nil
 		}
 	}

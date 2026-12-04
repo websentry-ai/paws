@@ -425,6 +425,32 @@ func TestSyncRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
 	}
 }
 
+// Turning signatures on re-applies a config applied before, though its hash hasn't changed: each catalog skill is
+// checked once, and an unsigned one is refused while its installed copy keeps serving.
+func TestRequiringSignaturesRechecksAnAppliedConfig(t *testing.T) {
+	_, srv := syncEnv(t)
+	v1 := fakeUpstream(t, "# humanizer v1\n")
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", humanizerSkill(v1))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("rollout: exit %d, output %q", code, out)
+	}
+	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 || loadPortalState().AppliedHash != "h1" {
+		t.Fatalf("unchanged config: exit %d", code)
+	}
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "1")
+	code, errOut := capture(t, &os.Stderr, func() int {
+		code, _ := captureStdout(t, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog signing workflow; not installed; keeping the installed version") {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if st := loadPortalState(); st.SignaturesChecked {
+		t.Error("a failed check must be retried")
+	}
+}
+
 // An update whose download doesn't hash to the approved content is refused, and the version
 // already installed keeps serving: its rules stay, and the config isn't reported as applied.
 func TestSyncKeepsTheInstalledVersionWhenAnUpdateFails(t *testing.T) {

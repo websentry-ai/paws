@@ -303,17 +303,28 @@ func anyText(texts []string, re *regexp.Regexp) bool {
 
 // unquoted blanks the separators, braces, parentheses and < inside PowerShell quotes ('...' as is, "..." with `
 // escapes; a ` outside quotes escapes too), the one a ` escapes, and those inside a # comment, keeping each byte's
-// place.
+// place. A $( ) inside "..." is code, as PowerShell runs it: it stays as it is.
 func unquoted(line string) string {
 	b := []byte(line)
 	var q byte
+	var outer []byte // the "..." each open $( ) inside a string returns to
+	var depth []int  // the open parentheses of each of those $( )
 	for i := 0; i < len(b); i++ {
 		switch c := b[i]; {
 		case q == '#': // a comment, to the end of its line
 			if c == '\n' {
 				q = 0
-			} else if strings.IndexByte(";&|{}()", c) >= 0 {
+			} else if strings.IndexByte(";&|{}()<", c) >= 0 {
 				b[i] = ' '
+			}
+		case q == '"' && c == '$' && i+1 < len(b) && b[i+1] == '(':
+			// $( ) runs even inside "...": read it as code until its ) closes.
+			outer, depth, q = append(outer, q), append(depth, 0), 0
+		case q == 0 && len(outer) > 0 && c == '(':
+			depth[len(depth)-1]++
+		case q == 0 && len(outer) > 0 && c == ')':
+			if depth[len(depth)-1]--; depth[len(depth)-1] == 0 {
+				q, outer, depth = outer[len(outer)-1], outer[:len(outer)-1], depth[:len(depth)-1]
 			}
 		case c == '`' && q != '\'':
 			// The escaped byte is text: a `; doesn't end a command.
@@ -378,9 +389,13 @@ func (r *Rule) Matches(tool, target string) bool {
 	}) {
 		return false
 	}
-	// Start-Process's regexes are slow on a long line, so they run only on a line that names it.
-	l := strings.ToLower(target)
-	proc := strings.Contains(l, "start-process") || strings.Contains(l, "saps")
+	// Start-Process's regexes are slow on a long line, so they run only on a line that names it (also as
+	// Start-Pro`cess, which noTicks reads as Start-Process).
+	proc := false
+	for _, t := range texts[:min(2, len(texts))] {
+		l := strings.ToLower(t)
+		proc = proc || strings.Contains(l, "start-process") || strings.Contains(l, "saps")
+	}
 	switch r.Event {
 	case "pre-commit":
 		return anyText(texts, gitCommitRe) || proc && anyText(texts, gitCommitProcRe) || anyCommand(cmds, func(c command) bool {

@@ -81,6 +81,10 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo done # ; if ($ok) { git push }`, false, false},             // a comment
 		{"Write-Output '<<END'\nif ($ok) { git push }\nEND", false, true}, // quoted text is no heredoc
 		{"git push; Write-Output done`;", false, true},                    // a ` before a separator at the end
+		{`Write-Output "$(if ($true) { git push })"`, false, true},        // $( ) runs inside "..."
+		{`Write-Output "if ($true) { git push }"`, false, false},
+		{"Write-Output ok # <<END\nif ($true) { git push }\nEND", false, true}, // a commented << is no heredoc
+		{"Start-Pro`cess git -ArgumentList push", false, true},
 		{"if ($x) { a`;", false, false},
 		{"Write-Output `\n", false, false},
 		{"echo done # note\nif ($ok) { git push }", false, true},

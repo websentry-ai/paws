@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,11 +304,41 @@ func openBrowser(url string) {
 	case "darwin":
 		cmd = exec.Command("open", url)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		if cmd = browserFor(url); cmd == nil {
+			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		}
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
 	if err := cmd.Start(); err != nil && !strings.Contains(err.Error(), "not found") {
 		fmt.Fprintf(os.Stderr, "paws: open the page yourself: %v\n", err)
 	}
+}
+
+// browserCommandLine fills a browser's registered open command (`"C:\...\msedge.exe" --single-argument %1`) with
+// file as a file:// URL, which has no space or quote to escape: Chromium takes the rest of the line after
+// --single-argument as it stands, quotes and all. It returns the program to run and its whole command line; ok is
+// false for a command paws can't read.
+func browserCommandLine(command, file string) (exe, line string, ok bool) {
+	command = strings.TrimSpace(command)
+	var rest string
+	if strings.HasPrefix(command, `"`) {
+		end := strings.Index(command[1:], `"`)
+		if end < 0 {
+			return "", "", false
+		}
+		exe, rest = command[1:end+1], command[end+2:]
+	} else {
+		exe, rest, _ = strings.Cut(command, " ")
+	}
+	if exe == "" {
+		return "", "", false
+	}
+	u := (&neturl.URL{Scheme: "file", Path: "/" + strings.ReplaceAll(file, `\`, "/")}).String()
+	if strings.Contains(rest, "%1") {
+		rest = strings.Replace(rest, "%1", u, 1)
+	} else {
+		rest += " " + u
+	}
+	return exe, `"` + exe + `" ` + strings.TrimSpace(rest), true
 }

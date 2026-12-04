@@ -211,3 +211,29 @@ func TestInstalledViewListsHomePacksOnce(t *testing.T) {
 		t.Fatalf("want writing once, as user; got %+v", got)
 	}
 }
+
+// On Windows paws ui opens its redirect file with the browser registered for http links: Windows may hand a .html
+// file to an editor, or ask, once Visual Studio Code or Cursor has registered for .html.
+func TestBrowserCommandLine(t *testing.T) {
+	file := `C:\Users\Alice Smith\AppData\Local\Temp\paws-ui-1.html`
+	u := "file:///C:/Users/Alice%20Smith/AppData/Local/Temp/paws-ui-1.html"
+	for _, c := range []struct{ command, exe, line string }{
+		{`"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --single-argument %1`,
+			`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+			`"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --single-argument ` + u},
+		{`"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1"`,
+			`C:\Program Files\Mozilla Firefox\firefox.exe`,
+			`"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "` + u + `"`},
+		{`C:\browser.exe`, `C:\browser.exe`, `"C:\browser.exe" ` + u},
+	} {
+		exe, line, ok := browserCommandLine(c.command, file)
+		if !ok || exe != c.exe || line != c.line {
+			t.Errorf("browserCommandLine(%s) =\n %q, %q, %v; want\n %q, %q", c.command, exe, line, ok, c.exe, c.line)
+		}
+	}
+	for _, bad := range []string{`"C:\unclosed.exe %1`, ``} {
+		if _, _, ok := browserCommandLine(bad, file); ok {
+			t.Errorf("browserCommandLine(%q) should fail", bad)
+		}
+	}
+}

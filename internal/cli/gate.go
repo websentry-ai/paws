@@ -166,11 +166,18 @@ const hookCallWindow = 10 * time.Second
 // dedupeHookCalls is off in tests that send the gate the same call again.
 var dedupeHookCalls = true
 
+// hookCallNow is the clock for the marks; tests move it.
+var hookCallNow = time.Now
+
 // takenAlready reports whether another paws process already took this exact hook call. A hook in both the user's and
 // the repo's hook file runs twice: Codex runs every copy, and Claude Code runs both when their commands differ (an
 // older init, a copied binary in one scope). Both copies get the same input at the same time. The first creates
-// ~/.paws/calls/<hash of the input>, which only one process can do, and the gate runs once; the second allows, and
-// the harness still applies the first copy's deny.
+// ~/.paws/calls/<hash of the input>-<window number>, which only one process can do, and the gate runs once; the
+// second allows, and the harness still applies the first copy's deny.
+//
+// The window number is in the name, so a mark is never replaced: a later identical input gets a new name, and the
+// sweep only removes marks of windows that are over. A copy that lands in the next window also yields to a mark in
+// the window before it that is less than one window old. Any doubt (no folder, a failed write) runs the gate.
 //
 // Only a call that names itself counts: a session, and a tool call's id, or a Codex turn for an event that is not a
 // tool call (a turn has one prompt, but can run the same command twice). Claude Code's Stop, prompt and session start
@@ -193,21 +200,24 @@ func takenAlready(data []byte) bool {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return false
 	}
+	now := hookCallNow()
 	old, _ := os.ReadDir(dir)
 	for _, e := range old {
-		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > hookCallWindow {
+		// Older than two windows: its own window and the one after it, where a late copy still checks it, are over.
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > 2*hookCallWindow {
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 	sum := sha256.Sum256(data)
-	path := filepath.Join(dir, hex.EncodeToString(sum[:16]))
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err == nil {
-		f.Close()
-		return false
+	window := now.UnixNano() / int64(hookCallWindow)
+	mark := func(w int64) string { return filepath.Join(dir, fmt.Sprintf("%s-%d", hex.EncodeToString(sum[:16]), w)) }
+	f, err := os.OpenFile(mark(window), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return errors.Is(err, fs.ErrExist)
 	}
-	st, statErr := os.Stat(path)
-	return errors.Is(err, fs.ErrExist) && statErr == nil && time.Since(st.ModTime()) <= hookCallWindow
+	f.Close()
+	st, err := os.Stat(mark(window - 1))
+	return err == nil && now.Sub(st.ModTime()) <= hookCallWindow
 }
 
 func allow() int {

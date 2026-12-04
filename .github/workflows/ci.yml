@@ -51,8 +51,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./...
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
           distribution: goreleaser
@@ -63,9 +61,103 @@ jobs:
       - name: Build all platforms and verify npm installation
         run: python3 .github/release/smoke.py
 
+  go:
+    name: go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false # test the bytes that ship, not CRLF copies
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      # The race detector doesn't run on windows/arm64.
+      - run: go test ${{ (runner.os != 'Windows' || runner.arch == 'X64') && '-race' || '' }} ./...
+
+  smoke:
+    name: hook smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: init --global, then a denied call through each hook command, run by the agent's own shell
+        run: |
+          set -euo pipefail
+          # Each agent's shell for hook commands: Claude Code uses Git Bash on Windows, Codex PowerShell.
+          root="$RUNNER_TEMP/paws-smoke" exe="" claude_shell=(sh -c) codex_shell=(sh -c)
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -m "$RUNNER_TEMP")/paws-smoke" exe=.exe claude_shell=(bash -c) codex_shell=(pwsh -NoProfile -Command)
+          fi
+          go build -o "$root/bin/unbound-paws$exe" ./cmd/paws
+          printf '%s' '{"session_id":"claude","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"c1","tool_input":{"command":"echo paws-smoke"}}' > "$root/claude-call.json"
+          # Codex names a turn and a model on every call.
+          printf '%s' '{"session_id":"codex","turn_id":"t1","model":"m","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"c1","tool_input":{"command":"echo paws-smoke"}}' > "$root/codex-call.json"
+
+          # setup gives each run its own home with every config dir paws and the agents read inside it, and a rule that
+          # denies the smoke call.
+          setup() {
+            home="$root/$1"
+            export HOME="$home" USERPROFILE="$home" PAWS_HOME="$home/.paws" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex"
+            for v in HOME USERPROFILE PAWS_HOME CLAUDE_CONFIG_DIR CODEX_HOME; do
+              echo "$v=${!v}"
+              case "${!v}" in "$root"/*) ;; *) echo "::error::$v is outside $root"; exit 1 ;; esac
+            done
+            mkdir -p "$PAWS_HOME"
+            printf '%s\n' '---' 'name: smoke' 'event: pre-tool' 'matcher:' '  tool: Bash' '  command_regex: paws-smoke' \
+              'action:' '  type: require-skill' '  skill: smoke-skill' '---' > "$PAWS_HOME/smoke.md"
+          }
+          # gate runs the PreToolUse command init wrote for an agent, in that agent's shell, and wants the rule's deny.
+          gate() {
+            local agent=$1 file=$2; shift 2
+            local command out
+            command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$file")
+            echo "$agent hook command: $command"
+            out=$("$@" "$command" < "$root/$agent-call.json")
+            echo "$out"
+            case "$out" in *'"permissionDecision":"deny"'*smoke-skill*) ;; *) echo "::error::the $agent hook didn't deny the call"; exit 1 ;; esac
+          }
+
+          # Installed on PATH, as npm i -g does: the hooks name unbound-paws.
+          setup on-path
+          PATH="$(cd "$root/bin" && pwd):$PATH" unbound-paws init --global --agent claude --agent codex
+          PATH="$(cd "$root/bin" && pwd):$PATH" gate claude "$CLAUDE_CONFIG_DIR/settings.json" "${claude_shell[@]}"
+          PATH="$(cd "$root/bin" && pwd):$PATH" gate codex "$CODEX_HOME/hooks.json" "${codex_shell[@]}"
+          # Run from anywhere else, as npx does: init copies itself to $PAWS_HOME/bin and the hooks name that copy.
+          setup off-path
+          "$root/bin/unbound-paws$exe" init --global --agent claude --agent codex
+          gate claude "$CLAUDE_CONFIG_DIR/settings.json" "${claude_shell[@]}"
+          if [ "$RUNNER_OS" != Windows ]; then gate codex "$CODEX_HOME/hooks.json" "${codex_shell[@]}"; fi # the next step on Windows
+      # Codex on Windows runs hooks through `pwsh -Command`, where the quoted path paws writes for a binary off PATH
+      # doesn't parse: https://github.com/websentry-ai/paws/pull/113 fixes it. Drop continue-on-error once it merges.
+      - name: Codex hook command for a binary off PATH runs in pwsh (expected to fail until #113)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: |
+          home="$(cygpath -m "$RUNNER_TEMP")/paws-smoke/off-path"
+          export HOME="$home" USERPROFILE="$home" PAWS_HOME="$home/.paws" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex"
+          command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$CODEX_HOME/hooks.json")
+          echo "codex hook command: $command"
+          out=$(pwsh -NoProfile -Command "$command" < "$home/../codex-call.json")
+          echo "$out"
+          case "$out" in *'"permissionDecision":"deny"'*smoke-skill*) ;; *) echo "::error::the codex hook didn't deny the call"; exit 1 ;; esac
+
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: test
+    needs: [test, go, smoke]
     runs-on: ubuntu-latest
     # The signing and tap secrets live in this environment, which only main can use (docs/releases.md).
     # Every action in this job is pinned to a commit, since its steps run with those secrets around.

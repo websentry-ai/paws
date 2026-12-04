@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Please report security problems privately, not in a public issue. Email hello@getunbound.ai with "paws security" in
+Please report security problems privately, not in a public issue. Email engg@unboundsecurity.ai with "paws security" in
 the subject.
 
 Tell us what you found, the paws version (`unbound-paws --version`), and the steps to reproduce it. We reply within
@@ -20,5 +20,6 @@ In scope: the `unbound-paws` CLI and hook in this repository, its install script
 The hosted portal at paws.getunbound.ai and its API are in scope too; report those the same way.
 
 paws is a guardrail for coding agents, not a sandbox. A way to run a command that a rule should have gated (for
-example through an alias or `python -c`) is a known limit, listed in the README's "Not a sandbox" section. Report it
-only if it gets past a check the README says paws makes.
+example through an alias or `python -c`) is a known limit, listed under "It isn't a sandbox" in
+[What paws guarantees](https://paws.getunbound.ai/docs#what-paws-guarantees). Report it only if it gets past a check
+the docs say paws makes.

@@ -170,6 +170,9 @@ and credentials saved for any other http address are refused. From then on:
 - **`unbound-paws sync`** does both at once and prints what it did;
 - **`unbound-paws login`** syncs once, so the portal sees the machine right away.
 
+A pack binding the portal also sets (same skill, same action, same trigger) gives way to the portal's copy, so
+one call gets one deny; it gates again only while the portal's skill isn't installed.
+
 `unbound-paws logout` deletes the token and removes every rule and digest the portal
 config wrote, and `~/.paws/portal/state.json`. A 401 from the portal (the
 login was revoked) does the same, from `unbound-paws sync` or a hook round; `paws
@@ -177,6 +180,24 @@ sync` then says the login was revoked.
 
 The PreToolUse and SessionStart hooks, which decide tool calls, never touch
 the network.
+
+### Logging in
+
+`unbound-paws login` uses `https://paws-api.getunbound.ai`. An agent can't log
+in: with `CLAUDECODE`, `CODEX_THREAD_ID` or `CODEX_SANDBOX` set, login refuses
+and asks you to run it in your own terminal. Only
+`unbound-paws login --api <url>` logs in to another portal: login ignores
+`PAWS_PORTAL_API`, so a pasted variable can't send it to another server, and
+it asks first (`[y/N]`, refused without a terminal) unless the portal is on
+this machine. The address must be https; plain http is accepted only for `localhost`,
+`127.0.0.1` or `::1`, with a warning. Once logged in, every command (`add`
+and `search` too) uses that portal; not logged in, `add` and `search` use
+`https://paws-api.getunbound.ai` and ignore `PAWS_PORTAL_API` too. You confirm the code in your own
+signed-in browser. If the laptop is already logged in to another account or
+another portal, or holds a `credentials.json` paws can't read, login asks
+before it replaces it (`[y/N]`); without a terminal it refuses, and
+`unbound-paws logout` then `unbound-paws login` switches on purpose. The new
+login is saved first; then the old one is logged out of its portal.
 
 `unbound-paws sync` reads `audit.log.1` then `audit.log` and uploads each rule
 record (verdict `allow` or `deny`) and action record once.

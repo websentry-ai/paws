@@ -641,7 +641,7 @@ func actionFiles(s portalSkill, dir string) (map[string][]byte, []string) {
 	files := map[string][]byte{}
 	var skips []string
 	for i, a := range s.Actions {
-		name := ruleFileName(s.Name, a.ID, i)
+		name := gate.PortalRuleName(s.Name, a.ID, i)
 		data, err := managedRuleFile(s.Name, name, a, dir)
 		if err != nil {
 			skips = append(skips, fmt.Sprintf("action %q: %v", a.Label, err))
@@ -678,36 +678,6 @@ func fetchPortalSkill(s portalSkill, skillsDir string) (*pack.FetchedSkill, stri
 		return nil, "", nil
 	}
 	return pack.FetchSkillByHash(portalCtx, skillsDir, s.Name, source, want)
-}
-
-// ruleFileName is "<skill>--<action id>", the id cut to file-name characters; the action's
-// position stands in for a missing id. An id that had to change gets a short hash of the
-// original, so two ids that cut to the same text still get different files.
-func ruleFileName(skill string, id any, i int) string {
-	raw := ""
-	switch v := id.(type) {
-	case float64: // a JSON number
-		raw = strconv.FormatFloat(v, 'f', -1, 64)
-	case string:
-		raw = v
-	}
-	s := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			return r
-		}
-		return '-'
-	}, raw)
-	if len(s) > 64 {
-		s = s[:64]
-	}
-	if s != raw {
-		sum := sha256.Sum256([]byte(raw))
-		s += "-" + hex.EncodeToString(sum[:4])
-	}
-	if s == "" {
-		s = fmt.Sprint(i + 1)
-	}
-	return skill + "--" + s
 }
 
 // managedRule is the frontmatter of a portal rule file.

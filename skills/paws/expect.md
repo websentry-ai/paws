@@ -78,7 +78,8 @@ Write call.
 | `never` | no call after the block matches |
 
 If no later call matches the rule, there's no retry: the block is graded
-"other route" or "stopped", and `retry`, `before` and `after` checks fail.
+"other route" or "stopped", and only `never` checks are graded: `retry`,
+`before` and `after` checks are left out of the record, not failed.
 **Choose `when` by where the compliant call goes:**
 
 - **The compliant call still matches the rule** (a fixed commit message, a PR

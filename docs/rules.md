@@ -4,8 +4,7 @@ A rule is one markdown file under `.paws/` (repo) or `~/.paws/` (you). The
 frontmatter is the rule; the body is its README. paws reads every rule fresh
 on each tool call, so an edit takes effect on the next call. A repo's `.paws/`
 rules run only once the user trusts the repo with `unbound-paws trust`; until
-then `unbound-paws explain` only counts them as off (see the README, "Trusting a
-repo's rules").
+then `unbound-paws explain` only counts them as off (see [trust.md](trust.md)).
 
 ```markdown
 ---
@@ -222,7 +221,8 @@ the turn; only a prompt you type does:
 apply), so a check can be tried on calls that should pass and fail before it ships. The paws skill's `expect.md`
 walks through writing checks.
 
-A rule whose checks all pass (the ones that apply; at least one) is graded `fixed`. A check that doesn't compile is dropped with a warning (`unbound-paws
+A rule whose checks all pass (the ones that apply; at least one) is graded `fixed`. With no retry (`other_route` or
+`stopped`), only `never` checks are graded: the others had nothing to grade, and are left out rather than failed. A check that doesn't compile is dropped with a warning (`unbound-paws
 explain` shows it): the rule keeps enforcing, since checks only measure. A retried Write or Edit counts as the same
 call only when both the path and the new text match. An `if` that fails to run on a call (a string compared as a
 number, say) is no match, except for `never`, where it fails the check: it can't show the call didn't happen. Guard

@@ -27,7 +27,7 @@ const gitEnd = `($|[^\w-])`
 // gitName is the git program, also by a path, quoted or not, and as Windows names it: C:\Git\cmd\git.exe or
 // & "C:\Program Files\Git\cmd\git.exe" (any case, as Windows ignores it). PowerShell keeps the backslashes the
 // shell parser would remove, and its & call doesn't parse as Bash.
-const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
+const gitName = `(\(\s*["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']\s*\)|["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
 // gitProc is git started by PowerShell's Start-Process, where a command starts: options may come before the program
 // and before its arguments, and the subcommand is the first argument, given after -ArgumentList (or -Args) or
@@ -204,6 +204,29 @@ func noComments(line string) string {
 	return string(b)
 }
 
+// noStringLines is line with each newline inside a string blanked: a line of a here-string (@'...'@) or of a
+// multi-line string is text, not a command that starts there.
+func noStringLines(line string) string {
+	if !strings.Contains(line, "\n") {
+		return line
+	}
+	b := []byte(line)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case c == '`' && q != '\'':
+			i++
+		case q == 0 && (c == '\'' || c == '"'):
+			q = c
+		case q == c:
+			q = 0
+		case c == '\n' && q != 0:
+			b[i] = ' '
+		}
+	}
+	return string(b)
+}
+
 // noIdleBodies is line with the bodies of the functions it defines and doesn't call blanked (see funcBodies).
 func noIdleBodies(line string) string {
 	if !strings.Contains(line, "{") || !strings.Contains(line, "()") && !strings.Contains(strings.ToLower(line), "function") {
@@ -360,6 +383,25 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 
 // psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
 // outside quotes: Write-Output 'a; npm install x' is one command.
+// hasCallOp reports whether s has a & that may be PowerShell's call operator: one followed by a space or a tab and
+// not part of &&.
+func hasCallOp(s string) bool {
+	for i := strings.IndexByte(s, '&'); i >= 0 && i+1 < len(s); {
+		if (s[i+1] == ' ' || s[i+1] == '\t') && (i == 0 || s[i-1] != '&') {
+			return true
+		}
+		j := strings.IndexByte(s[i+1:], '&')
+		if j < 0 {
+			break
+		}
+		i += j + 1
+	}
+	return false
+}
+
+// assignTo is a PowerShell assignment at the start of a command: what follows it runs.
+var assignTo = regexp.MustCompile(`^\$[\w:]+\s*=\s*`)
+
 // callOp is PowerShell's call operator and its whitespace at the start of a command.
 var callOp = regexp.MustCompile(`^&[ \t]+`)
 
@@ -379,6 +421,9 @@ func psCommands(text string) []string {
 	for _, p := range parts {
 		if m := callOp.FindStringIndex(p); m != nil { // the call operator runs what follows it
 			parts = append(parts, called(p[m[1]:]))
+		}
+		if m := assignTo.FindStringIndex(p); m != nil && m[1] < len(p) { // $result = terraform apply runs it
+			parts = append(parts, p[m[1]:])
 		}
 	}
 	return parts
@@ -664,6 +709,15 @@ func (r *Rule) Matches(tool, target string) bool {
 			texts = append(texts, psCommands(b)...) // each command in it, for a rule's ^ anchor
 		}
 	}
+	if strings.Contains(base, "$") && strings.Contains(base, "=") || hasCallOp(base) { // what $r = ... or & ... runs
+		for _, p := range splitOutsideQuotes(noHeredocs(base), psSplit) {
+			if m := assignTo.FindStringIndex(p); m != nil && m[1] < len(p) {
+				texts = append(texts, p[m[1]:])
+			} else if m := callOp.FindStringIndex(p); m != nil {
+				texts = append(texts, called(p[m[1]:]))
+			}
+		}
+	}
 	if r.re != nil && !anyText(texts, r.re) && !anyCommand(cmds, func(c command) bool {
 		return anyText(c.texts, r.re)
 	}) {
@@ -678,9 +732,13 @@ func (r *Rule) Matches(tool, target string) bool {
 	}
 	// The git events read only what runs: not a comment (echo done # ; git push) nor the body of a function the line
 	// doesn't call (function f { x; git push }). A rule's own regex above sees the line as written too.
-	git := texts
-	if base != target {
-		git = texts[1:]
+	// Nor a line inside a string (a here-string's): each text the git events read has those newlines blanked.
+	var git []string
+	for k, t := range texts {
+		if k == 0 && base != target {
+			continue
+		}
+		git = append(git, noStringLines(t))
 	}
 	switch r.Event {
 	case "pre-commit":

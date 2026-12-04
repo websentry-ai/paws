@@ -12,11 +12,11 @@ import (
 // sh -lc '...', /bin/zsh -ec "...": c anywhere in the combined short flags), as in bash -c '(git push)'. Echoed
 // text and commit messages can't trip it: a "(" or a "bash -c" inside a quoted argument doesn't start a command.
 // PowerShell's own ways to run a line count too, which the Bash parser can't see into: the block of an if, foreach,
-// while, switch, else, try, finally or do that starts a command (if ($x) { git push }), pwsh -Command "...",
+// while, switch, else, try, catch, finally or do that starts a command (if ($x) { git push }), pwsh -Command "...",
 // powershell -c '...' and iex / Invoke-Expression.
-const gitAnchor = `((^|[;&|\n])\s*|(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|finally|do)\s*\{\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
+const gitAnchor = `((^|[;&|\n])\s*|(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|catch(\s*\[[^\]\n]*\])*|finally|do)\s*\{\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
 	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?)*\s*`
-const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
+const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=\S+)?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.

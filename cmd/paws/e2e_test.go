@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -20,6 +21,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	pawsBin = filepath.Join(dir, "paws")
+	if runtime.GOOS == "windows" {
+		pawsBin += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-o", pawsBin, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, out)
 		os.RemoveAll(dir)
@@ -84,7 +88,7 @@ func TestGateDeniesAnUnloadedSkill(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, ".paws", "rm.md"),
 		"---\nname: rm-skill\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: rm -rf\naction:\n  type: require-skill\n  skill: s\n---\n")
 
-	got := runGate(t, home, `{"cwd":"`+repo+`","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`)
+	got := runGate(t, home, `{"cwd":`+jsonString(repo)+`,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`)
 	if !bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)) {
 		t.Errorf("expected a deny decision, got %q", got)
 	}
@@ -100,12 +104,12 @@ func TestGateSkipsRemovedActionRules(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, ".paws", "old-prompt.md"),
 		"---\nname: old-prompt\nevent: user-prompt\naction:\n  type: prompt-inject\n  message: hi\n---\n")
 
-	rm := `{"cwd":"` + repo + `","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`
+	rm := `{"cwd":` + jsonString(repo) + `,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/x"}}`
 	if got := runGate(t, home, rm); bytes.Contains([]byte(got), []byte("deny")) || !bytes.Contains([]byte(got), []byte("2 rule file(s) failed to parse")) {
 		t.Errorf("removed actions must be skipped with a notice, got %q", got)
 	}
 	// UserPromptSubmit runs no rules: it stays a silent allow, without rule notices, whatever the rule files say.
-	prompt := `{"cwd":"` + repo + `","hook_event_name":"UserPromptSubmit","prompt":"hi"}`
+	prompt := `{"cwd":` + jsonString(repo) + `,"hook_event_name":"UserPromptSubmit","prompt":"hi"}`
 	if got := runGate(t, home, prompt); bytes.Contains([]byte(got), []byte("decision")) || bytes.Contains([]byte(got), []byte("systemMessage")) {
 		t.Errorf("UserPromptSubmit must allow silently, got %q", got)
 	}
@@ -144,8 +148,8 @@ func TestGateSkillUnlockOverTheWire(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := `{"cwd":"` + repo + `","transcript_path":"` + c.transcript +
-				`","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo release-1.2.0"}}`
+			in := `{"cwd":` + jsonString(repo) + `,"transcript_path":` + jsonString(c.transcript) +
+				`,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo release-1.2.0"}}`
 			got := runGate(t, home, in)
 			if denied := bytes.Contains([]byte(got), []byte(`"permissionDecision":"deny"`)); denied != c.wantDeny {
 				t.Errorf("denied = %v, want %v (output %q)", denied, c.wantDeny, got)
@@ -164,6 +168,12 @@ func trustRepo(t *testing.T, home, repo string) {
 	data, _ := json.Marshal(map[string][]string{"repos": {real}})
 	mustMkdirAll(t, filepath.Join(home, ".paws"))
 	mustWriteFile(t, filepath.Join(home, ".paws", "trusted.json"), string(data))
+}
+
+// jsonString is s as a JSON string: a Windows path's backslashes need escaping there.
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 func mustMkdirAll(t *testing.T, p string) {

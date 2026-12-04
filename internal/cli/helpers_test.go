@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -80,4 +81,25 @@ func setHome(t *testing.T, dir string) {
 	t.Helper()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
+}
+
+// exe is the file name of the command name on this OS: Windows finds a command on PATH only with an extension.
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// shPath is p as a Bash command names it. Claude Code runs Bash in Git Bash on Windows, where a backslash outside
+// quotes is an escape, so a command there names C:/Users/... with forward slashes.
+func shPath(p string) string { return filepath.ToSlash(p) }
+
+// skipWithoutModes skips a test that makes a file or folder unreadable or unwritable with its mode bits: Windows has
+// none (os.Chmod there only sets a file's read-only flag).
+func skipWithoutModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs Unix mode bits to make a file or folder unreadable or unwritable")
+	}
 }

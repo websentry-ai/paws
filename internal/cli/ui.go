@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -298,6 +299,14 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func openBrowser(url string) {
+	// A local file (paws ui's redirect page) goes to the browser the user set for web links, never to the app that
+	// handles .html (an editor, once one registers). A web address (login's) opens as before, and so does the file
+	// when that browser isn't found or won't start.
+	if !strings.Contains(url, "://") {
+		if cmd := browserFor(url); cmd != nil && launched(cmd) {
+			return
+		}
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
@@ -310,4 +319,87 @@ func openBrowser(url string) {
 	if err := cmd.Start(); err != nil && !strings.Contains(err.Error(), "not found") {
 		fmt.Fprintf(os.Stderr, "paws: open the page yourself: %v\n", err)
 	}
+}
+
+// launched runs a browserFor command. macOS's open and Linux's gio exit once the browser has the file, non-zero when
+// it can't be opened, so they are waited for. On Windows the command is the browser itself, which keeps running.
+func launched(cmd *exec.Cmd) bool {
+	if runtime.GOOS == "windows" {
+		return cmd.Start() == nil
+	}
+	return cmd.Run() == nil
+}
+
+// httpHandler is the bundle id of the app macOS opens http links with, from LaunchServices' handler list (its plist
+// as JSON), or "".
+func httpHandler(plistJSON []byte) string {
+	var ls struct {
+		LSHandlers []struct {
+			Scheme string `json:"LSHandlerURLScheme"`
+			All    string `json:"LSHandlerRoleAll"`
+		}
+	}
+	if json.Unmarshal(plistJSON, &ls) != nil {
+		return ""
+	}
+	for _, h := range ls.LSHandlers {
+		if strings.EqualFold(h.Scheme, "http") && h.All != "" && h.All != "-" {
+			return h.All
+		}
+	}
+	return ""
+}
+
+// desktopFile is the path of the .desktop file whose desktop ID is name, in the first of dirs that has it, or "". The
+// ID of applications/kde4/konqbrowser.desktop is kde4-konqbrowser.desktop. A name with a path separator is refused:
+// xdg-settings prints an ID.
+func desktopFile(name string, dirs []string) string {
+	if !strings.HasSuffix(name, ".desktop") || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	for _, d := range dirs {
+		found := ""
+		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return nil
+			}
+			if rel, err := filepath.Rel(d, p); err == nil && strings.ReplaceAll(filepath.ToSlash(rel), "/", "-") == name {
+				found = p
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+// browserCommandLine fills a browser's registered open command (`"C:\...\msedge.exe" --single-argument %1`) with
+// file as a file:// URL, which has no space or quote to escape: Chromium takes the rest of the line after
+// --single-argument as it stands, quotes and all. It returns the program to run and its whole command line; ok is
+// false for a command paws can't read.
+func browserCommandLine(command, file string) (exe, line string, ok bool) {
+	command = strings.TrimSpace(command)
+	var rest string
+	if strings.HasPrefix(command, `"`) {
+		end := strings.Index(command[1:], `"`)
+		if end < 0 {
+			return "", "", false
+		}
+		exe, rest = command[1:end+1], command[end+2:]
+	} else {
+		exe, rest, _ = strings.Cut(command, " ")
+	}
+	if exe == "" {
+		return "", "", false
+	}
+	u := (&neturl.URL{Scheme: "file", Path: "/" + strings.ReplaceAll(file, `\`, "/")}).String()
+	if strings.Contains(rest, "%1") {
+		rest = strings.Replace(rest, "%1", u, 1)
+	} else {
+		rest += " " + u
+	}
+	return exe, `"` + exe + `" ` + strings.TrimSpace(rest), true
 }

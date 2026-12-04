@@ -344,7 +344,7 @@ func TestManyPowerShellBlocksStayFast(t *testing.T) {
 		if r.Matches("Bash", line) {
 			t.Error("no git push here")
 		}
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > 5*time.Second && !raceOn {
 			t.Errorf("%d bytes took %v", len(line), d)
 		}
 	}

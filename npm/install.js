@@ -137,9 +137,10 @@ function refreshHookCopy(bin) {
   const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
   const copy = path.join(home, "bin", EXE);
   const windows = process.platform === "win32";
-  // Only an unprivileged install by the copy's owner refreshes it: never root (`sudo npm i -g` would
-  // run or write through a binary and folder the user controls), never through a symlink. Windows has
-  // no uid: npm's global folder and the copy are both in the user's profile, as with `paws init`.
+  // Only an unprivileged install by the copy's owner refreshes it: never root or an elevated Windows
+  // shell (`sudo npm i -g` would run or write through a binary and folder the user controls), never
+  // through a symlink. Windows has no uid: npm's global folder and the copy are both in the user's
+  // profile, as with `paws init`.
   if (!windows && process.getuid() === 0) return;
   const dir = path.dirname(copy);
   let st, dst;
@@ -150,6 +151,10 @@ function refreshHookCopy(bin) {
     return; // no copy yet
   }
   if (!st.isFile() || !dst.isDirectory()) return;
+  if (windows && elevated()) {
+    console.warn(`unbound-paws: left the paws hook binary at ${copy} alone in an elevated shell; run \`npm i -g unbound-paws@latest\` again in a normal one`);
+    return;
+  }
   if (!windows) {
     const uid = process.getuid();
     if (st.uid !== uid || dst.uid !== uid || (dst.mode & 0o022) !== 0) return;
@@ -166,8 +171,15 @@ function refreshHookCopy(bin) {
     if (!m || /dev/.test(m[1]) || !newer(pkg.version, m[1])) return;
   }
   // Windows can't replace a running .exe but can rename it: the old one moves aside (a hook mid-run
-  // keeps using it), after the previous leftover is cleared, as `paws init` does.
-  if (windows) fs.rmSync(`${copy}.old`, { force: true });
+  // keeps using it), after the previous leftover is cleared, as `paws init` does. A leftover that
+  // still runs can't be deleted either, so it moves aside under another name.
+  if (windows) {
+    try {
+      fs.rmSync(`${copy}.old`, { force: true });
+    } catch {
+      fs.renameSync(`${copy}.old`, `${copy}.old.${process.pid}`);
+    }
+  }
   const staged = path.join(dir, `.${EXE}.${process.pid}`);
   fs.copyFileSync(bin, staged, fs.constants.COPYFILE_EXCL); // never through a planted file or link
   fs.chmodSync(staged, 0o755);
@@ -184,6 +196,17 @@ function refreshHookCopy(bin) {
     fs.renameSync(staged, copy);
   }
   console.log(`updated the paws hook binary at ${copy}`);
+}
+
+// elevated reports whether this Windows process runs elevated (high integrity), as `Run as
+// administrator` does; when whoami can't tell, it counts as elevated.
+function elevated() {
+  try {
+    const whoami = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "whoami.exe");
+    return execFileSync(whoami, ["/groups"], { encoding: "utf8", timeout: 5000 }).includes("S-1-16-12288");
+  } catch {
+    return true;
+  }
 }
 
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary

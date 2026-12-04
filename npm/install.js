@@ -149,8 +149,9 @@ function refreshHookCopy(bin) {
   try {
     st = fs.lstatSync(copy);
     dst = fs.lstatSync(dir);
-  } catch {
-    return true; // no copy yet
+  } catch (err) {
+    // No copy yet: nothing to refresh. Any other error (a folder it can't search) leaves it for a later run.
+    return err.code === "ENOENT";
   }
   if (!st.isFile() || !dst.isDirectory()) return true;
   if (windows && elevated()) {

@@ -58,9 +58,19 @@ func psTexts(line string, depth int) []string {
 		return nil
 	}
 	u := unquoted(line)
-	bodies := funcBodies(u)
+	// The regexes cost about a second per 20 MB, so they run only when they can match: a block needs an unquoted {,
+	// a script one of the words that run one.
+	brace := strings.IndexByte(u, '{') >= 0
+	var bodies [][2]int
+	if brace {
+		bodies = funcBodies(u)
+	}
+	var found [][]int
+	if brace || hasScriptWord(u) {
+		found = psStart.FindAllStringIndex(u, -1)
+	}
 	var starts [][]int
-	for _, m := range psStart.FindAllStringIndex(u, -1) {
+	for _, m := range found {
 		if inside(m[0], bodies) {
 			continue // a function's body runs where it is called, not where it is defined
 		}
@@ -105,6 +115,19 @@ func psTexts(line string, depth int) []string {
 		}
 	}
 	return out
+}
+
+// scriptWords are the words psStart's scripts start with, in lower case.
+var scriptWords = []string{"pwsh", "powershell", "iex", "invoke-expression", "cmd"}
+
+func hasScriptWord(u string) bool {
+	l := strings.ToLower(u)
+	for _, w := range scriptWords {
+		if strings.Contains(l, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

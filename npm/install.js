@@ -209,6 +209,15 @@ function elevated() {
   }
 }
 
+// finishUpdate rewrites the registered paws hooks the way this version writes them, as `unbound-paws update`
+// does after its own npm install. On Windows that update can't run npm itself, so this is the only step that
+// moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
+// as with the hook binary.
+function finishUpdate(bin) {
+  if (process.platform !== "win32" || elevated()) return;
+  execFileSync(bin, ["update", "--finish"], { stdio: "inherit", timeout: 60000 });
+}
+
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary
 // itself, so the command (and the Claude Code hook that runs it) doesn't start Node on every call.
 // Windows keeps the Node launcher: npm's .cmd shim there always runs node.
@@ -237,6 +246,11 @@ if (require.main === module) {
         refreshHookCopy(bin);
       } catch (err) {
         console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
+      }
+      try {
+        finishUpdate(bin);
+      } catch (err) {
+        console.warn(`unbound-paws: could not refresh the paws hooks: ${err.message} (run \`unbound-paws init\` again)`);
       }
     },
     (err) => {

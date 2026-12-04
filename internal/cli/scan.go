@@ -414,7 +414,7 @@ func scanCatalog(cat catalogTriggers) (history.Catalog, error) {
 		out.Skills[s.Name] = true
 		for i, a := range s.Actions {
 			out.MCPPatterns = append(out.MCPPatterns, history.MCPPatterns(a.Tool)...)
-			name := ruleFileName(s.Name, a.ID, i)
+			name := gate.PortalRuleName(s.Name, a.ID, i)
 			data, err := managedRuleFile(s.Name, name, a, "")
 			if err != nil {
 				continue

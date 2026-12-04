@@ -170,6 +170,9 @@ and credentials saved for any other http address are refused. From then on:
 - **`unbound-paws sync`** does both at once and prints what it did;
 - **`unbound-paws login`** syncs once, so the portal sees the machine right away.
 
+A pack binding the portal also sets (same skill, same action, same trigger) gives way to the portal's copy, so
+one call gets one deny; it gates again only while the portal's skill isn't installed.
+
 `unbound-paws logout` deletes the token and removes every rule and digest the portal
 config wrote, and `~/.paws/portal/state.json`. A 401 from the portal (the
 login was revoked) does the same, from `unbound-paws sync` or a hook round; `paws

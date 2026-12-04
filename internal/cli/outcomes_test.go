@@ -1132,3 +1132,44 @@ func TestSyncBackgroundTurnRunsTheHookRound(t *testing.T) {
 func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
 	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
 }
+
+// A skill action set both by the portal and by a pack paws installed is one rule, the portal's: one deny, and one
+// outcome, graded with the portal's checks.
+func TestAPackCopyOfAPortalActionGradesOnce(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	codexSkill(t, "coreutils") // paws installs a portal rule's skill; without it the rule never denies
+	writeRule(t, filepath.Join(home, "portal", "coreutils--rm-gate.md"), strings.Replace(rmRule, "name: rm-gate", "name: coreutils--rm-gate", 1))
+	writeRule(t, filepath.Join(home, "packs", "filesystem", "rm.md"), "name: rm-gate\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: '\\brm\\s+-\\S*r'\naction:\n  type: require-skill\n  skill: coreutils\n")
+	transcript := filepath.Join(t.TempDir(), "sess-dup.jsonl")
+	start := time.Now().Add(-20 * time.Second)
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{
+		{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true},
+		{"ls build", "a.o", false},
+		{"rm -rf build", "", false},
+	})
+	ev := map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-dup", "transcript_path": transcript, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}}
+	runGate(t, ev)
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": "sess-dup", "transcript_path": transcript, "cwd": cwd})
+	var denies, outcomes []map[string]any
+	for _, rec := range auditLines(t, home) {
+		switch {
+		case rec["verdict"] == "deny":
+			denies = append(denies, rec)
+		case rec["event"] == "outcome":
+			outcomes = append(outcomes, rec)
+		}
+	}
+	if len(denies) != 1 || denies[0]["rule"] != "coreutils--rm-gate" {
+		t.Errorf("want one deny, by the portal's rule; got %v", denies)
+	}
+	if len(outcomes) != 1 || outcomes[0]["rule"] != "coreutils--rm-gate" || outcomes[0]["outcome"] != "fixed" {
+		t.Errorf("want one outcome, the portal rule's, fixed; got %v", outcomes)
+	}
+}

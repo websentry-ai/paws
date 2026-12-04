@@ -116,7 +116,8 @@ repo's `.claude/settings.json`.
 **Codex ignores the rules.** Codex runs a new hook only after you trust it: start Codex, run `/hooks` and trust paws.
 
 **What did paws do?** Every decision is a line in `~/.paws/audit.log`. `unbound-paws list` shows fire counts, and
-`unbound-paws ui` shows them per rule on a local page.
+`unbound-paws ui` shows them per rule on a local page. Only the browser tab that opens the one-time link `ui`
+prints can read that page's data; run `ui` again to open it in another browser.
 
 **Turn it off fast.** `unbound-paws uninstall --hook-only` (add `--global` for the user-wide hook) removes the Claude
 Code hook and the paws skill, and leaves your rules, packs and other skills alone. For Codex, run it again with

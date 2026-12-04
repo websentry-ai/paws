@@ -134,7 +134,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo done # ; git push`, false, false},                       // a comment, also for the whole-line regex
 		{`function publish { x; git push }`, false, false},             // an uncalled body, also for the whole-line regex
 		{`function publish { x; git push }; publish`, false, true},
-		{`Write-Output "$(git <# note #> push)"`, false, true},                          // a comment inside $( ) in a string
+		{`Write-Output "$(git <# note #> push)"`, false, true}, // a comment inside $( ) in a string
+		{`& git '--no-pager' push`, false, true},               // a quoted git option
+		{`& git "--no-pager" "commit" -m x`, true, false},
+		{`function p($x) { Write-Output ready; git push }; Write-Output "$(p 1)"`, false, true}, // a call inside "$( )"
+		{`function p($x) { Write-Output ready; git push }; Write-Output "p 1"`, false, false},
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},

@@ -18,7 +18,7 @@ const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+
 	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["'{]?|(?i:iex|invoke-expression)(\s+-(?i:command))?\s+["']?|` +
 	`(["']([^"'\n]*[\\/])?(?i:cmd(\.exe)?)["']|(\S*[\\/])?(?i:cmd(\.exe)?))\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
-const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?|\s+--%)*` // --%: PowerShell's stop-parsing token
+const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+["']?--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|[^\s'"]+))?["']?|\s+--%)*` // quoted options: & git '--no-pager' push; --%: PowerShell's stop-parsing token
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
@@ -289,19 +289,30 @@ func hasScriptWord(u string) bool {
 // quoted name after & or . (& 'p'). seg is changed: its strings are blanked.
 func commandWords(seg []byte, words map[string]bool) {
 	var q byte
-	from := 0
-	for i, c := range seg {
+	var outer []byte // as in unquoted: a $( ) inside "..." is code, so a call there counts ("$(p 1)")
+	var depth []int
+	var str []byte // the text of the string being read, for & 'p'
+	start := 0
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
 		switch {
+		case q == '"' && c == '$' && i+1 < len(seg) && seg[i+1] == '(':
+			outer, depth, q = append(outer, q), append(depth, 0), 0
+		case q == 0 && len(outer) > 0 && c == '(':
+			depth[len(depth)-1]++
+		case q == 0 && len(outer) > 0 && c == ')':
+			if depth[len(depth)-1]--; depth[len(depth)-1] == 0 {
+				q, outer, depth = outer[len(outer)-1], outer[:len(outer)-1], depth[:len(depth)-1]
+			}
 		case q == 0 && (c == '\'' || c == '"'):
-			q, from = c, i+1
+			q, start, str, seg[i] = c, i, str[:0], ' '
 		case q != 0 && c == q:
-			q = 0
-			if p := prevByte(seg, from-1); p == '&' || p == '.' {
-				words[strings.ToLower(noScope(string(seg[from:i])))] = true
+			q, seg[i] = 0, ' '
+			if p := prevByte(seg, start); p == '&' || p == '.' {
+				words[strings.ToLower(noScope(string(str)))] = true
 			}
-			for k := from - 1; k <= i; k++ {
-				seg[k] = ' '
-			}
+		case q != 0:
+			str, seg[i] = append(str, c), ' '
 		}
 	}
 	for i := 0; i < len(seg); i++ {

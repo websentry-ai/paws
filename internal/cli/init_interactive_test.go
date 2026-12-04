@@ -34,7 +34,7 @@ func askEnv(t *testing.T, input string, raw bool) (home, repo string) {
 
 // Arrow keys: Claude Code comes ticked (found), down and space tick Codex, enter confirms; up picks "this repo".
 func TestInitAsksWithArrowKeys(t *testing.T) {
-	_, repo := askEnv(t, "\x1b[B \r\x1b[A\r", true)
+	home, repo := askEnv(t, "\x1b[B \r\x1b[A\r", true)
 	code, out := captureStdout(t, func() int { return Init(nil) })
 	if code != 0 {
 		t.Fatalf("init exit %d: %s", code, out)
@@ -48,9 +48,11 @@ func TestInitAsksWithArrowKeys(t *testing.T) {
 	if strings.Count(out, "asks you to trust a repo's hook in each repo") != 1 {
 		t.Errorf("Codex in this repo only: say once that it asks to trust the hook in each repo:\n%s", out)
 	}
-	// The temp repo's path is as long as the OS makes it: count it as a short one.
+	// The temp repo's path is as long as the OS makes it: count it as a short one, and the temp home too (on Windows
+	// the hook command names the binary in it).
 	real, _ := filepath.EvalSymlinks(repo)
-	for _, l := range strings.Split(strings.ReplaceAll(out, real, "~/repo"), "\n") {
+	realHome, _ := filepath.EvalSymlinks(home)
+	for _, l := range strings.Split(strings.NewReplacer(real, "~/repo", realHome, "~", home, "~").Replace(out), "\n") {
 		if len(l) > 100 && !strings.Contains(l, "\x1b") {
 			t.Errorf("a line wraps at 100 columns: %q", l)
 		}

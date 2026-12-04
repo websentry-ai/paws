@@ -3,6 +3,7 @@ package hook
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,9 @@ func TestTurnCallsFailsOnAnUnreadableSubagentLog(t *testing.T) {
 	writeLog(t, path, `{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"go"}}`)
 	sub := filepath.Join(dir, "s", "subagents", "agent-a.jsonl")
 	writeLog(t, sub, "{}")
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 000 doesn't make a file unreadable on Windows")
+	}
 	if err := os.Chmod(sub, 0o000); err != nil { // there, but not readable
 		t.Fatal(err)
 	}

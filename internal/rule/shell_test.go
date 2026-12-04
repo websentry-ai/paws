@@ -50,6 +50,20 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`if ($ok) { npm test } else { git push }`, false, true},
 		{`& "git.exe" push`, false, true},
 		{`& 'git' commit -m x`, true, false},
+		{`echo "a; try { git push }"`, false, false}, // a block keyword inside quotes starts nothing
+		{`Write-Output 'x; if ($y) { git commit -m z }'`, false, false},
+		{`Write-Output "a"; try { git push } catch { }`, false, true},
+		{`if ($m -eq "a;b") { git push }`, false, true},
+		{"Write-Output \"`\"; try { git push }\"", false, false},
+		{`$out = git push 2>&1`, false, true}, // PowerShell assignment
+		{`$r = git.exe commit -m x`, true, false},
+		{`$o = & "git.exe" commit -m x`, true, false},
+		{`echo '$o = git push'`, false, false},
+		{`cmd /c "git push"`, false, true}, // cmd
+		{`cmd.exe /C git commit -m x`, true, false},
+		{`echo cmd /c git push`, false, false},
+		{`try { x } catch [A], [B] { git push }`, false, true},
+		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

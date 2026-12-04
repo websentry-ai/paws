@@ -12,6 +12,8 @@ func TestRegexDisplayReadsTheCatalogAnchor(t *testing.T) {
 	for re, want := range map[string]string{
 		rule.CommandStart + `gh\s+pr\s+(create|edit)\b`: "gh pr (create|edit)",
 		`(^|[;&|\n])\s*gh\s+pr\s+(create|edit)\b`:       "gh pr (create|edit)",
+		// a trigger as the catalog stores it
+		`((^|[;&|\n])\s*|\$\()(\(\s*|(sudo\s+)?(\S*/)?(ba|z|da|k)?sh(\s+-\w+)*\s+-\w*c\w*\s+["']?)*\s*gh\s+pr\s+create\b`: "gh pr create",
 	} {
 		if got := regexDisplay(re); got != want {
 			t.Errorf("regexDisplay(%q) = %q, want %q", re, got, want)

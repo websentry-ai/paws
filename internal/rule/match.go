@@ -7,16 +7,23 @@ import (
 
 // The regexes below read a Bash line whole. The shell parser (shell.go) adds the git it finds by its words.
 //
-// gitAnchor requires git to start a command: at the start, after ;/&/|/newline, or inside $( ) (which runs even
-// within double quotes), then through any mix of ( subshells and shells that run a script (bash -c "...",
+// gitStart requires git to start a command: at the start, after ;/&/|/newline, or inside $( ) (which runs even
+// within double quotes). gitWrap then reads through any mix of ( subshells and shells that run a script (bash -c "...",
 // sh -lc '...', /bin/zsh -ec "...": c anywhere in the combined short flags), as in bash -c '(git push)'. Echoed
 // text and commit messages can't trip it: a "(" or a "bash -c" inside a quoted argument doesn't start a command.
-// PowerShell's own ways to run a line count too, which the Bash parser can't see into: the block of an if, foreach,
-// while, switch, else, try, catch, finally or do that starts a command (if ($x) { git push }), pwsh -Command "...",
-// powershell -c '...' and iex / Invoke-Expression.
-const gitAnchor = `((^|[;&|\n])\s*|(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|catch(\s*\[[^\]\n]*\])*|finally|do)\s*\{\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
-	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?)*\s*`
-const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=\S+)?)*`
+// PowerShell's and cmd's own ways to run a line count too, which the Bash parser can't see into: pwsh -Command "...",
+// powershell -c '...', iex / Invoke-Expression, cmd /c and an assignment ($out = git push).
+const gitStart = `((^|[;&|\n])\s*|\$\()`
+const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
+	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
+	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
+
+// gitBlock is where a PowerShell block starts a command: the block of an if, foreach, while, switch, else, try,
+// catch, finally or do that itself starts a command or follows a } (if ($x) { git push }). It is matched against
+// unquoted (below), so `echo "a; try { git push }"` doesn't trip it.
+const gitBlock = `(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|catch(\s*\[[^\]\n]*\](\s*,)?)*|finally|do)\s*\{\s*`
+
+const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
@@ -28,9 +35,36 @@ const gitEnd = `($|[^\w-])`
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
 var (
-	gitCommitRe = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe   = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe      = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushRe        = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitBlockRe = regexp.MustCompile(gitBlock + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushBlockRe   = regexp.MustCompile(gitBlock + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
 )
+
+// gitRuns reports whether line runs the git subcommand that re (from gitStart) or blockRe (from gitBlock) finds.
+func gitRuns(line string, re, blockRe *regexp.Regexp) bool {
+	return re.MatchString(line) || blockRe.MatchString(unquoted(line))
+}
+
+// unquoted blanks the separators and braces inside PowerShell quotes ('...' as is, "..." with ` escapes), so a block
+// keyword in a quoted argument starts no command. Quoted names stay, as in if ($x) { & "git.exe" push }.
+func unquoted(line string) string {
+	b := []byte(line)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case q == 0 && (c == '\'' || c == '"'):
+			q = c
+		case q == c:
+			q = 0
+		case q == '"' && c == '`':
+			i++
+		case q != 0 && strings.IndexByte(";&|{}\n", c) >= 0:
+			b[i] = ' '
+		}
+	}
+	return string(b)
+}
 
 // fileTools carry a file path target (file_path, notebook_path), the only tools a file_glob can match.
 var fileTools = map[string]bool{"Read": true, "Write": true, "Edit": true, "NotebookEdit": true}
@@ -70,12 +104,12 @@ func (r *Rule) Matches(tool, target string) bool {
 	}
 	switch r.Event {
 	case "pre-commit":
-		return gitCommitRe.MatchString(target) || anyCommand(cmds, func(c command) bool {
+		return gitRuns(target, gitCommitRe, gitCommitBlockRe) || anyCommand(cmds, func(c command) bool {
 			sub := gitSubcommand(c.words)
 			return sub == "commit" || sub == "commit-tree"
 		})
 	case "pre-push":
-		return gitPushRe.MatchString(target) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
+		return gitRuns(target, gitPushRe, gitPushBlockRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
 	}
 	return true
 }

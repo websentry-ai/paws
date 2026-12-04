@@ -30,6 +30,8 @@ Loads humanizer before a PR body goes out.
 | `pre-push` | a Bash call that runs `git push` anywhere in it | the command |
 | `session-start` | a session starting | `startup`, `resume`, `clear` or `compact` |
 
+On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, an `if`/`try`/`catch` block, `pwsh -Command`, `iex`, `cmd /c` and `$out = git push`. They do not see git spelled with PowerShell escapes (``g`it``) or started by `Start-Process`.
+
 Per tool, `pre-tool` matches against:
 
 | Tool | Target |

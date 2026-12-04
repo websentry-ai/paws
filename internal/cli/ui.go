@@ -304,9 +304,14 @@ func openBrowser(url string) {
 	case "darwin":
 		cmd = exec.Command("open", url)
 	case "windows":
-		if cmd = browserFor(url); cmd == nil {
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		// A local file (paws ui's redirect page) goes to the http browser; a web address (login's) opens as before,
+		// and so does the file when that browser won't start.
+		if !strings.Contains(url, "://") {
+			if cmd = browserFor(url); cmd != nil && cmd.Start() == nil {
+				return
+			}
 		}
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}

@@ -99,10 +99,16 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`function p { if ($ok) { git push } }; & p`, false, true},
 		{`function p { if ($true) { git push } }; & 'p'`, false, true}, // a quoted call
 		{`function p { if ($true) { git commit -m x } }; . "p"`, true, false},
-		{`$result = if ($ok) { git push }`, false, true},                                // control flow as a value
-		{`if ($ok) { Write-Output { git push } }`, false, false},                        // a script block passed as a value doesn't run
-		{`function p { if ($true) { git push } }; $result = p`, false, true},            // a call as a value
-		{`if (@{enabled = $true}) { git push }`, false, true},                           // a hashtable in a condition
+		{`$result = if ($ok) { git push }`, false, true},                     // control flow as a value
+		{`if ($ok) { Write-Output { git push } }`, false, false},             // a script block passed as a value doesn't run
+		{`function p { if ($true) { git push } }; $result = p`, false, true}, // a call as a value
+		{`if (@{enabled = $true}) { git push }`, false, true},                // a hashtable in a condition
+		{`function p($x) { git push }; p 1`, false, true},                    // a function with parameters
+		{`& Invoke-Expression -Command 'git push'`, false, true},
+		{`& pwsh -Command { git push }`, false, true},
+		{`& Start-Process -ArgumentList 'push' -FilePath git`, false, true}, // arguments before the program
+		{`Start-Process -ArgumentList 'commit','-m','push' -FilePath git.exe -Wait`, true, false},
+		{`Start-Process -ArgumentList 'push' -FilePath notepad`, false, false},
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},

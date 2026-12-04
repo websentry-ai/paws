@@ -15,7 +15,7 @@ import (
 // powershell -c '...', iex / Invoke-Expression, cmd /c and an assignment ($out = git push).
 const gitStart = `((^|[;&|\n])\s*|[$@\]]\()`
 const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
-	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
+	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["'{]?|(?i:iex|invoke-expression)(\s+-(?i:command))?\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
 const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
@@ -34,15 +34,24 @@ const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.
 // positionally (Start-Process -Wait -FilePath git -ArgumentList 'push','origin'; Start-Process git push).
 const psOpts = `(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?`
 const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+(-filepath\s+)?)` + gitName + psOpts +
-	`(?i:\s+-(argumentlist|args))?\s+(@\(\s*)?` +
-	// git's own options before the subcommand, inside the quoted arguments: '-C repo push', '-C','repo','push'
-	`(["'](-[\w-]+(=[^\s,'"]+)?["']?[\s,]+["']?([^-\s,'"][^\s,'"]*["']?[\s,]+["']?)?)*)?`
+	`(?i:\s+-(argumentlist|args))?\s+` + gitProcArgs
+
+// gitProcArgs opens git's arguments: git's own options may come before the subcommand, inside the quoted arguments
+// ('-C repo push', '-C','repo','push').
+const gitProcArgs = `(@\(\s*)?(["'](-[\w-]+(=[^\s,'"]+)?["']?[\s,]+["']?([^-\s,'"][^\s,'"]*["']?[\s,]+["']?)?)*)?`
+
+// gitProcLate is Start-Process given its arguments before -FilePath git (Start-Process -ArgumentList 'push' -FilePath
+// git): the subcommand, then the program further on.
+func gitProcLate(sub string) string {
+	return gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+-(argumentlist|args)\s+)` + gitProcArgs + sub + gitEnd +
+		`[^;|\n]*?\s(?i:-filepath)\s+` + gitName + `($|[\s;|)])`
+}
 
 var (
 	gitCommitRe     = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
 	gitPushRe       = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
-	gitCommitProcRe = regexp.MustCompile(gitProc + `commit(-tree)?` + gitEnd)
-	gitPushProcRe   = regexp.MustCompile(gitProc + `push` + gitEnd)
+	gitCommitProcRe = regexp.MustCompile(gitProc + `commit(-tree)?` + gitEnd + `|` + gitProcLate(`commit(-tree)?`))
+	gitPushProcRe   = regexp.MustCompile(gitProc + `push` + gitEnd + `|` + gitProcLate(`push`))
 )
 
 // psStart opens what PowerShell runs as commands of their own, which the Bash parser can't read:
@@ -53,7 +62,7 @@ var (
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
-	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
+	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
 // ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
@@ -253,7 +262,10 @@ func funcBodies(u string) (idle, called [][2]int) {
 		}
 		name := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(u[m[0]:m[1]-1]), "()"))
 		if f := strings.Fields(name); len(f) > 1 { // function name, function name (...)
-			name = strings.TrimSuffix(f[1], "(")
+			name = f[1]
+		}
+		if i := strings.IndexByte(name, '('); i >= 0 { // function p($x), p()
+			name = name[:i]
 		}
 		defs = append(defs, def{name, m[0], end, [2]int{m[1] - 1, end}})
 		all = append(all, [2]int{m[1] - 1, end})

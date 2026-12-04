@@ -115,6 +115,7 @@ func TestIsPawsCommand(t *testing.T) {
 		`PAWS_MANAGED=1 '/Users/me/.paws/bin/paws-dev' gate`,    // 0.3.0 kept a source build's name
 		`& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`, // Codex on Windows runs hooks in PowerShell
 		`& 'C:\Users\O''Brien\.paws\bin\paws.exe' gate --agent codex`,
+		"& 'C:\\Users\\O\u2019\u2019Brien\\paws.exe' gate --agent codex", // a typographic quote, doubled
 	} {
 		if !isPawsCommand(c) {
 			t.Errorf("isPawsCommand(%q) = false, want true", c)
@@ -136,7 +137,8 @@ func TestIsPawsCommand(t *testing.T) {
 		`PAWS_MANAGED=1 '/x/scan'; '/x/paws-dev' gate`, // marked, but not one quoted path
 		`& 'C:\a'b'\paws.exe' gate --agent codex`,      // not one PowerShell-quoted path
 		`& 'C:\x\scan.exe'; & 'C:\x\paws.exe' gate`,
-		`& "C:\x\paws.exe" gate`, // double quotes expand $ in PowerShell; init never writes them
+		`& "C:\x\paws.exe" gate`,                       // double quotes expand $ in PowerShell; init never writes them
+		"& 'C:\\x\u2019; calc; \u2019\\paws.exe' gate", // PowerShell ends the string at a typographic quote too
 	} {
 		if isPawsCommand(c) {
 			t.Errorf("isPawsCommand(%q) = true, want false", c)

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/harness"
 )
 
@@ -422,8 +423,11 @@ func isPawsCommand(command string) bool {
 			return false
 		}
 	case strings.HasPrefix(prog, "& '") && len(prog) >= 4: // PowerShell, as Codex runs hooks on Windows
-		path = strings.ReplaceAll(prog[3:len(prog)-1], "''", "'")
-		if "& '"+strings.ReplaceAll(path, "'", "''")+"'" != prog {
+		path = prog[3 : len(prog)-1]
+		for _, q := range codex.PSQuotes {
+			path = strings.ReplaceAll(path, q+q, q)
+		}
+		if "& "+codex.PSQuote(path) != prog {
 			return false
 		}
 	default:

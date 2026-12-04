@@ -589,7 +589,11 @@ func updateFinish() int {
 				continue
 			}
 			plain := unguard(command)
-			changed, err := ensureHooksFor(a, doc, plain, plain != command)
+			guarded := plain != command
+			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok {
+				plain = a.HookCommand(gate) // a command this version writes another way (Codex's on Windows, 0.5.1)
+			}
+			changed, err := ensureHooksFor(a, doc, plain, guarded)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "paws: %s: %v\n", path, err)
 				code = 1

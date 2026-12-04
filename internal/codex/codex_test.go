@@ -106,6 +106,8 @@ func TestHookCommandOnWindowsCallsThePath(t *testing.T) {
 		{"windows", `'C:\Users\me\.paws\bin\paws.exe' gate`, `& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`},
 		{"windows", `'C:\Users\O'\''Brien\.paws\bin\paws.exe' gate`, `& 'C:\Users\O''Brien\.paws\bin\paws.exe' gate --agent codex`},
 		{"windows", "unbound-paws gate", "unbound-paws gate --agent codex"},
+		{"windows", `& 'C:\Users\me\.paws\bin\paws.exe' gate`, `& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`},
+		{"windows", "'C:\\Users\\O\u2019Brien\\paws.exe' gate", "& 'C:\\Users\\O\u2019\u2019Brien\\paws.exe' gate --agent codex"},
 		{"darwin", `'/Users/me/.paws/bin/paws' gate`, `'/Users/me/.paws/bin/paws' gate --agent codex`},
 		{"linux", `"$HOME/.paws/bin/paws" gate`, `"$HOME/.paws/bin/paws" gate --agent codex`},
 	} {

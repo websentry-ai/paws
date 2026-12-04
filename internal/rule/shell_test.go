@@ -69,6 +69,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Start-Process git -ArgumentList push -Wait`, false, true},
 		{`Start-Process -FilePath "git.exe" -ArgumentList 'commit','-m','x'`, true, false},
 		{`Start-Process notepad -ArgumentList push`, false, false},
+		{`echo 'Start-Process git -ArgumentList push'`, false, false},
+		{`if ($ok) { Start-Process git -ArgumentList push }`, false, true},
 		{`pwsh -c "if ($ok) { git push }"`, false, true},
 		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},
 		{`pwsh -NoProfile -ExecutionPolicy Bypass -c "git commit -m x"`, true, false},
@@ -213,6 +215,11 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		`if ($true) { Write-Output ready; npm install posthog-js }`, `powershell -ExecutionPolicy Bypass -Command "npm install posthog-js"`} {
 		if !caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule sees the script %q runs", line)
+		}
+	}
+	for _, line := range []string{`if ($ok) { Write-Output 'example; npm install posthog-js' }`, `if ($ok) { Write-Output "a | npm install posthog-js" }`} {
+		if caret.Matches("Bash", line) {
+			t.Errorf("a ^ rule matched quoted text in %q", line)
 		}
 	}
 	if !r.Matches("Bash", "n`pm install posthog-js") {

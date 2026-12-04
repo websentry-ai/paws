@@ -29,9 +29,9 @@ const gitEnd = `($|[^\w-])`
 // shell parser would remove, and its & call doesn't parse as Bash.
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
-// gitProc is git started by PowerShell's Start-Process, the subcommand somewhere in its arguments
-// (Start-Process git -ArgumentList push).
-const gitProc = `(?i:\b(start-process|saps)\s+(-filepath\s+)?)` + gitName + `[^;|\n]*[\s'",]`
+// gitProc is git started by PowerShell's Start-Process, where a command starts, the subcommand somewhere in its
+// arguments (Start-Process git -ArgumentList push).
+const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)\s+(-filepath\s+)?)` + gitName + `[^;|\n]*[\s'",]`
 
 var (
 	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd + `|` + gitProc + `commit(-tree)?` + gitEnd)
@@ -85,14 +85,25 @@ func psTexts(line string, depth int) []string {
 	return out
 }
 
-// psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces.
-func psCommands(text string) []string {
+// psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
+// outside quotes: Write-Output 'a; npm install x' is one command.
+func psCommands(text string) []string { return splitOutsideQuotes(text, psSplit) }
+
+// splitOutsideQuotes is text cut at each match of sep outside quotes (see unquoted), each part trimmed, empty ones
+// dropped.
+func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
 	var out []string
-	for _, part := range psSplit.Split(text, -1) {
+	from := 0
+	add := func(part string) {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}
 	}
+	for _, m := range sep.FindAllStringIndex(unquoted(text), -1) {
+		add(text[from:m[0]])
+		from = m[1]
+	}
+	add(text[from:])
 	return out
 }
 

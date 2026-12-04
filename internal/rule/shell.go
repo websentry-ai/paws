@@ -504,7 +504,7 @@ func source(n syntax.Node) string {
 // not a command: a heredoc into cat or python, a commit message, an echo's quoted argument. A script a shell runs is
 // (bash -c '...', a heredoc into sh, eval), and so is a function's body where the line calls it.
 // Each command is one the line may run: which side of && or || ran isn't known here. A line that doesn't
-// parse (one cut short mid-heredoc, say) is split at &&, ||, ;, | and newlines instead, as written.
+// parse (one cut short mid-heredoc, say) is split at &&, ||, ;, | and newlines outside quotes instead, as written.
 func Commands(line string) []string {
 	var out []string
 	for _, c := range parseLine(line) {
@@ -519,8 +519,8 @@ func Commands(line string) []string {
 			lines = append(lines, t)
 		}
 		for _, l := range lines {
-			for _, part := range roughSplit.Split(l, -1) {
-				if part = strings.TrimLeft(strings.TrimSpace(part), "( "); part != "" && !slices.Contains(out, part) {
+			for _, part := range splitOutsideQuotes(l, roughSplit) {
+				if part = strings.TrimLeft(part, "( "); part != "" && !slices.Contains(out, part) {
 					out = append(out, part)
 				}
 			}

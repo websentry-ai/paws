@@ -48,11 +48,12 @@ func TestCommands(t *testing.T) {
 		// Cut short inside a heredoc: split roughly, so the commit is still seen as one.
 		"cd x && git commit -F - <<'EOF'\nfix: y": {"cd x", "git commit -F - <<'EOF'", "fix: y"},
 		// PowerShell: the commands of a block or a script it runs.
-		`if ($ok) { git push -f }`:              {"if ($ok) { git push -f }", "git push -f"},
-		`pwsh -Command "npm test; git push -f"`: {"pwsh -Command npm test; git push -f", "npm test", "git push -f"},
-		`Write-Output "if ($ok) { git push }"`:  {"Write-Output if ($ok) { git push }"},
-		"g`it push -f":                          {"g`it push -f", "git push -f"},
-		"if ($ok) { g`it push -f }":             {"if ($ok) { g`it push -f }", "if ($ok) { git push -f }", "g`it push -f", "git push -f"},
+		`if ($ok) { git push -f }`:                {"if ($ok) { git push -f }", "git push -f"},
+		`pwsh -Command "npm test; git push -f"`:   {"pwsh -Command npm test; git push -f", "npm test", "git push -f"},
+		`Write-Output "if ($ok) { git push }"`:    {"Write-Output if ($ok) { git push }"},
+		"if ($ok) { Write-Output 'a; git push' }": {"if ($ok) { Write-Output 'a; git push' }", "Write-Output 'a; git push'"},
+		"g`it push -f":              {"g`it push -f", "git push -f"},
+		"if ($ok) { g`it push -f }": {"if ($ok) { g`it push -f }", "if ($ok) { git push -f }", "g`it push -f", "git push -f"},
 	}
 	for line, want := range cases {
 		if got := Commands(line); !slices.Equal(got, want) {

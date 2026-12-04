@@ -18,7 +18,7 @@ const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+
 	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["'{]?|(?i:iex|invoke-expression)(\s+-(?i:command))?\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
-const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
+const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?|\s+--%)*` // --%: PowerShell's stop-parsing token
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
@@ -100,8 +100,10 @@ func psTexts(line string, depth int) []string {
 		}
 	}
 	var out []string
-	for _, c := range called { // a body that runs where the line calls it
-		out = append(out, strings.TrimLeft(line[c[0]+1:c[1]], " \t\r\n"))
+	for _, c := range called { // a body that runs where the line calls it, read again for what it defines and calls
+		body := line[c[0]+1 : c[1]]
+		out = append(out, strings.TrimLeft(body, " \t\r\n"))
+		out = append(out, psTexts(body, depth+1)...)
 	}
 	for i, m := range starts {
 		end := len(line)
@@ -594,7 +596,12 @@ func (r *Rule) Matches(tool, target string) bool {
 	if t := noTicks(texts[len(texts)-1]); t != texts[len(texts)-1] {
 		texts = append(texts, t)
 	}
-	lines := len(texts) // the whole-line variants: as written, without comments, without ` escapes
+	for _, t := range texts { // & npm install runs npm install
+		if m := callOp.FindStringIndex(strings.TrimLeft(t, " \t")); m != nil {
+			texts = append(texts, strings.TrimLeft(t, " \t")[m[1]:])
+		}
+	}
+	lines := len(texts) // the whole-line variants: as written, without comments, without ` escapes or a leading &
 	for _, t := range texts {
 		for _, b := range psTexts(t, 0) {
 			texts = append(texts, b)

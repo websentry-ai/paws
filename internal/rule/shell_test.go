@@ -120,6 +120,10 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{"Start-Pro`cess <# note #> git -ArgumentList push", false, true},
 		{`function global:p { if ($x) { git push } }; & p`, false, true}, // a scoped name
 		{`function script:p { if ($x) { git commit -m x } }; script:p`, true, false},
+		{`& git --% push`, false, true}, // PowerShell's stop-parsing token
+		{`git --% commit -m x`, true, false},
+		{`function outer { function inner { git push }; inner }; outer`, false, true}, // a nested function a called one calls
+		{`function outer { function inner { git push } }; outer`, false, false},
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},
@@ -295,6 +299,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		if caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule matched quoted text in %q", line)
 		}
+	}
+	if !caret.Matches("Bash", "& npm install posthog-js") {
+		t.Error("a ^ rule sees what a leading & runs")
 	}
 	if !caret.Matches("Bash", "if ($true) { &\tnpm install posthog-js }") {
 		t.Error("& and a tab run what follows")

@@ -176,7 +176,7 @@ func (sp *splitter) runs(st *syntax.Stmt, words []string, depth int, funcs map[s
 	if len(words) == 0 {
 		return
 	}
-	switch name := path.Base(words[0]); {
+	switch name := progName(words[0]); {
 	case shells[name]:
 		script, isC, stdin := shellArgs(words[1:])
 		switch {
@@ -277,7 +277,7 @@ func shellWords(st *syntax.Stmt) []string {
 	if !ok {
 		return nil
 	}
-	if w := stripWrappers(callWords(call)); len(w) > 0 && shells[path.Base(w[0])] {
+	if w := stripWrappers(callWords(call)); len(w) > 0 && shells[progName(w[0])] {
 		return w
 	}
 	return nil
@@ -404,13 +404,20 @@ func skipFlags(w []string, shortValue string, longValue ...string) []string {
 	return w
 }
 
+// progName is the program a command word runs, as the shell parser sees it: its base name, after a / or a Windows \,
+// in lower case and without Windows' .exe, so C:\Program Files\Git\bin\BASH.EXE is bash (Windows ignores case).
+func progName(w string) string {
+	w = strings.ToLower(w[strings.LastIndexAny(w, `/\`)+1:])
+	if len(w) > 4 && strings.EqualFold(w[len(w)-4:], ".exe") {
+		w = w[:len(w)-4]
+	}
+	return w
+}
+
 // gitSubcommand is the subcommand of a git command ("commit" for `git -C repo -c a=b commit -m x`), or "". On Windows
 // git is git.exe, in any case, and its path may use backslashes.
 func gitSubcommand(words []string) string {
-	if len(words) == 0 {
-		return ""
-	}
-	if name := words[0][strings.LastIndexAny(words[0], `/\`)+1:]; name != "git" && !strings.EqualFold(name, "git.exe") {
+	if len(words) == 0 || progName(words[0]) != "git" {
 		return ""
 	}
 	for i := 1; i < len(words); i++ {

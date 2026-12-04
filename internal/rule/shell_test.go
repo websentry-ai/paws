@@ -25,6 +25,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`git.exe add -A; git.exe -C repo commit -m x`, true, false},
 		{`echo git.exe commit`, false, false},
 		{`git.exes commit`, false, false},
+		{`C:\Git\cmd\git.exe push`, false, true}, // PowerShell: the backslashes stay
+		{`bash.exe -c "git.exe commit -m x"`, true, false},
+		{`'C:\Program Files\Git\bin\bash.exe' -c 'git push'`, false, true},
+		{`C:\Git\bin\BASH.EXE -lc "git push"`, false, true},
+		{`echo C:\Git\cmd\git.exe push`, false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

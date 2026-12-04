@@ -42,7 +42,8 @@ type installMethod struct {
 // detectInstall tells how the binary at path (its real path, links resolved) was installed: a Homebrew cask keeps it
 // under <prefix>/Caskroom/unbound-paws, npm under <prefix>/lib/node_modules/unbound-paws (<prefix>\node_modules on
 // Windows), npx in its cache (which an update can't reach). Anything else is a release download (install.sh,
-// PAWS_INSTALL_DIR, a copied binary) that paws replaces itself.
+// install.ps1 or install.cmd, PAWS_INSTALL_DIR, a copied binary) that paws replaces itself, as running that installer
+// again would: the same release archive, checked against checksums.txt, renamed into place.
 func detectInstall(path string) installMethod {
 	// npm on Windows puts a .cmd (and .ps1) shim on PATH beside node_modules, and the binary stays in the package.
 	windows := runtime.GOOS == "windows"
@@ -92,11 +93,19 @@ func tool(path, name string) string {
 	return path
 }
 
-// byHand is how to update each way paws can be installed, for when paws can't tell or can't do it.
-const byHand = `Update it the way it was installed:
+// byHand is how to update each way paws can be installed on this OS, for when paws can't tell or can't do it.
+func byHand() string {
+	if runtime.GOOS == "windows" {
+		return `Update it the way it was installed:
+  npm:         npm install -g unbound-paws@latest
+  PowerShell:  irm https://paws.getunbound.ai/install.ps1 | iex
+  cmd:         curl -fsSL https://paws.getunbound.ai/install.cmd -o install.cmd && install.cmd && del install.cmd`
+	}
+	return `Update it the way it was installed:
   Homebrew:    brew upgrade --cask unbound-paws
   npm:         npm install -g unbound-paws@latest
   install.sh:  curl -fsSL https://paws.getunbound.ai/install.sh | bash`
+}
 
 // Update is `paws update [--check]`: bring paws to the latest release, the way it was installed. Only a person runs
 // it, in a terminal: an agent must not change the paws that gates it.
@@ -135,7 +144,7 @@ func Update(args []string) int {
 	}
 	current := targetVersion(target)
 	if strings.Contains(current, "dev") {
-		fmt.Fprintf(os.Stderr, "paws: this is a source build (%s); the latest release is %s. Update it with git pull and go build, or install a release.\n%s\n", printable(current), latest, byHand)
+		fmt.Fprintf(os.Stderr, "paws: this is a source build (%s); the latest release is %s. Update it with git pull and go build, or install a release.\n%s\n", printable(current), latest, byHand())
 		if check {
 			return 0
 		}
@@ -171,7 +180,7 @@ func Update(args []string) int {
 			return 1
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "paws: can't update %s itself: %s.\n%s\n", tilde(target), m.why, byHand)
+		fmt.Fprintf(os.Stderr, "paws: can't update %s itself: %s.\n%s\n", tilde(target), m.why, byHand())
 		return 1
 	}
 	// The new binary refreshes what a new version may need: the hook's copy in ~/.paws/bin, and hook entries whose

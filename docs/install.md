@@ -5,8 +5,27 @@ The short version is on the docs site: [Installation](https://paws.getunbound.ai
 
 ## Install
 
+Install or upgrade, macOS and Linux:
+
 ```bash
-curl -fsSL https://paws.getunbound.ai/install.sh | bash   # install or upgrade
+curl -fsSL https://paws.getunbound.ai/install.sh | bash
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://paws.getunbound.ai/install.ps1 | iex
+```
+
+Windows CMD:
+
+```bat
+curl -fsSL https://paws.getunbound.ai/install.cmd -o install.cmd && install.cmd && del install.cmd
+```
+
+Then turn it on:
+
+```bash
 unbound-paws init                 # on a terminal: pick the agents and this repo or every repo
 unbound-paws init --project       # Claude Code, this repo (or this folder, outside a repo): the default without a terminal
 unbound-paws init --global        # every repo for this user (~/.claude/settings.json)
@@ -23,6 +42,17 @@ checks it against the release's `checksums.txt`, installs it as
 `~/.local/bin/unbound-paws` (where Claude Code's own installer puts `claude`)
 and, if that folder isn't on your PATH, adds it in your shell's rc file. It
 doesn't touch Claude Code's settings. `bash -s 0.3.1` installs a given version.
+
+On Windows, `install.ps1` does the same: it downloads the release zip for your CPU (x64 or arm64), checks it against
+`checksums.txt` (and its Sigstore signature when `cosign` is installed, as `install.sh` does), installs
+`%USERPROFILE%\.local\bin\unbound-paws.exe` and, if that folder isn't on your PATH, adds it to your user PATH. It needs
+no admin rights, and running it again upgrades in place, even while a hook runs the old `unbound-paws.exe`. Like the
+npm install, it also updates the hook's copy in `~/.paws/bin`, except from an elevated (administrator) shell.
+`install.cmd` is the same file under the name CMD runs: its first lines hand the rest to Windows PowerShell. In Git
+Bash, the `install.sh` line hands over to `install.ps1`. A given version: `install.cmd 0.5.1` in CMD, or
+`$env:PAWS_VERSION = "0.5.1"` before the PowerShell line. The scripts read the same settings: `PAWS_INSTALL_DIR`
+(install somewhere else; PATH is then left to you), `PAWS_DOWNLOAD_BASE` (a mirror with the same release assets;
+needs a version) and `PAWS_NO_MODIFY_PATH=1` (never edit PATH).
 
 `npm i -g unbound-paws` (macOS, Linux, Windows) gives the same command: the package downloads and
 checks the same binary, and on macOS and Linux puts it in place of its Node
@@ -69,7 +99,7 @@ portal, `unbound-paws skill`) are copied into `.agents/skills` too once the Code
 `unbound-paws update` upgrades paws the way it was installed. It finds how the `unbound-paws` your shell runs was installed:
 under Homebrew's `Caskroom` it runs `brew upgrade --cask unbound-paws`, under an npm prefix it runs that prefix's
 `npm install -g unbound-paws@latest` (on Windows it asks you to run that yourself, since npm can't replace a running
-`paws.exe`), and anything else (install.sh, `PAWS_INSTALL_DIR`, a copied binary) it replaces
+`paws.exe`), and anything else (install.sh, install.ps1 or install.cmd, `PAWS_INSTALL_DIR`, a copied binary) it replaces
 in place with the latest release, checked against `checksums.txt` as install.sh does. It says when another
 `unbound-paws` later on your PATH stays at its old version. After the update, the new version refreshes the hook's copy
 in `~/.paws/bin` and rewrites paws's hook entries (your user settings, and this repo's) if their shape changed, keeping
@@ -90,6 +120,7 @@ Upgrading from 0.3.0: install with the line above, then run `unbound-paws init`
 unbound-paws uninstall                          # removes everything paws added, after listing it and asking
 unbound-paws uninstall --hook-only [--global]   # removes only the hook
 rm ~/.local/bin/unbound-paws                    # then the binary, if install.sh put it there
+del %USERPROFILE%\.local\bin\unbound-paws.exe    # or on Windows (CMD), if install.ps1 or install.cmd put it there
 npm rm -g unbound-paws                          # or, if you used npm
 brew uninstall --cask unbound-paws              # or, if you used Homebrew
 ```

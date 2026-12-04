@@ -32,6 +32,7 @@ func TestDetectInstall(t *testing.T) {
 		"/Users/me/.bun/install/global/node_modules/unbound-paws/bin/paws":            "", // bun, yarn, pnpm: not npm
 		"/Users/me/.local/bin/unbound-paws":                                           "release",
 		"/opt/tools/unbound-paws":                                                     "release",
+		`C:\Users\me\.local\bin\unbound-paws.exe`:                                     "release", // install.ps1 and install.cmd
 	} {
 		m := detectInstall(path)
 		got := m.kind

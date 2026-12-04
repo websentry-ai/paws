@@ -1,8 +1,10 @@
 package rule
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func mustRule(t *testing.T, md string) *Rule {
@@ -43,6 +45,27 @@ func TestFrontmatter(t *testing.T) {
 				t.Fatalf("got %q want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Windows PowerShell 5.1 writes UTF-16 with a byte order mark for > and Out-File, and Notepad can save a file that
+// way: such a rule loads like a UTF-8 one instead of being skipped for having no frontmatter.
+func TestParseUTF16(t *testing.T) {
+	text := "---\r\nname: win\r\nevent: pre-tool\r\nmatcher:\r\n  tool: Bash\r\naction:\r\n  type: require-skill\r\n  skill: s\r\n---\r\nBody \u00e9.\r\n"
+	units := utf16.Encode([]rune(text))
+	for name, order := range map[string]binary.ByteOrder{"LE": binary.LittleEndian, "BE": binary.BigEndian} {
+		data := make([]byte, 2+2*len(units))
+		order.PutUint16(data, 0xfeff)
+		for i, u := range units {
+			order.PutUint16(data[2+2*i:], u)
+		}
+		r, err := Parse(data, "win.md")
+		if err != nil || r.Name != "win" || r.Action.Skill != "s" || r.Body != "Body \u00e9." {
+			t.Errorf("UTF-16 %s: %+v, %v", name, r, err)
+		}
+		if err := CheckKnownFields(data); err != nil {
+			t.Errorf("UTF-16 %s: CheckKnownFields: %v", name, err)
+		}
 	}
 }
 

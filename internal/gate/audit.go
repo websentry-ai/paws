@@ -127,13 +127,17 @@ func appendAudit(path string, rec map[string]any) {
 		return
 	}
 	if st, err := f.Stat(); err == nil && st.Size() > maxAuditBytes {
-		// Parallel tool calls run several paws at once. Only the process whose open file is
-		// still the one at path rotates it; the others see a new file (or none) and just reopen,
-		// so a second rename can never clobber audit.log.1.
-		if cur, err := os.Stat(path); err == nil && os.SameFile(st, cur) {
-			os.Rename(path, path+".1")
-		}
+		// Parallel tool calls run several paws at once. One at a time, under a lock, rotates, and only while
+		// its file is still the one at path; the others see a new file (or none) and just reopen, so a second
+		// rename can never clobber audit.log.1 with the fresh log. The file is closed first: Windows won't
+		// rename a file this process still has open, and the log would grow forever.
 		f.Close()
+		if unlock, ok := rotateLock(path); ok {
+			if cur, err := os.Stat(path); err == nil && os.SameFile(st, cur) {
+				os.Rename(path, path+".1")
+			}
+			unlock()
+		}
 		if f, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 			return
 		}
@@ -141,6 +145,24 @@ func appendAudit(path string, rec map[string]any) {
 	defer f.Close()
 	f.Chmod(0o600) // O_CREATE only sets mode on first creation, not on an existing looser file.
 	f.Write(append(line, '\n'))
+}
+
+// rotateLock takes the kernel lock on the lock file beside path (flock on unix, LockFileEx on Windows) without
+// waiting; ok is false while another paws holds it. The kernel drops the lock of a paws that dies, so no lock goes
+// stale and nobody removes the file: one paws can never delete a lock another holds.
+func rotateLock(path string) (unlock func(), ok bool) {
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	if !tryLockFile(f) {
+		f.Close()
+		return nil, false
+	}
+	return func() {
+		unlockFile(f)
+		f.Close()
+	}, true
 }
 
 // AuditTarget is a call's target as a rule record keeps it: secrets masked, cut to maxTarget.

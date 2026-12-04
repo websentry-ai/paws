@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ import (
 // and model on every event.
 func stdin(t *testing.T, event, turn string, extra map[string]any) []byte {
 	t.Helper()
-	m := map[string]any{"session_id": "01a218bf-886e", "turn_id": turn, "cwd": "/repo", "hook_event_name": event,
+	m := map[string]any{"session_id": "01a218bf-886e", "turn_id": turn, "cwd": abs("/repo"), "hook_event_name": event,
 		"model": "gpt-5.6-luna", "permission_mode": "bypassPermissions",
 		"transcript_path": "/Users/x/.codex/sessions/2026/11/26/rollout-x.jsonl"}
 	for k, v := range extra {
@@ -79,9 +80,9 @@ func TestParseMapsToolsToCanonicalNames(t *testing.T) {
 		t.Errorf("the model comes from stdin, got %q", bash.Calls[0].Log.Model())
 	}
 	patch := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "apply_patch", "tool_input": map[string]any{
-		"command": "*** Begin Patch\n*** Add File: /repo/new.md\n+x\n*** Update File: src/a.go\n@@\n+y\n*** End Patch"}}))
-	if len(patch.Calls) != 2 || patch.Calls[0].Tool != "Write" || patch.Calls[0].Target != "/repo/new.md" ||
-		patch.Calls[1].Tool != "Edit" || patch.Calls[1].Target != "/repo/src/a.go" {
+		"command": "*** Begin Patch\n*** Add File: " + abs("/repo/new.md") + "\n+x\n*** Update File: src/a.go\n@@\n+y\n*** End Patch"}}))
+	if len(patch.Calls) != 2 || patch.Calls[0].Tool != "Write" || patch.Calls[0].Target != abs("/repo/new.md") ||
+		patch.Calls[1].Tool != "Edit" || patch.Calls[1].Target != abs("/repo/src/a.go") {
 		t.Errorf("apply_patch: one Write or Edit per file, relative paths from cwd: %+v", patch.Calls)
 	}
 	agent := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "spawn_agent", "tool_input": map[string]any{"message": "research x"}}))
@@ -181,7 +182,7 @@ func ledgerEnv(t *testing.T) string {
 	t.Cleanup(func() { gate.SkillRoots = old })
 	md := filepath.Join(os.Getenv("HOME"), ".agents", "skills", "git", "SKILL.md")
 	mustWrite(t, md, "# git\n")
-	return md
+	return filepath.ToSlash(md) // the shell commands name it: a bare C:\ path would lose its backslashes there
 }
 
 // observe runs one hook call through Parse and Observe, as the gate does, and returns its first event.
@@ -247,7 +248,7 @@ func TestLedgerDenyEditsAndAgents(t *testing.T) {
 	observe(t, stdin(t, "PreToolUse", "t1", bashCall("c1", "aws s3 mb s3://x")),
 		gate.Decision{Verdict: gate.Deny, Reason: "paws (rule a): x.\n\npaws digest (s3): This action requires the rules"})
 	patch := map[string]any{"tool_name": "apply_patch", "tool_use_id": "p1", "tool_input": map[string]any{
-		"command": "*** Begin Patch\n*** Update File: /repo/src/a_test.go\n@@\n+x\n*** End Patch"}}
+		"command": "*** Begin Patch\n*** Update File: " + abs("/repo/src/a_test.go") + "\n@@\n+x\n*** End Patch"}}
 	observe(t, stdin(t, "PreToolUse", "t1", patch), gate.Decision{})
 	observe(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "spawn_agent", "tool_use_id": "a1", "tool_input": map[string]any{"message": "x"}}), gate.Decision{})
 	log := parse(t, stdin(t, "PreToolUse", "t1", bashCall("c2", "ls"))).Calls[0].Log
@@ -258,7 +259,7 @@ func TestLedgerDenyEditsAndAgents(t *testing.T) {
 	if log.EditedMatching(glob) {
 		t.Error("an edit with no result yet doesn't count")
 	}
-	observe(t, stdin(t, "PostToolUse", "t1", map[string]any{"tool_name": "apply_patch", "tool_use_id": "p1", "tool_response": "Exit code: 0\nWall time: 0.4 seconds\nOutput:\nSuccess. Updated the following files:\nM /repo/src/a_test.go\n"}), gate.Decision{})
+	observe(t, stdin(t, "PostToolUse", "t1", map[string]any{"tool_name": "apply_patch", "tool_use_id": "p1", "tool_response": "Exit code: 0\nWall time: 0.4 seconds\nOutput:\nSuccess. Updated the following files:\nM " + abs("/repo/src/a_test.go") + "\n"}), gate.Decision{})
 	log = parse(t, stdin(t, "PreToolUse", "t1", bashCall("c2", "ls"))).Calls[0].Log
 	if !log.EditedMatching(glob) {
 		t.Error("a successful patch to a test file counts")
@@ -322,7 +323,7 @@ func TestLedgerMasksSecrets(t *testing.T) {
 func TestParseShellApplyPatch(t *testing.T) {
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
 		"command": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: migrations/1.sql\n+x\n*** End Patch\nEOF"}}))
-	if len(h.Calls) != 2 || h.Calls[0].Tool != "Bash" || h.Calls[1].Tool != "Write" || h.Calls[1].Target != "/repo/migrations/1.sql" {
+	if len(h.Calls) != 2 || h.Calls[0].Tool != "Bash" || h.Calls[1].Tool != "Write" || h.Calls[1].Target != abs("/repo/migrations/1.sql") {
 		t.Errorf("want the Bash call and a Write of the file, got %+v", h.Calls)
 	}
 }
@@ -355,7 +356,7 @@ func TestLedgerLoadsWhenReadsCoverTheSkill(t *testing.T) {
 // A patch run through the shell counts as an edit only when apply_patch says it succeeded.
 func TestLedgerShellPatchNeedsSuccess(t *testing.T) {
 	ledgerEnv(t)
-	cmd := "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: /repo/src/a_test.go\n@@\n+x\n*** End Patch\nEOF"
+	cmd := "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: " + abs("/repo/src/a_test.go") + "\n@@\n+x\n*** End Patch\nEOF"
 	glob := regexp.MustCompile(`_test\.go$`)
 	edited := func(id, response string) bool {
 		observe(t, stdin(t, "PreToolUse", "t1", bashCall(id, cmd)), gate.Decision{})
@@ -364,14 +365,14 @@ func TestLedgerShellPatchNeedsSuccess(t *testing.T) {
 		observe(t, stdin(t, "PostToolUse", "t1", post), gate.Decision{})
 		return parse(t, stdin(t, "PreToolUse", "t1", bashCall("c9", "ls"))).Calls[0].Log.EditedMatching(glob)
 	}
-	if edited("p1", "Failed to find expected lines in /repo/src/a_test.go:\nold\n") {
+	if edited("p1", "Failed to find expected lines in "+abs("/repo/src/a_test.go")+":\nold\n") {
 		t.Error("a rejected patch is no edit")
 	}
-	if !edited("p2", "Success. Updated the following files:\nM /repo/src/a_test.go\n") {
+	if !edited("p2", "Success. Updated the following files:\nM "+abs("/repo/src/a_test.go")+"\n") {
 		t.Error("a patch apply_patch reports done is an edit")
 	}
 	ledgerEnv(t)
-	if edited("p3", "Success. Updated the following files:\nM /repo/src/other.go\n") {
+	if edited("p3", "Success. Updated the following files:\nM "+abs("/repo/src/other.go")+"\n") {
 		t.Error("a file the patch didn't change, by apply_patch's own list, is no edit")
 	}
 }
@@ -466,7 +467,7 @@ func TestLedgerCutReadCoversWhatTheModelSaw(t *testing.T) {
 func TestShellPatchNamedApplyPatch(t *testing.T) {
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
 		"command": "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: tools/apply_patch.py\n@@\n+x\n*** End Patch\nEOF"}}))
-	if len(h.Calls) != 2 || h.Calls[1].Tool != "Edit" || h.Calls[1].Target != "/repo/tools/apply_patch.py" {
+	if len(h.Calls) != 2 || h.Calls[1].Tool != "Edit" || h.Calls[1].Target != abs("/repo/tools/apply_patch.py") {
 		t.Errorf("want an Edit of /repo/tools/apply_patch.py, got %+v", h.Calls)
 	}
 }
@@ -530,7 +531,7 @@ func TestShellPatchAliasAndCdDashDash(t *testing.T) {
 
 // A bare cd goes home.
 func TestShellPatchAfterBareCd(t *testing.T) {
-	setHome(t, "/home/u")
+	setHome(t, abs("/home/u"))
 	h := parse(t, stdin(t, "PreToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{
 		"command": "cd && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch\nEOF"}}))
 	if !gated(h.Calls, "/home/u/notes.md") {
@@ -617,9 +618,17 @@ func TestShellPatchWithShellLocalVariables(t *testing.T) {
 }
 
 // gated reports whether a call targets path.
+// abs is the absolute path a test names from the root: /repo is C:\repo on Windows, where /repo isn't absolute.
+func abs(path string) string {
+	if runtime.GOOS == "windows" && strings.HasPrefix(path, "/") {
+		return "C:" + filepath.FromSlash(path)
+	}
+	return path
+}
+
 func gated(calls []gate.Event, path string) bool {
 	for _, c := range calls {
-		if c.Target == path && (c.Tool == "Write" || c.Tool == "Edit") {
+		if c.Target == abs(path) && (c.Tool == "Write" || c.Tool == "Edit") {
 			return true
 		}
 	}
@@ -666,7 +675,7 @@ func TestShellPatchAfterCompoundStarts(t *testing.T) {
 	}
 	ledgerEnv(t)
 	patch := map[string]any{"tool_name": "apply_patch", "tool_use_id": "n1", "tool_input": map[string]any{
-		"command": "*** Begin Patch\n*** Update File: /repo/src/b_test.go\n@@\n+x\n*** End Patch"}}
+		"command": "*** Begin Patch\n*** Update File: " + abs("/repo/src/b_test.go") + "\n@@\n+x\n*** End Patch"}}
 	observe(t, stdin(t, "PreToolUse", "t1", patch), gate.Decision{})
 	patch["tool_response"] = "Exit code: 0\nOutput:\nSuccess."
 	observe(t, stdin(t, "PostToolUse", "t1", patch), gate.Decision{})
@@ -871,5 +880,42 @@ func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit" || ev == "Stop") {
 			t.Errorf("%s hook async = %v", ev, inner["async"])
 		}
+	}
+}
+
+// EarlierCalls reads the main thread's ledger only: its last n turns before until, none before since. A missing
+// ledger is no history; one that can't be read is an error.
+func TestEarlierCallsReadsTheLastTurns(t *testing.T) {
+	ledgerEnv(t)
+	tl := turns{session: "s1"}
+	now := time.Now().UTC()
+	if calls, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err != nil || len(calls) != 0 {
+		t.Fatalf("no ledger: %v, %v; want no calls and no error", calls, err)
+	}
+	var b strings.Builder
+	for i, turn := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		at := now.Add(time.Duration(i-5) * time.Minute).Format(time.RFC3339Nano)
+		b.WriteString(`{"kind":"turn","at":"` + at + `","turn":"` + turn + `"}` + "\n")
+		b.WriteString(`{"kind":"call","at":"` + at + `","turn":"` + turn + `","id":"` + turn + `","tool":"Bash","target":"ls"}` + "\n")
+	}
+	mustWrite(t, ledgerPath("s1", ""), b.String())
+	mustWrite(t, ledgerPath("s1", "a1"), `{"kind":"call","at":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`","id":"sub","tool":"Bash","target":"ls"}`+"\n")
+	calls, err := tl.EarlierCalls(now.Add(-time.Hour), now.Add(-90*time.Second), 3) // t5 is the turn at until
+	var got []string
+	for _, c := range calls {
+		got = append(got, strings.SplitN(c.ID, "/", 2)[0])
+	}
+	if err != nil || strings.Join(got, " ") != "t2 t3 t4" {
+		t.Errorf("EarlierCalls = %v, %v; want t2 t3 t4 (the last 3 turns, main thread only)", got, err)
+	}
+	if runtime.GOOS == "windows" {
+		return // no chmod 000 there: an unreadable file needs an ACL
+	}
+	if err := os.Chmod(ledgerPath("s1", ""), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(ledgerPath("s1", ""), 0o600) })
+	if _, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err == nil {
+		t.Error("an unreadable ledger read as no history")
 	}
 }

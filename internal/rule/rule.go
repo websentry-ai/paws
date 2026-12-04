@@ -3,11 +3,13 @@ package rule
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 
 	"gopkg.in/yaml.v3"
 )
@@ -113,6 +115,7 @@ func Kind(e string) string {
 
 // Parse reads one markdown file's frontmatter into a validated Rule.
 func Parse(data []byte, path string) (*Rule, error) {
+	data = utf8Text(data)
 	fm, err := frontmatter(data)
 	if err != nil {
 		return nil, err
@@ -223,7 +226,7 @@ func IsRuleFile(rel string) bool {
 // CheckKnownFields re-decodes the frontmatter strictly: a misspelled key (comand_regex) is an error.
 // Parse stays lenient so a newer rule file never breaks an older runner; catalog validation uses this.
 func CheckKnownFields(data []byte) error {
-	fm, err := frontmatter(data)
+	fm, err := frontmatter(utf8Text(data))
 	if err != nil {
 		return err
 	}
@@ -243,6 +246,25 @@ func RelativeInside(p string) error {
 		return fmt.Errorf("must be a relative path inside the rule's directory, got %q", p)
 	}
 	return nil
+}
+
+// utf8Text is data as UTF-8. Windows PowerShell 5.1 writes a file as UTF-16 with a byte order mark when you use > or
+// Out-File, so a rule written that way is decoded; any other data is returned as it is.
+func utf8Text(data []byte) []byte {
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(data, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	default:
+		return data
+	}
+	units := make([]uint16, (len(data)-2)/2)
+	for i := range units {
+		units[i] = order.Uint16(data[2+2*i:])
+	}
+	return []byte(string(utf16.Decode(units)))
 }
 
 // body returns the text after the closing frontmatter fence, trimmed.

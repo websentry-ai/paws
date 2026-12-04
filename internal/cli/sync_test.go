@@ -205,7 +205,7 @@ func TestSyncUploadsRuleAndActionRecords(t *testing.T) {
 	}
 	os.WriteFile(portalRule, []byte("---\nname: git--commit\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: git commit\naction:\n  type: require-skill\n  skill: git\n---\nMake a commit\n"), 0o644)
 	gone := filepath.Join(home, "deleted.md")
-	readRule := `{"v":2,"ts":"2026-10-01T10:00:10Z","event":"pre-tool","tool":"Read","target":"` + home + `/notes.txt","rule":"my-rule","action":"require-skill","verdict":"deny","source":"` + userRule + `","session":"sess-3","skill":"tdd"}`
+	readRule := `{"v":2,"ts":"2026-10-01T10:00:10Z","event":"pre-tool","tool":"Read","target":` + jsonString(filepath.Join(home, "notes.txt")) + `,"rule":"my-rule","action":"require-skill","verdict":"deny","source":` + jsonString(userRule) + `,"session":"sess-3","skill":"tdd"}`
 
 	appendLines(t, filepath.Join(home, "audit.log"),
 		ruleRecord("2026-10-01T10:00:00Z", "humanizer-pr", "deny", "", "sess-1", catalogRule, "humanizer"),
@@ -219,7 +219,7 @@ func TestSyncUploadsRuleAndActionRecords(t *testing.T) {
 		`{"v":2,"ts":"2026-10-01T10:00:08Z","event":"tool_result","tool":"Bash","session":"sess-2"}`,
 		actionLine("2026-10-01T10:00:08Z", `"tool":"Bash","action":"git commit","command":"git commit -m 'x'"`),
 		actionLine("2026-10-01T10:00:09Z", `"tool":"Edit","action":"edit migrations/**","file":"migrations/0001.sql"`),
-		actionLine("2026-10-01T10:00:09Z", `"tool":"Read","action":"read","file":"`+home+`/stray.txt"`), // absolute: dropped
+		actionLine("2026-10-01T10:00:09Z", `"tool":"Read","action":"read","file":`+jsonString(filepath.Join(home, "stray.txt"))), // absolute: dropped
 		actionLine("2026-10-01T10:00:09Z", `"tool":"mcp__claude_ai_Gmail__create_draft","action":"gmail create-draft","mcp":{"server":"claude_ai_Gmail","tool":"create_draft","class":"send"}`),
 		readRule, // a Read rule: its target is a path, never sent as command
 		ruleRecord("2026-10-01T10:00:11Z", "git--commit", "deny", "", "sess-3", portalRule, "git"),
@@ -233,7 +233,7 @@ func TestSyncUploadsRuleAndActionRecords(t *testing.T) {
 		t.Fatalf("want a request with the bearer token, got %d %v", len(srv.bodies), srv.auths)
 	}
 	body := srv.bodies[0]
-	for _, leak := range []string{"sess-", home, `"target"`, `"session"`, `"source"`, `"agent"`, `"binding"`} {
+	for _, leak := range []string{"sess-", home, strings.Trim(jsonString(home), `"`), `"target"`, `"session"`, `"source"`, `"agent"`, `"binding"`} {
 		if strings.Contains(body, leak) {
 			t.Errorf("payload leaks %q: %s", leak, body)
 		}

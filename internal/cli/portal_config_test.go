@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -498,7 +499,7 @@ func TestSyncInstallsABundledSkillFromTheBackend(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
 		t.Errorf("git skill not installed: %v", err)
 	}
-	if st, err := os.Stat(filepath.Join(dir, "scripts", "check.sh")); err != nil || st.Mode().Perm()&0o100 == 0 {
+	if st, err := os.Stat(filepath.Join(dir, "scripts", "check.sh")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm()&0o100 == 0 {
 		t.Errorf("a script stays runnable: %v %v", st, err)
 	}
 	if got := portalFiles(t, home); fmt.Sprint(got) != "[git--git.md]" {

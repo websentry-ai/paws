@@ -175,7 +175,7 @@ func writeSettings(path string, doc settingsDoc) error {
 
 // ensureHooksFor adds (or repoints, if the binary moved) a paws entry per event the harness registers; idempotent,
 // other hooks untouched.
-func ensureHooksFor(a harness.Adapter, doc settingsDoc, command string, guard bool) (bool, error) {
+func ensureHooksFor(a harness.Adapter, doc settingsDoc, command string, guard hookGuardKind) (bool, error) {
 	hooks, err := hooksBlock(doc)
 	if err != nil {
 		return false, err
@@ -188,10 +188,7 @@ func ensureHooksFor(a harness.Adapter, doc settingsDoc, command string, guard bo
 				return false, fmt.Errorf("hooks.%s: %w", event, err)
 			}
 		}
-		entry := a.Entry(event, command)
-		if guard {
-			entry = a.Entry(event, guardedCommand(command, event))
-		}
+		entry := a.Entry(event, guard.command(command, event))
 		desired, err := marshalPlain(entry, "")
 		if err != nil {
 			return false, err
@@ -367,6 +364,47 @@ func guardedCommand(command, event string) string {
 	}
 	prog, _, _ := strings.Cut(command, " gate") // `unbound-paws gate --agent codex` runs unbound-paws too
 	return "command -v " + prog + guardMid(exit) + command
+}
+
+// hookGuardKind is how a hook file's paws command is guarded.
+type hookGuardKind int
+
+const (
+	unguarded hookGuardKind = iota
+	// guardRepo is for a repo's hook file, which teammates run: without the binary, PreToolUse blocks the call.
+	guardRepo
+	// guardUser is for the user's own hook file, which every repo runs: without the binary, every event shows the
+	// message and blocks nothing. Its commands for the events other than PreToolUse are the same strings as
+	// guardRepo's, so Claude Code runs those once when both files name them. PreToolUse differs, so both copies run,
+	// and the gate takes the call once by its tool_use_id.
+	guardUser
+)
+
+func (k hookGuardKind) command(command, event string) string {
+	switch k {
+	case guardRepo:
+		return guardedCommand(command, event)
+	case guardUser:
+		return guardedCommand(command, "Stop") // exit 1 on every event
+	}
+	return command
+}
+
+// guardOf tells how init guarded command, a PreToolUse command it wrote.
+func guardOf(command string) hookGuardKind {
+	switch plain := unguard(command); command {
+	case plain:
+		return unguarded
+	case guardedCommand(plain, "PreToolUse"):
+		return guardRepo
+	}
+	return guardUser
+}
+
+// sameHookCommand reports whether two PreToolUse commands make the harness run paws once for the other events: the
+// same binary, both guarded or both plain.
+func sameHookCommand(a, b string) bool {
+	return unguard(a) == unguard(b) && (guardOf(a) == unguarded) == (guardOf(b) == unguarded)
 }
 
 // unguard returns the plain `<prog> gate` inside a command guardedCommand wrote, or command itself.

@@ -3,6 +3,7 @@ package hook
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -29,20 +30,20 @@ func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
 	push := CallOf("Bash", map[string]any{"command": "git push"})
 	blocked := push
 	blocked.Denied = true
-	read := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + md})
+	read := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + filepath.ToSlash(md)})
 	if read.SkillLoad != "git" {
 		t.Fatalf("a sed -n read of git's SKILL.md should load git, got %q", read.SkillLoad)
 	}
-	res := outcome.Grade(r, []outcome.Call{at(0, blocked), at(1, read), at(2, push)}, 0, nil)
+	res := outcome.Grade(r, nil, []outcome.Call{at(0, blocked), at(1, read), at(2, push)}, 0, nil)
 	if res.Outcome != outcome.SameRetry || res.Retry == nil || res.Retry.Target != "git push" {
 		t.Errorf("read then retry: want same_retry on git push, got %s %+v", res.Outcome, res.Retry)
 	}
-	if res := outcome.Grade(r, []outcome.Call{at(0, blocked), at(1, read)}, 0, nil); res.Outcome != outcome.Stopped {
+	if res := outcome.Grade(r, nil, []outcome.Call{at(0, blocked), at(1, read)}, 0, nil); res.Outcome != outcome.Stopped {
 		t.Errorf("read then nothing: want stopped, got %s", res.Outcome)
 	}
 	// Graded at Stop after the file was removed: the read still answered the deny.
 	os.Remove(md)
-	if gone := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + md}); gone.SkillLoad != "git" {
+	if gone := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + filepath.ToSlash(md)}); gone.SkillLoad != "git" {
 		t.Errorf("a past read of a SKILL.md removed since still loads, got %q", gone.SkillLoad)
 	}
 }
@@ -54,8 +55,8 @@ func TestTurnCallsResolveRelativeReadsFromTheSessionCwd(t *testing.T) {
 	writeLog(t, md, "# git")
 	log := filepath.Join(t.TempDir(), "s.jsonl")
 	writeLog(t, log,
-		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":"`+repo+`","message":{"role":"user","content":"go"}}`,
-		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":"`+repo+`","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
+		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":`+strconv.Quote(repo)+`,"message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":`+strconv.Quote(repo)+`,"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
 	)
 	calls, _, err := TurnCalls(log, time.Time{})
 	if err != nil || len(calls) != 1 || calls[0].SkillLoad != "git" {

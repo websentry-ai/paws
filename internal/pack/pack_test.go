@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -342,6 +343,9 @@ func TestUnknownPickGroupFails(t *testing.T) {
 }
 
 func TestUpstreamExecBitKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows files have no exec bit")
+	}
 	c := fetchedCatalog(t)
 	tg := ProjectTarget(t.TempDir())
 	add(t, c, "writing", nil, tg)

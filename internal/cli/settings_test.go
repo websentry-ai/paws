@@ -285,6 +285,14 @@ func TestGuardedCommandIsStillPawsAndUnguards(t *testing.T) {
 	if guardedCommand("unbound-paws gate", "PreToolUse") == guardedCommand("unbound-paws gate", "Stop") {
 		t.Error("PreToolUse blocks with exit 2; the other events must not")
 	}
+	for _, k := range []hookGuardKind{unguarded, guardRepo, guardUser} {
+		if c := k.command("unbound-paws gate", "PreToolUse"); guardOf(c) != k || unguard(c) != "unbound-paws gate" {
+			t.Errorf("guard %d: %q reads back as %d", k, c, guardOf(c))
+		}
+	}
+	if guardUser.command("unbound-paws gate", "PreToolUse") != guardRepo.command("unbound-paws gate", "Stop") {
+		t.Error("the user's guard blocks nothing: exit 1, as a repo hook's non-PreToolUse events")
+	}
 }
 
 // The guard runs in sh. Without the binary it prints the install hint to stderr and exits 2 for PreToolUse (1 for
@@ -320,7 +328,7 @@ func TestGuardedCommandInSh(t *testing.T) {
 		}
 	}
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "unbound-paws"), []byte("#!/bin/sh\n/bin/cat\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, exe("unbound-paws")), []byte("#!/bin/sh\n/bin/cat\n"), 0o755)
 	if code, out, errOut := run(bin+":"+empty, "PreToolUse", `{"tool":"x"}`); code != 0 || out != `{"tool":"x"}` || errOut != "" {
 		t.Errorf("with paws: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -430,7 +438,7 @@ func TestWriteSettingsKeepsALink(t *testing.T) {
 	if !strings.Contains(string(data), pawsCmd[1:10]) || !strings.Contains(string(data), `"haiku"`) {
 		t.Errorf("the linked file should hold the hook and keep its settings: %s", data)
 	}
-	if st, _ := os.Stat(real); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(real); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want the file's own 0640", st.Mode().Perm())
 	}
 }
@@ -569,5 +577,9 @@ func TestWriteSettingsFollowsALinkTheUserNamed(t *testing.T) {
 
 // ensureHooks is ensureHooksFor Claude Code.
 func ensureHooks(doc settingsDoc, command string, guard bool) (bool, error) {
-	return ensureHooksFor(hook.Claude{}, doc, command, guard)
+	kind := unguarded
+	if guard {
+		kind = guardRepo
+	}
+	return ensureHooksFor(hook.Claude{}, doc, command, kind)
 }

@@ -7,8 +7,9 @@
 #   curl -fsSL https://paws.getunbound.ai/install.sh | bash -s 0.3.1 # a given version
 #
 # It downloads the release archive for this OS and CPU from GitHub, checks it against the
-# release's checksums.txt, installs the binary as ~/.local/bin/unbound-paws and, if that folder
-# isn't on PATH, adds it in your shell's rc file. It never touches Claude Code's settings: run
+# release's checksums.txt (and, when cosign is installed, that file's Sigstore signature), installs
+# the binary as ~/.local/bin/unbound-paws and, if that folder isn't on PATH, adds it in your shell's
+# rc file. It never touches Claude Code's settings: run
 # `unbound-paws init` (this repo) or `unbound-paws init --global` (every repo) yourself.
 #
 # PAWS_INSTALL_DIR  install somewhere else (PATH is then left to you)
@@ -66,37 +67,6 @@ else
   fail "needs sha256sum or shasum to check the download"
 fi
 
-if [ -z "$VERSION" ]; then
-  [ -z "${PAWS_DOWNLOAD_BASE:-}" ] || fail "PAWS_DOWNLOAD_BASE needs a version argument"
-  tag="$(latest)"
-  tag="${tag%/}"
-  VERSION="${tag##*/v}"
-  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || fail "couldn't find the latest release (got '$tag')"
-fi
-BASE="${PAWS_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
-asset="paws_${VERSION}_${os}_${arch}.tar.gz"
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-echo "Downloading unbound-paws $VERSION ($os/$arch)..."
-fetch "$BASE/$asset" "$tmp/$asset" || fail "download failed: $BASE/$asset"
-fetch "$BASE/checksums.txt" "$tmp/checksums.txt" || fail "download failed: $BASE/checksums.txt"
-want="$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")"
-[ -n "$want" ] || fail "$asset isn't listed in checksums.txt"
-got="$(sha256 "$tmp/$asset")"
-[ "$got" = "$want" ] || fail "checksum mismatch for $asset: want $want, got $got"
-
-tar -xzf "$tmp/$asset" -C "$tmp" paws
-mkdir -p "$INSTALL_DIR"
-# Rename into place: a hook running the old binary keeps its copy; the next call gets the new one.
-install -m 0755 "$tmp/paws" "$INSTALL_DIR/.unbound-paws.$$"
-mv -f "$INSTALL_DIR/.unbound-paws.$$" "$INSTALL_DIR/unbound-paws"
-echo "Installed $("$INSTALL_DIR/unbound-paws" version) at $INSTALL_DIR/unbound-paws"
-
-# `unbound-paws init` run before the folder was on PATH copied the binary here for the hook; keep
-# that copy current too (only your own regular file, never through a link).
-# Like the npm install: only a newer release (or a copy that no longer runs) replaces it, never an
-# older pinned one, and a source build (a version with "dev" in it) is left alone.
 newer() { # is $1 (x.y.z[-pre]) newer than $2? Semver order: 0.4.0 > 0.4.0-rc.10 > 0.4.0-rc.9.
   awk -v a="$1" -v b="$2" 'BEGIN {
     i = index(a, "-"); ca = i ? substr(a, 1, i - 1) : a; ra = i ? substr(a, i + 1) : ""
@@ -116,6 +86,57 @@ newer() { # is $1 (x.y.z[-pre]) newer than $2? Semver order: 0.4.0 > 0.4.0-rc.10
     exit !(n > m)
   }'
 }
+
+if [ -z "$VERSION" ]; then
+  [ -z "${PAWS_DOWNLOAD_BASE:-}" ] || fail "PAWS_DOWNLOAD_BASE needs a version argument"
+  tag="$(latest)"
+  tag="${tag%/}"
+  VERSION="${tag##*/v}"
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || fail "couldn't find the latest release (got '$tag')"
+fi
+BASE="${PAWS_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
+asset="paws_${VERSION}_${os}_${arch}.tar.gz"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+echo "Downloading unbound-paws $VERSION ($os/$arch)..."
+fetch "$BASE/$asset" "$tmp/$asset" || fail "download failed: $BASE/$asset"
+fetch "$BASE/checksums.txt" "$tmp/checksums.txt" || fail "download failed: $BASE/checksums.txt"
+
+# The sha256 check below only proves the archive matches checksums.txt from the same place. With
+# cosign installed, also check that checksums.txt was signed by this repo's release workflow on
+# main (docs/releases.md). Releases after 0.5.2 ship the signature, so from GitHub it must be there;
+# a mirror may not carry it.
+if command -v cosign >/dev/null 2>&1; then
+  bundle="checksums.txt.sigstore.json"
+  if fetch "$BASE/$bundle" "$tmp/$bundle" 2>/dev/null; then
+    out="$(cosign verify-blob --bundle "$tmp/$bundle" \
+      --certificate-identity "https://github.com/$REPO/.github/workflows/ci.yml@refs/heads/main" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      "$tmp/checksums.txt" 2>&1)" || fail "checksums.txt failed its Sigstore signature check: $out"
+    echo "Verified the Sigstore signature on checksums.txt."
+  elif [ -z "${PAWS_DOWNLOAD_BASE:-}" ] && newer "$VERSION" 0.5.2; then
+    fail "download failed: $BASE/$bundle (every release after 0.5.2 is signed)"
+  else
+    echo "No Sigstore signature for this download; checking the sha256 only."
+  fi
+fi
+want="$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")"
+[ -n "$want" ] || fail "$asset isn't listed in checksums.txt"
+got="$(sha256 "$tmp/$asset")"
+[ "$got" = "$want" ] || fail "checksum mismatch for $asset: want $want, got $got"
+
+tar -xzf "$tmp/$asset" -C "$tmp" paws
+mkdir -p "$INSTALL_DIR"
+# Rename into place: a hook running the old binary keeps its copy; the next call gets the new one.
+install -m 0755 "$tmp/paws" "$INSTALL_DIR/.unbound-paws.$$"
+mv -f "$INSTALL_DIR/.unbound-paws.$$" "$INSTALL_DIR/unbound-paws"
+echo "Installed $("$INSTALL_DIR/unbound-paws" version) at $INSTALL_DIR/unbound-paws"
+
+# `unbound-paws init` run before the folder was on PATH copied the binary here for the hook; keep
+# that copy current too (only your own regular file, never through a link).
+# Like the npm install: only a newer release (or a copy that no longer runs) replaces it, never an
+# older pinned one, and a source build (a version with "dev" in it) is left alone.
 # PAWS_HOME counts only when absolute, as in the CLI (a relative one would follow the cwd).
 paws_home="$HOME/.paws"
 case "${PAWS_HOME:-}" in /*) paws_home="$PAWS_HOME" ;; esac

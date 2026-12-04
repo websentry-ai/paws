@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -55,7 +56,7 @@ func TestCodexRequireSkillRound(t *testing.T) {
 	if r != want {
 		t.Fatalf("deny:\n got %q\nwant %q", r, want)
 	}
-	read := "sed -n '1,240p' " + md
+	read := "sed -n '1,240p' " + shPath(md)
 	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c2", read))); out != "{}" {
 		t.Fatalf("the read of SKILL.md was gated by a catch-all Bash rule: %s", out)
 	}
@@ -82,7 +83,7 @@ func TestCodexRequireSkillRound(t *testing.T) {
 	if graded == nil || graded["outcome"] != "same_retry" || graded["harness"] != "codex" {
 		t.Errorf("want the block graded same_retry from the ledger, got %v", graded)
 	}
-	if st, err := os.Stat(filepath.Join(home, "sessions", "codex", "cx-1.jsonl")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(filepath.Join(home, "sessions", "codex", "cx-1.jsonl")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("the ledger is a 0600 file under $PAWS_HOME/sessions/codex: %v", err)
 	}
 }
@@ -218,6 +219,9 @@ func TestScanRefusesCodex(t *testing.T) {
 // A project hook from the unbound-paws on PATH is guarded like Claude Code's: a teammate without paws is told how
 // to install it, and init and uninstall still know the entry as paws's.
 func TestCodexProjectHookIsGuarded(t *testing.T) {
+	if !hookGuard() {
+		t.Skip("init writes no guard on Windows (hookGuard)")
+	}
 	home := t.TempDir()
 	setHome(t, home)
 	t.Setenv("CODEX_HOME", "")
@@ -225,7 +229,7 @@ func TestCodexProjectHookIsGuarded(t *testing.T) {
 	bin := filepath.Join(home, "bin")
 	self, _ := os.Executable()
 	os.MkdirAll(bin, 0o755)
-	os.Symlink(self, filepath.Join(bin, "unbound-paws"))
+	os.Symlink(self, filepath.Join(bin, exe("unbound-paws")))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	repo := enterRepo(t, filepath.Join(home, "repo"))
 	if !onPath(self) {
@@ -311,7 +315,7 @@ func TestCodexRefusedRetryIsNoRetry(t *testing.T) {
 	}
 	runGate(t, codexCall("UserPromptSubmit", "t1", nil))
 	runGate(t, codexCall("PreToolUse", "t1", bash("c1", "git push")))
-	read := "sed -n '1,240p' " + md
+	read := "sed -n '1,240p' " + shPath(md)
 	runGate(t, codexCall("PreToolUse", "t1", bash("c2", read)))
 	runGate(t, codexCall("PostToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_use_id": "c2", "tool_input": map[string]any{"command": read}, "tool_response": "# git\n"}))
 	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c3", "git push"))); out != "{}" {
@@ -377,12 +381,35 @@ func TestCodexUnreadablePatchFileIsGated(t *testing.T) {
 	}
 }
 
+// Codex runs commands in PowerShell on Windows: a Get-Content of the SKILL.md the deny names is the read that loads
+// the skill, as cat is in a POSIX shell.
+func TestCodexPowerShellReadOfSKILLmdLoads(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	writeRule(t, filepath.Join(home, "push.md"), "name: push\nevent: pre-tool\nmatcher:\n  tool: Bash\naction:\n  type: require-skill\n  skill: git\n")
+	md := codexSkill(t, "git")
+	bash := func(id, cmd string) map[string]any {
+		return map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
+	}
+	runGate(t, codexCall("UserPromptSubmit", "t1", nil))
+	if reasonOf(t, runGate(t, codexCall("PreToolUse", "t1", bash("c1", "git push")))) == "" {
+		t.Fatal("git push without the skill should be denied")
+	}
+	read := "Get-Content -Raw '" + md + "'"
+	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c2", read))); out != "{}" {
+		t.Fatalf("the Get-Content of SKILL.md was gated: %s", out)
+	}
+	runGate(t, codexCall("PostToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_use_id": "c2", "tool_input": map[string]any{"command": read}, "tool_response": "---\nname: git\n---\n# git\n"}))
+	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c3", "git push"))); out != "{}" {
+		t.Fatalf("the retry after the Get-Content should pass, got %s", out)
+	}
+}
+
 // Codex desktop reads several SKILL.md files in one cat: each one it prints whole is loaded.
 func TestCodexReadOfSeveralSKILLmdFilesLoadsEach(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	writeRule(t, filepath.Join(home, "push.md"), "name: push\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: git push\naction:\n  type: require-skill\n  skill: git\n")
 	md, other := codexSkill(t, "git"), codexSkill(t, "other")
-	read := "cat " + other + " " + md
+	read := "cat " + shPath(other) + " " + shPath(md)
 	bash := func(id, cmd string) map[string]any {
 		return map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
 	}
@@ -407,10 +434,75 @@ func TestCodexInitCopiesInstalledSkills(t *testing.T) {
 	interactive = func() bool { return false }
 	captureStdout(t, func() int { return Skill([]string{"--settings", filepath.Join(repo, ".claude", "settings.json")}) })
 	code, out := captureStdout(t, func() int { return Init([]string{"--agent", "codex", "--project"}) })
-	if code != 0 || !strings.Contains(out, "copied 1 skill(s) paws installed into .agents/skills: paws") {
+	if code != 0 || !strings.Contains(out, "copied 1 skill(s) paws installed into "+filepath.FromSlash(".agents/skills")+": paws") {
 		t.Fatalf("init exit %d:\n%s", code, out)
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".agents", "skills", "paws", "SKILL.md")); err != nil {
 		t.Errorf("the paws skill is in .agents/skills: %v", err)
+	}
+}
+
+// On Codex too, a before check reads the main thread's earlier turns from the ledger: a listing in the turn before
+// counts for the push blocked in this one; a subagent's listing doesn't.
+func TestCodexBeforeCheckSeesTheTurnBefore(t *testing.T) {
+	for _, c := range []struct {
+		name, agent, want string
+	}{{"main thread", "", "map[listed:true]"}, {"subagent", "sub-1", "map[listed:false]"}} {
+		t.Run(c.name, func(t *testing.T) {
+			home := portalEnv(t, http.NotFoundHandler())
+			writeRule(t, filepath.Join(home, "push.md"), `name: push
+event: pre-tool
+matcher:
+  tool: Bash
+  command_regex: '\bgit\s+push\b'
+action:
+  type: require-skill
+  skill: git
+expect:
+  - id: listed
+    label: Listed the files first
+    when: before
+    if: call.text matches "^ls\\b"
+`)
+			md := codexSkill(t, "git")
+			call := func(event, turn, id, cmd string, extra map[string]any) {
+				m := map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
+				if event == "PostToolUse" {
+					m["tool_response"] = "Exit code: 0\nOutput:\nok\n"
+				}
+				for k, v := range extra {
+					m[k] = v
+				}
+				runGate(t, codexCall(event, turn, m))
+			}
+			var who map[string]any
+			if c.agent != "" {
+				who = map[string]any{"agent_id": c.agent, "agent_type": "explorer"}
+			}
+			stop := map[string]any{"stop_hook_active": false, "last_assistant_message": "done"}
+			runGate(t, codexCall("UserPromptSubmit", "t1", nil))
+			call("PreToolUse", "t1", "c1", "ls", who)
+			call("PostToolUse", "t1", "c1", "ls", who)
+			runGate(t, codexCall("Stop", "t1", stop))
+			runGate(t, codexCall("UserPromptSubmit", "t2", nil))
+			if reasonOf(t, runGate(t, codexCall("PreToolUse", "t2", map[string]any{"tool_name": "Bash", "tool_use_id": "c2", "tool_input": map[string]any{"command": "git push"}}))) == "" {
+				t.Fatal("the push wasn't denied")
+			}
+			read := "sed -n '1,240p' " + shPath(md)
+			call("PreToolUse", "t2", "c3", read, nil)
+			call("PostToolUse", "t2", "c3", read, nil)
+			call("PreToolUse", "t2", "c4", "git push", nil)
+			call("PostToolUse", "t2", "c4", "git push", nil)
+			runGate(t, codexCall("Stop", "t2", stop))
+			var graded []map[string]any
+			for _, rec := range auditLines(t, home) {
+				if rec["event"] == "outcome" {
+					graded = append(graded, rec)
+				}
+			}
+			if len(graded) != 1 || fmt.Sprint(graded[0]["checks"]) != c.want {
+				t.Errorf("want one outcome with checks %s; got %v", c.want, graded)
+			}
+		})
 	}
 }

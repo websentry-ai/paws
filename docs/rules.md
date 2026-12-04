@@ -26,15 +26,17 @@ Loads humanizer before a PR body goes out.
 | `event:` | Fires on | Target the regex sees |
 |---|---|---|
 | `pre-tool` | any tool call | see the table below |
-| `pre-commit` | a Bash call that runs `git commit` or `git commit-tree` anywhere in it (flags and `-C dir` allowed; not `commit-graph`) | the command |
+| `pre-commit` | a Bash call that runs `git commit` or `git commit-tree` anywhere in it (flags and `-C dir` allowed; not `commit-graph`; `git.exe` counts as git) | the command |
 | `pre-push` | a Bash call that runs `git push` anywhere in it | the command |
 | `session-start` | a session starting | `startup`, `resume`, `clear` or `compact` |
+
+On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, a block (`if`, `try`, `catch`, `% { }`, `ForEach-Object { }`, `Invoke-Command -ScriptBlock { }`, `Start-Job { }`, `& { }`), `$sb = { }`, a group (`if (git push)`, `Write-Output (git push)`), a `$( )` inside a string, `[void](git push)`, `pwsh -Command`, `iex`, `cmd /c`, `Start-Process git`, `$out = git push` and ``g`it``. They do not see git run by a script block set in an earlier call (`Invoke-Command $sb`). A function's body counts where the line calls it, not where it only defines it. A `command_regex` also sees each command of a PowerShell block or of a script `pwsh -Command`, `iex` or `cmd /c` runs, and the line without backtick escapes, so `^git push` matches `if ($ok) { npm test; git push }`.
 
 Per tool, `pre-tool` matches against:
 
 | Tool | Target |
 |---|---|
-| Bash | `command` |
+| Bash (also Claude Code's PowerShell tool on Windows) | `command` |
 | Read, Write, Edit | `file_path` |
 | NotebookEdit | `notebook_path` |
 | Grep, Glob | `pattern` |

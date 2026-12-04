@@ -21,7 +21,7 @@ var RegisteredEvents = []string{"PreToolUse", "SessionStart", "UserPromptSubmit"
 func ToEvent(in *Input) gate.Event {
 	ev := gate.Event{
 		Agent:      Agent,
-		Tool:       in.ToolName,
+		Tool:       gate.ToolName(in.ToolName),
 		Target:     in.MatchTarget(),
 		Session:    in.SessionID,
 		Transcript: in.TranscriptPath,

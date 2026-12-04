@@ -276,6 +276,29 @@ func TestScanMatchesLoggedCallsByInput(t *testing.T) {
 	}
 }
 
+// Claude Code's PowerShell tool is Bash to scan, as to the gate: its calls count toward Bash triggers, and one the
+// hook logged (as Bash) is paired with its record and left out.
+func TestScanReadsAPowerShellCallAsBash(t *testing.T) {
+	home, srv := syncEnv(t)
+	srv.triggers = scanTriggersJSON
+	fixScanClock(t)
+	userHome, _ := os.UserHomeDir()
+	call := func(id, ts, cmd string) string {
+		return `{"type":"assistant","timestamp":"` + ts + `","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"PowerShell","input":{"command":"` + cmd + `"}}]}}`
+	}
+	writeFile(t, filepath.Join(userHome, ".claude", "projects", "p", "s9.jsonl"),
+		call("p1", "2026-11-05T10:00:00Z", "terraform apply")+"\n"+call("p2", "2026-11-05T10:00:05Z", "terraform apply -auto-approve")+"\n")
+	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-abc", CreatedAt: "2026-11-01T00:00:00Z"})
+	appendLines(t, filepath.Join(home, "audit.log"), `{"v":2,"ts":"2026-11-05T10:00:06Z","event":"action","session":"s9","tool":"Bash","action":"terraform apply","target_hash":"`+gate.TargetHash("terraform apply -auto-approve")+`"}`)
+	code, dry := captureStdout(t, func() int { return Scan([]string{"--dry-run"}) })
+	var got historyUpload
+	json.Unmarshal([]byte(dry), &got)
+	if code != 0 || got.ToolCalls != 1 || len(got.Skills) != 1 || got.Skills[0].Skill != "terraform" || got.Skills[0].Calls != 1 {
+		t.Errorf("want p1 only, counted for terraform's Bash trigger (p2 was logged): exit %d, %d calls, skills %+v", code, got.ToolCalls, got.Skills)
+	}
+}
+
 // An audit log that exists but can't be read stops a logged-in scan: it couldn't tell which calls sync uploaded.
 func TestScanFailsOnAnUnreadableAuditLog(t *testing.T) {
 	home, srv := syncEnv(t)

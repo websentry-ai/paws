@@ -29,9 +29,10 @@ const gitEnd = `($|[^\w-])`
 // shell parser would remove, and its & call doesn't parse as Bash.
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
-// gitProc is git started by PowerShell's Start-Process, where a command starts, the subcommand somewhere in its
-// arguments (Start-Process git -ArgumentList push).
-const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)\s+(-filepath\s+)?)` + gitName + `[^;|\n]*[\s'",]`
+// gitProc is git started by PowerShell's Start-Process, where a command starts, after any options, the subcommand
+// somewhere in its arguments (Start-Process -Wait -FilePath git -ArgumentList push).
+const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?\s+(-filepath\s+)?)` +
+	gitName + `[^;|\n]*[\s'",]`
 
 var (
 	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd + `|` + gitProc + `commit(-tree)?` + gitEnd)

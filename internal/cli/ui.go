@@ -299,18 +299,19 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func openBrowser(url string) {
+	// A local file (paws ui's redirect page) goes to the browser the user set for web links, never to the app that
+	// handles .html (an editor, once one registers). A web address (login's) opens as before, and so does the file
+	// when that browser isn't found or won't start.
+	if !strings.Contains(url, "://") {
+		if cmd := browserFor(url); cmd != nil && cmd.Start() == nil {
+			return
+		}
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
 		cmd = exec.Command("open", url)
 	case "windows":
-		// A local file (paws ui's redirect page) goes to the http browser; a web address (login's) opens as before,
-		// and so does the file when that browser won't start.
-		if !strings.Contains(url, "://") {
-			if cmd = browserFor(url); cmd != nil && cmd.Start() == nil {
-				return
-			}
-		}
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		cmd = exec.Command("xdg-open", url)
@@ -318,6 +319,40 @@ func openBrowser(url string) {
 	if err := cmd.Start(); err != nil && !strings.Contains(err.Error(), "not found") {
 		fmt.Fprintf(os.Stderr, "paws: open the page yourself: %v\n", err)
 	}
+}
+
+// httpHandler is the bundle id of the app macOS opens http links with, from LaunchServices' handler list (its plist
+// as JSON), or "".
+func httpHandler(plistJSON []byte) string {
+	var ls struct {
+		LSHandlers []struct {
+			Scheme string `json:"LSHandlerURLScheme"`
+			All    string `json:"LSHandlerRoleAll"`
+		}
+	}
+	if json.Unmarshal(plistJSON, &ls) != nil {
+		return ""
+	}
+	for _, h := range ls.LSHandlers {
+		if strings.EqualFold(h.Scheme, "http") && h.All != "" && h.All != "-" {
+			return h.All
+		}
+	}
+	return ""
+}
+
+// desktopFile is the path of the .desktop file named name in the first of dirs that has it, or "". A name with a
+// path separator is refused: xdg-settings prints a plain file name.
+func desktopFile(name string, dirs []string) string {
+	if !strings.HasSuffix(name, ".desktop") || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	for _, d := range dirs {
+		if p := filepath.Join(d, name); fileExists(p) {
+			return p
+		}
+	}
+	return ""
 }
 
 // browserCommandLine fills a browser's registered open command (`"C:\...\msedge.exe" --single-argument %1`) with

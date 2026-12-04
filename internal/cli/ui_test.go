@@ -237,3 +237,39 @@ func TestBrowserCommandLine(t *testing.T) {
 		}
 	}
 }
+
+// macOS: the app LaunchServices opens http links with, which is the web browser even when an editor has taken .html.
+func TestHTTPHandler(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"LSHandlers":[{"LSHandlerContentType":"public.html","LSHandlerRoleAll":"com.microsoft.vscode"},` +
+			`{"LSHandlerURLScheme":"https","LSHandlerRoleAll":"org.mozilla.firefox"},` +
+			`{"LSHandlerURLScheme":"http","LSHandlerRoleAll":"org.mozilla.firefox"}]}`: "org.mozilla.firefox",
+		`{"LSHandlers":[{"LSHandlerURLScheme":"http","LSHandlerRoleAll":"-"}]}`:                "",
+		`{"LSHandlers":[{"LSHandlerURLScheme":"mailto","LSHandlerRoleAll":"com.apple.mail"}]}`: "",
+		`not json`: "",
+	} {
+		if got := httpHandler([]byte(in)); got != want {
+			t.Errorf("httpHandler(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Linux: the default web browser's .desktop file, the user's folder first.
+func TestDesktopFile(t *testing.T) {
+	user, system := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(system, "firefox.desktop"), nil, 0o644)
+	os.WriteFile(filepath.Join(user, "firefox.desktop"), nil, 0o644)
+	os.WriteFile(filepath.Join(system, "chromium.desktop"), nil, 0o644)
+	dirs := []string{user, system}
+	for name, want := range map[string]string{
+		"firefox.desktop":    filepath.Join(user, "firefox.desktop"),
+		"chromium.desktop":   filepath.Join(system, "chromium.desktop"),
+		"missing.desktop":    "",
+		"../firefox.desktop": "",
+		"firefox":            "",
+	} {
+		if got := desktopFile(name, dirs); got != want {
+			t.Errorf("desktopFile(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

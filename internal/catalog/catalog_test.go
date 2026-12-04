@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func write(t *testing.T, path, data string) {
@@ -95,6 +96,14 @@ func TestValidateProblems(t *testing.T) {
 		breakIt func(t *testing.T, root string)
 		want    string
 	}{
+		{"UTF-16 binding", func(t *testing.T, root string) {
+			text := []rune(binding("wide", "x"))
+			data := []byte{0xff, 0xfe}
+			for _, u := range utf16.Encode(text) {
+				data = append(data, byte(u), byte(u>>8))
+			}
+			write(t, filepath.Join(root, "catalog/writing/wide.md"), string(data))
+		}, "save the catalog binding as UTF-8"},
 		{"unparseable binding", func(t *testing.T, root string) {
 			write(t, filepath.Join(root, "catalog/writing/bad.md"), "---\nname: bad\nevent: nope\n---\n")
 		}, "unknown event"},

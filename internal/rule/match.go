@@ -57,6 +57,9 @@ func psTexts(line string, depth int) []string {
 	if depth > 3 {
 		return nil
 	}
+	if depth == 0 {
+		line = noHeredocs(line)
+	}
 	u := unquoted(line)
 	// The regexes cost about a second per 20 MB, so they run only when they can match: a block needs an unquoted {,
 	// a script one of the words that run one.
@@ -115,6 +118,49 @@ func psTexts(line string, depth int) []string {
 		}
 	}
 	return out
+}
+
+// heredoc is a Bash heredoc operator (<<EOF, <<-'EOF', <<"EOF"), not a here-string (<<<).
+var heredoc = regexp.MustCompile(`(^|[^<])<<-?\s*(['"]?)([A-Za-z_]\w*)(['"]?)`)
+
+// noHeredocs is line without the bodies of its Bash heredocs: text a command reads, not PowerShell to run. A heredoc
+// whose closing line isn't there is left as it is.
+func noHeredocs(line string) string {
+	if !strings.Contains(line, "<<") {
+		return line
+	}
+	u := unquoted(line)
+	var b strings.Builder
+	from := 0 // copied up to here
+	for _, m := range heredoc.FindAllStringSubmatchIndex(u, -1) {
+		if m[0] < from {
+			continue // inside a body already dropped
+		}
+		nl := strings.IndexByte(line[m[1]:], '\n')
+		if nl < 0 {
+			break
+		}
+		start, delim := m[1]+nl+1, line[m[6]:m[7]]
+		end := -1
+		for i := start; i <= len(line); {
+			j := strings.IndexByte(line[i:], '\n')
+			if j < 0 {
+				j = len(line) - i
+			}
+			if strings.TrimLeft(line[i:i+j], "\t") == delim {
+				end = i + j
+				break
+			}
+			i += j + 1
+		}
+		if end < 0 {
+			continue
+		}
+		b.WriteString(line[from:start])
+		from = end
+	}
+	b.WriteString(line[from:])
+	return b.String()
 }
 
 // scriptWords are the words psStart's scripts start with, in lower case.
@@ -288,7 +334,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	// The shell parser only adds matches: a call matches whenever the whole-line regexes match, as before, and also
 	// when one of the commands the parser finds (inside bash -c, behind sudo, ...) matches.
 	// The whole-line regexes also read the line as PowerShell would: without its ` escapes (g`it push is git push),
-	// and from the start of each block it runs.
+	// and from the start of each block it runs (psTexts leaves out heredoc bodies, which are text a command reads).
 	cmds := parseLine(target)
 	texts := []string{target}
 	if t := noTicks(target); t != target {

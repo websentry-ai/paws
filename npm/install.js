@@ -214,14 +214,20 @@ function elevated() {
 // moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
 // as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
 // own hook there is rewritten too. npm shows a postinstall's output only when it fails, yet Codex skips a changed hook
-// with no message until the user trusts it again: that warning goes to the console itself as well.
+// with no message until the user trusts it again: that warning, or a refresh that failed, goes to the console as well.
 function finishUpdate(bin) {
   if (process.platform !== "win32" || elevated()) return;
   const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
-  if (r.error) throw r.error;
+  if (r.error) {
+    if (!process.stderr.isTTY) toConsole(`unbound-paws: could not refresh the paws hooks: ${r.error.message} (run \`unbound-paws init\` again)\n`);
+    throw r.error;
+  }
   process.stdout.write(r.stdout || "");
   process.stderr.write(r.stderr || "");
-  if (!process.stderr.isTTY && /WARNING/.test(r.stderr || "")) toConsole(r.stderr);
+  // npm hides this script's output unless the install fails: a warning or a failed refresh goes to the console too.
+  if (!process.stderr.isTTY && (r.status !== 0 || /WARNING/.test(r.stderr || ""))) {
+    toConsole((r.stderr || "") + (r.status !== 0 ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
+  }
   if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
 }
 

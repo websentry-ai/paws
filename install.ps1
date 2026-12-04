@@ -37,9 +37,12 @@ exit /b %ERRORLEVEL%
 
   function Fail([string]$msg) { throw $msg }
 
-  function Get-Asset([string]$url, [string]$out) {
-    try { Invoke-WebRequest -UseBasicParsing -UserAgent 'unbound-paws-installer' -Uri $url -OutFile $out }
-    catch { Fail "download failed: $url" }
+  # Downloads go to memory, not to a folder: %TEMP% is the user's own, and a file there could change between the check
+  # and the install.
+  function Get-Bytes([string]$url) {
+    $web = New-Object Net.WebClient
+    $web.Headers['User-Agent'] = 'unbound-paws-installer'
+    try { return , $web.DownloadData($url) } catch { Fail "download failed: $url" } finally { $web.Dispose() }
   }
 
   # Is $a (x.y.z[-pre]) newer than $b? Semver order, as install.sh: 0.4.0 > 0.4.0-rc.10 > 0.4.0-rc.9.
@@ -63,11 +66,11 @@ exit /b %ERRORLEVEL%
     return $p.Count -gt $q.Count
   }
 
-  # Puts $src at $dest. Windows can't replace a running .exe but can rename it: the old one moves aside (a hook mid-run
-  # keeps using it), as `unbound-paws init` and the npm package do.
-  function Install-Exe([string]$src, [string]$dest) {
+  # Writes $bytes to $dest, staged in $dest's own folder. Windows can't replace a running .exe but can rename it: the old
+  # one moves aside (a hook mid-run keeps using it), as `unbound-paws init` and the npm package do.
+  function Install-Exe([byte[]]$bytes, [string]$dest) {
     $staged = "$dest.$PID.new"
-    [IO.File]::Copy($src, $staged, $true)
+    [IO.File]::WriteAllBytes($staged, $bytes)
     if ([IO.File]::Exists($dest)) {
       try { [IO.File]::Delete("$dest.old") } catch { [IO.File]::Move("$dest.old", "$dest.old.$PID") } # still running
       [IO.File]::Move($dest, "$dest.old")
@@ -126,88 +129,97 @@ exit /b %ERRORLEVEL%
     $base = if ($env:PAWS_DOWNLOAD_BASE) { $env:PAWS_DOWNLOAD_BASE.TrimEnd('/') } else { "https://github.com/$repo/releases/download/v$version" }
     $asset = "paws_${version}_windows_$arch.zip"
 
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('unbound-paws-' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tmp | Out-Null
-    try {
-      Write-Host "Downloading unbound-paws $version (windows/$arch)..."
-      Get-Asset "$base/$asset" "$tmp\$asset"
-      Get-Asset "$base/checksums.txt" "$tmp\checksums.txt"
+    Write-Host "Downloading unbound-paws $version (windows/$arch)..."
+    $zipBytes = Get-Bytes "$base/$asset"
+    $sumsBytes = Get-Bytes "$base/checksums.txt"
 
-      # The sha256 check below only proves the zip matches checksums.txt from the same place. With cosign installed,
-      # also check that checksums.txt was signed by this repo's release workflow on main (docs/releases.md). Releases
-      # after 0.5.2 ship the signature, so from GitHub it must be there; a mirror may not carry it.
-      # An elevated (administrator) shell runs nothing from a folder the user's own programs can write: not cosign from
-      # PATH, and not the binaries below.
-      $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-      if ($admin -and (Get-Command cosign -ErrorAction SilentlyContinue)) {
-        Write-Host 'Skipped the Sigstore check in an elevated shell, which must not run cosign from PATH; checking the sha256 only.'
-      } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
-        $bundle = 'checksums.txt.sigstore.json'
-        $signed = $true
-        try { Invoke-WebRequest -UseBasicParsing -UserAgent 'unbound-paws-installer' -Uri "$base/$bundle" -OutFile "$tmp\$bundle" } catch { $signed = $false }
-        if ($signed) {
+    # The sha256 check below only proves the zip matches checksums.txt from the same place. With cosign installed,
+    # also check that checksums.txt was signed by this repo's release workflow on main (docs/releases.md). Releases
+    # after 0.5.2 ship the signature, so from GitHub it must be there; a mirror may not carry it.
+    # An elevated (administrator) shell runs nothing from a folder the user's own programs can write: not cosign from
+    # PATH, and not the binaries below.
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin -and (Get-Command cosign -ErrorAction SilentlyContinue)) {
+      Write-Host 'Skipped the Sigstore check in an elevated shell, which must not run cosign from PATH; checking the sha256 only.'
+    } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
+      $bundle = 'checksums.txt.sigstore.json'
+      $bundleBytes = $null
+      try { $bundleBytes = Get-Bytes "$base/$bundle" } catch {}
+      if ($bundleBytes) {
+        # cosign reads files: the same bytes this script checks below, in a folder of their own.
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('unbound-paws-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        try {
+          [IO.File]::WriteAllBytes("$tmp\checksums.txt", $sumsBytes)
+          [IO.File]::WriteAllBytes("$tmp\$bundle", $bundleBytes)
           $ErrorActionPreference = 'Continue' # cosign writes to stderr; Windows PowerShell would stop on that
           $out = & cosign verify-blob --bundle "$tmp\$bundle" `
             --certificate-identity "https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main" `
             --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmp\checksums.txt" 2>&1 | Out-String
           $ok = $LASTEXITCODE -eq 0
           $ErrorActionPreference = 'Stop'
-          if (-not $ok) { Fail "checksums.txt failed its Sigstore signature check: $($out.Trim())" }
-          Write-Host 'Verified the Sigstore signature on checksums.txt.'
-        } elseif (-not $env:PAWS_DOWNLOAD_BASE -and (Test-Newer $version '0.5.2')) {
-          Fail "download failed: $base/$bundle (every release after 0.5.2 is signed)"
-        } else {
-          Write-Host 'No Sigstore signature for this download; checking the sha256 only.'
+        } finally {
+          Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $ok) { Fail "checksums.txt failed its Sigstore signature check: $($out.Trim())" }
+        Write-Host 'Verified the Sigstore signature on checksums.txt.'
+      } elseif (-not $env:PAWS_DOWNLOAD_BASE -and (Test-Newer $version '0.5.2')) {
+        Fail "download failed: $base/$bundle (every release after 0.5.2 is signed)"
+      } else {
+        Write-Host 'No Sigstore signature for this download; checking the sha256 only.'
+      }
+    }
+    $want = ''
+    foreach ($line in [Text.Encoding]::UTF8.GetString($sumsBytes).Split("`n")) {
+      $f = -split $line
+      if ($f.Count -eq 2 -and $f[1] -ceq $asset) { $want = $f[0].ToLowerInvariant() }
+    }
+    if (-not $want) { Fail "$asset isn't listed in checksums.txt" }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $got = ([BitConverter]::ToString($sha.ComputeHash($zipBytes)) -replace '-', '').ToLowerInvariant()
+    $sha.Dispose()
+    if ($got -ne $want) { Fail "checksum mismatch for ${asset}: want $want, got $got" }
+
+    # paws.exe straight from the checked zip, in memory.
+    Add-Type -AssemblyName System.IO.Compression
+    $zip = [IO.Compression.ZipArchive]::new([IO.MemoryStream]::new($zipBytes), [IO.Compression.ZipArchiveMode]::Read)
+    try {
+      $entry = $zip.Entries | Where-Object { $_.FullName -ceq 'paws.exe' } | Select-Object -First 1
+      if (-not $entry) { Fail "no paws.exe in $asset" }
+      $exe = [IO.MemoryStream]::new()
+      $stream = $entry.Open()
+      try { $stream.CopyTo($exe) } finally { $stream.Dispose() }
+      $exeBytes = $exe.ToArray()
+    } finally { $zip.Dispose() }
+
+    $defaultDir = Join-Path $env:USERPROFILE '.local\bin'
+    $dir = if ($env:PAWS_INSTALL_DIR) { $env:PAWS_INSTALL_DIR } else { $defaultDir }
+    # A relative folder is relative to this PowerShell location; .NET's file calls below would use the process's.
+    $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $target = Join-Path $dir 'unbound-paws.exe'
+    Install-Exe $exeBytes $target
+    # The version comes from the checked download, not from running the binary: an elevated installer must not run a
+    # file the user's own programs can replace.
+    Write-Host "Installed paws $version at $target"
+
+    # `unbound-paws init` run before the folder was on PATH copied the binary for the hook; keep that copy current
+    # too. As the npm package does: only a newer release (or a copy that no longer runs) replaces it, never an older
+    # pinned one, a source build (a version with "dev" in it) is left alone, and so is everything in an elevated
+    # shell, which would run a binary the user's own programs can replace. PAWS_HOME counts only when absolute.
+    $pawsHome = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|[\\/]{2})') { $env:PAWS_HOME } else { Join-Path $env:USERPROFILE '.paws' }
+    $copy = Join-Path $pawsHome 'bin\paws.exe'
+    $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+    if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      if ($admin) {
+        Write-Host "Left the hook's copy at $copy alone in an elevated shell; run the installer again in a normal one."
+      } else {
+        $current = Get-Version $copy
+        if (-not $current -or ($current -notmatch 'dev' -and (Test-Newer $version $current))) {
+          Install-Exe $exeBytes $copy
+          Write-Host "Updated the hook's copy at $copy"
         }
       }
-      $want = ''
-      foreach ($line in [IO.File]::ReadAllLines("$tmp\checksums.txt")) {
-        $f = -split $line
-        if ($f.Count -eq 2 -and $f[1] -ceq $asset) { $want = $f[0].ToLowerInvariant() }
-      }
-      if (-not $want) { Fail "$asset isn't listed in checksums.txt" }
-      $got = (Get-FileHash -Algorithm SHA256 -LiteralPath "$tmp\$asset").Hash.ToLowerInvariant()
-      if ($got -ne $want) { Fail "checksum mismatch for ${asset}: want $want, got $got" }
-
-      Add-Type -AssemblyName System.IO.Compression.FileSystem
-      $zip = [IO.Compression.ZipFile]::OpenRead("$tmp\$asset")
-      try {
-        $entry = $zip.Entries | Where-Object { $_.FullName -ceq 'paws.exe' } | Select-Object -First 1
-        if (-not $entry) { Fail "no paws.exe in $asset" }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$tmp\paws.exe", $true)
-      } finally { $zip.Dispose() }
-
-      $defaultDir = Join-Path $env:USERPROFILE '.local\bin'
-      $dir = if ($env:PAWS_INSTALL_DIR) { $env:PAWS_INSTALL_DIR } else { $defaultDir }
-      # A relative folder is relative to this PowerShell location; .NET's file calls below would use the process's.
-      $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
-      New-Item -ItemType Directory -Force -Path $dir | Out-Null
-      $target = Join-Path $dir 'unbound-paws.exe'
-      Install-Exe "$tmp\paws.exe" $target
-      # The version comes from the checked download, not from running the binary: an elevated installer must not run a
-      # file the user's own programs can replace.
-      Write-Host "Installed paws $version at $target"
-
-      # `unbound-paws init` run before the folder was on PATH copied the binary for the hook; keep that copy current
-      # too. As the npm package does: only a newer release (or a copy that no longer runs) replaces it, never an older
-      # pinned one, a source build (a version with "dev" in it) is left alone, and so is everything in an elevated
-      # shell, which would run a binary the user's own programs can replace. PAWS_HOME counts only when absolute.
-      $pawsHome = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|[\\/]{2})') { $env:PAWS_HOME } else { Join-Path $env:USERPROFILE '.paws' }
-      $copy = Join-Path $pawsHome 'bin\paws.exe'
-      $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
-      if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        if ($admin) {
-          Write-Host "Left the hook's copy at $copy alone in an elevated shell; run the installer again in a normal one."
-        } else {
-          $current = Get-Version $copy
-          if (-not $current -or ($current -notmatch 'dev' -and (Test-Newer $version $current))) {
-            Install-Exe "$tmp\paws.exe" $copy
-            Write-Host "Updated the hook's copy at $copy"
-          }
-        }
-      }
-    } finally {
-      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     $userEnv = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)

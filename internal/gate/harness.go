@@ -196,7 +196,8 @@ var SkillRoots = func(cwd string) (dirs, trees []string) {
 }
 
 // ToolName is the name rules see for a harness's tool: Claude Code's PowerShell tool (on Windows) runs a command as
-// Bash does, so it is Bash, as Codex's shell already is when it runs PowerShell there.
+// Bash does, so it is Bash, as Codex's shell already is when it runs PowerShell there. Its lines are not Bash, so a
+// SKILL.md read is still told by the tool's own name: a PowerShell call loads no skill (the Skill and Read tools do).
 func ToolName(name string) string {
 	if name == "PowerShell" {
 		return "Bash"

@@ -151,15 +151,23 @@ func TestUnsignedSkillPassesUntilSignaturesAreRequired(t *testing.T) {
 	}
 }
 
-func TestSignatureReadErrorIsRefusedOnlyWhenRequired(t *testing.T) {
-	k := newSigner(t)
-	trust(t, []string{k.pem(t)})
-	SkillSignatures = func(context.Context, string) ([]Signature, error) { return nil, errors.New("connection refused") }
+// A failed signature read (not the 404 of an older backend, which is no signatures) could hide a bad signature, so
+// it is refused once the build trusts a key. With no key, as in releases before the KMS key exists, it is ignored.
+func TestSignatureReadErrorIsRefusedOnceAKeyIsTrusted(t *testing.T) {
+	failing := func(context.Context, string) ([]Signature, error) { return nil, errors.New("HTTP 502") }
+	trust(t, nil)
+	SkillSignatures = failing
 	if err := VerifySkill(context.Background(), "tidy", tidyHash(t), tidy); err != nil {
-		t.Fatalf("rollout: %v", err)
+		t.Fatalf("no trusted key: %v", err)
 	}
 	requireSigned(t)
 	wantRefused(t, VerifySkill(context.Background(), "tidy", tidyHash(t), tidy), "could not read its catalog signature")
+
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "")
+	k := newSigner(t)
+	trust(t, []string{k.pem(t)})
+	SkillSignatures = failing
+	wantRefused(t, VerifySkill(context.Background(), "tidy", tidyHash(t), tidy), "could not read its catalog signature: HTTP 502")
 }
 
 // A signature by a trusted key that doesn't vouch for these exact files is refused even during the rollout.

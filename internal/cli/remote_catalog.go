@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -198,6 +199,23 @@ type catalogSlice struct {
 	} `json:"bundled"`
 }
 
+// The catalog paths paws-backend accepts in a push (catalog_store.py): <category>/<rule>.md,
+// <category>/digests/<name>.md and <category>/skills/<skill>.
+var (
+	bindingPathRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9.-]*\.md$`)
+	digestPathRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/digests/[a-z0-9][a-z0-9.-]*\.md$`)
+	bundledDirRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/skills/[a-z0-9][a-z0-9-]*$`)
+)
+
+// addText puts a rule file or digest into m under catalog/, refusing a path re doesn't allow.
+func addText(m fstest.MapFS, t catalogText, re *regexp.Regexp) error {
+	if !re.MatchString(t.Path) {
+		return fmt.Errorf("the paws catalog sent a bad file path %q", printable(t.Path))
+	}
+	m[path.Join("catalog", t.Path)] = &fstest.MapFile{Data: []byte(t.Text), Mode: 0o644}
+	return nil
+}
+
 // remoteCatalog builds, from the backend, a catalog holding just what these names need: each pack or rule file
 // named, every rule file of the skills they involve with their digests, and those skills' bundled files. It is validated like a
 // catalog on disk.
@@ -218,13 +236,20 @@ func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 			}
 			m["packs/"+p.Name+".yaml"] = &fstest.MapFile{Data: []byte(p.Text), Mode: 0o644}
 		}
-		for _, b := range append(s.Bindings, s.Digests...) {
-			if err := addFiles(m, "catalog", []remoteFile{{Path: b.Path, Data: base64.StdEncoding.EncodeToString([]byte(b.Text))}}); err != nil {
+		// The paths the backend allows: a rule file or digest can't land in a skill's folder, where it would be
+		// installed as one of the skill's files without the skill's hash and signature check.
+		for _, b := range s.Bindings {
+			if err := addText(m, b, bindingPathRe); err != nil {
+				return nil, err
+			}
+		}
+		for _, d := range s.Digests {
+			if err := addText(m, d, digestPathRe); err != nil {
 				return nil, err
 			}
 		}
 		for _, b := range s.Bundled {
-			if dir := path.Clean(b.Dir); dir != b.Dir || path.IsAbs(dir) || strings.HasPrefix(dir, "..") || dir == "." {
+			if !bundledDirRe.MatchString(b.Dir) {
 				return nil, fmt.Errorf("the paws catalog sent a bad skill directory %q", printable(b.Dir))
 			}
 			// A skill Unbound wrote comes by its hash, like any other skill, and must hash to it.

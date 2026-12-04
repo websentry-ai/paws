@@ -120,8 +120,8 @@ func signaturesRequired() bool {
 
 // VerifySkill checks the catalog signatures of skill name's files fsys, which hash to hash (the caller checked that).
 // A signature by a trusted key must cover exactly these files: their paths, bytes and executable bits, under this
-// skill's name. One that doesn't is refused always; a skill with no signature by a trusted key is refused only
-// once signatures are required.
+// skill's name. One that doesn't is refused always, and so is a failed signature read once this build trusts a key;
+// a skill with no signature by a trusted key is refused only once signatures are required.
 func VerifySkill(ctx context.Context, name, hash string, fsys fs.FS) error {
 	keys, err := trusted()
 	if err != nil {
@@ -130,10 +130,12 @@ func VerifySkill(ctx context.Context, name, hash string, fsys fs.FS) error {
 	var sigs []Signature
 	if SkillSignatures != nil {
 		if sigs, err = SkillSignatures(ctx, hash); err != nil {
-			if signaturesRequired() {
+			// A backend from before signing answers 404, which the source reports as no signatures. Any other failure
+			// could be a server hiding a bad signature, so once this build trusts a key it refuses.
+			if signaturesRequired() || len(keys) > 0 {
 				return &SignatureError{Skill: name, Reason: "could not read its catalog signature: " + err.Error()}
 			}
-			sigs = nil // the rollout: an older backend, or one that is down, still installs as before
+			sigs = nil
 		}
 	}
 	var known []Signature

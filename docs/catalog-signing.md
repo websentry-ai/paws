@@ -30,7 +30,8 @@ Options considered:
 
 **The key.** An ECDSA P-256 key in AWS KMS (`alias/paws-catalog-signing`, us-west-2). The key policy gives `kms:Sign`
 to one principal only: the `paws-catalog-signer` role, which trusts only GitHub Actions jobs of
-`websentry-ai/paws-backend` in the `catalog-signing` environment, which only `main` may use. The account root keeps
+`websentry-ai/paws-backend` in the `catalog-signing` environment. That environment's branch policy, which allows only
+`main`, is what keeps a branch with a changed signer away from the key: set it before any secret. The account root keeps
 admin rights on the key but not `kms:Sign`, so no IAM policy can grant signing to anyone else, the web pods included.
 KMS signs a SHA-256 digest, so a manifest's size never matters.
 
@@ -51,9 +52,10 @@ UTC (after the daily job adds versions) and by hand after a catalog push. It ask
 has not signed, and trusts nothing else the backend says. For each version:
 
 1. The repo and folder come from `scripts/catalog_sources.json`, which changes only through a reviewed pull request.
-   A skill not listed there stays unsigned.
+   A skill not listed there stays unsigned. A skill that moved lists its old places too.
 2. The version's commit must be on that repo's default branch (GitHub's compare API). GitHub serves a commit from a fork
-   or an open pull request by its sha too, so a fetchable commit proves nothing.
+   or an open pull request by its sha too, so a fetchable commit proves nothing. A version with no commit (new files
+   from a catalog push) is checked at the default branch's head instead.
 3. It fetches the folder at that commit with git and hashes it the way paws does. Only files that hash to the version's
    content hash are signed. A mismatch fails the job, and GitHub emails about it.
 4. It uploads `{content_hash, key_id, manifest, signature}`. The backend stores it only if the key is one it trusts,
@@ -62,8 +64,9 @@ has not signed, and trusts nothing else the backend says. For each version:
 
 **The backend.** Stores one signature per version and key (`skill_signature`) and serves them at
 `GET /paws/v1/skill-signatures/<content_hash>`. Once it trusts a key, the daily job moves the catalog only to signed
-versions, so a new install never gets files the CLI would refuse. A new upstream commit then reaches the catalog a day
-later than before.
+versions, so a new install never gets files the CLI would refuse: to the newest commit when it is signed, else to the
+newest version signed since. A new upstream commit reaches the catalog a day later than before. A catalog push
+publishes unsigned versions, and its result lists them: run the workflow after it.
 
 **The CLI.** `internal/pack/signature.go`. After a download hashes to its pin, paws fetches the signatures and keeps
 the ones by keys built into the binary (`signingKeys`; a key's id is the first 16 hex digits of the sha256 of its DER
@@ -87,13 +90,16 @@ Each step is safe on its own; nothing changes for laptops until step 5.
 1. paws-backend: signatures table and endpoints. Deploy. `SIGNING_KEYS` is empty, so the upload endpoint answers 503
    and the daily job works as before.
 2. paws CLI: the check. With no built-in key, every signature is by an unknown key, and unsigned files install as
-   before. A signature by a trusted key that doesn't check out is refused from the first release that trusts it.
+   before. From the first release that trusts a key, paws refuses a signature by it that doesn't check out, and a
+   failed signature read (other than an older backend's 404).
 3. paws-backend: the signing workflow. A no-op until its environment has secrets.
 4. AWS and GitHub setup (below).
 5. Put the key's public PEM in `SIGNING_KEYS` (paws-backend) and `signingKeys` (paws). Deploy and release. The workflow
    signs everything it can; its job summary lists what it skipped and which of those laptops install (`in use`).
 6. When no in-use version is unsigned, release a CLI with `requireSignatures = true`. From then on paws refuses
    unsigned files. `PAWS_REQUIRE_SIGNED_SKILLS=1` turns that on early, for one laptop or a test run. Nothing turns it off.
+   A copy installed before the cutover is not downloaded again while its hash stays the same, so that release should
+   also check each installed copy once against the signatures.
 
 During the rollout a server can still strip signatures, and CLIs from before step 2 never check. Signing protects
 laptops once they run a CLI from step 6.
@@ -181,9 +187,10 @@ gh secret set PAWS_CATALOG_SIGNER_TOKEN -R websentry-ai/paws-backend --env catal
 gh secret set CATALOG_SIGNING_ROLE_ARN -R websentry-ai/paws-backend --env catalog-signing --body "<role arn>"
 gh secret set CATALOG_SIGNING_KEY_ARN -R websentry-ai/paws-backend --env catalog-signing --body "<key arn>"
 HASH=$(printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1)
-aws secretsmanager get-secret-value --secret-id prod/paws-backend --query SecretString --output text \
-  | jq --arg h "$HASH" '. + {PAWS_CATALOG_SIGNER_TOKEN_SHA256: $h}' > secret.json
-aws secretsmanager put-secret-value --secret-id prod/paws-backend --secret-string file://secret.json && rm secret.json
+# Straight through, so the prod secret never lands in a file.
+aws secretsmanager put-secret-value --secret-id prod/paws-backend --secret-string "$(
+  aws secretsmanager get-secret-value --secret-id prod/paws-backend --query SecretString --output text \
+    | jq -c --arg h "$HASH" '. + {PAWS_CATALOG_SIGNER_TOKEN_SHA256: $h}')"
 unset TOKEN HASH
 ```
 
@@ -199,7 +206,8 @@ Then run Actions > Sign catalog once by hand and read its summary.
   reviewers of `scripts/catalog_sources.json`.
 - **AWS admins of the account.** They can change the key policy and then sign. Watch CloudTrail for `PutKeyPolicy` on
   this key and for `Sign` by anything but `paws-catalog-signer`.
-- **Freshness.** A signature says the files are a real version of the skill, not that they are the newest one. A
-  server can keep serving an older signed version, or hold back an update.
+- **Freshness.** A signature says the files were once on the skill's default branch, not that they are the newest
+  version. A server can keep serving an older signed version, hold back an update, or have the signer sign any past
+  commit of that branch, a reverted one included.
 - **Everything around the skill files.** Rule files, triggers, checks and digests come from the server unsigned. A
   digest is text that reaches the agent, so a dishonest server can still steer the agent through it.

@@ -148,10 +148,10 @@ func TestLoginPollsUntilConfirmed(t *testing.T) {
 	if c.Token != "tok-abc" || string(c.DeviceID) != `"d-1"` || c.API != strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/") || c.CreatedAt == "" {
 		t.Errorf("credentials: %+v", c)
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(path); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("credentials.json mode %v, want 0600", st.Mode().Perm())
 	}
-	if st, _ := os.Stat(home); st.Mode().Perm() != 0o700 {
+	if st, _ := os.Stat(home); runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 		t.Errorf("PAWS_HOME mode %v, want 0700", st.Mode().Perm())
 	}
 }
@@ -422,7 +422,7 @@ func TestLoginSavesTheTokenAndSyncsOnce(t *testing.T) {
 	if err != nil || c == nil || c.Token != "tok-login" || string(c.DeviceID) != "7" || c.API != strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/") {
 		t.Fatalf("credentials: %+v %v", c, err)
 	}
-	if st, _ := os.Stat(filepath.Join(home, "credentials.json")); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(filepath.Join(home, "credentials.json")); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("credentials.json mode %v, want 0600", st.Mode().Perm())
 	}
 	if len(srv.auths) == 0 || srv.auths[0] != "Bearer tok-login" {
@@ -669,6 +669,7 @@ func TestLoginUnknownAccountCountsAsASwitch(t *testing.T) {
 // The new login is saved before the old device is logged out: if saving fails, the old login stays whole and the
 // new device is given back.
 func TestLoginKeepsTheOldLoginWhenSavingFails(t *testing.T) {
+	skipWithoutModes(t)
 	home, srv := switchEnv(t, "")
 	path := filepath.Join(home, "credentials.json")
 	before, _ := os.ReadFile(path)
@@ -885,6 +886,7 @@ func TestLoginKeepsTheOldDeviceWhenTheHandoverFails(t *testing.T) {
 
 // If even the pending handover can't be saved, login says plainly it won't be retried.
 func TestLoginSaysAHandoverItCannotSaveWontBeRetried(t *testing.T) {
+	skipWithoutModes(t)
 	home, srv := switchEnv(t, "")
 	srv.loginEmail = "alice@example.com"
 	srv.replaceWith = http.StatusInternalServerError
@@ -1224,7 +1226,7 @@ func TestCredentialsLockSurvivesItsFileBeingDeleted(t *testing.T) {
 		t.Errorf("at most %d holders at once over %d runs; want 1 over 12", most.Load(), runs.Load())
 	}
 	removeCredentialsLock()
-	if _, err := os.Stat(filepath.Join(home, "credentials.json.lock")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, "credentials.json.lock")); openFilesRemovable && !os.IsNotExist(err) {
 		t.Errorf("removeCredentialsLock left the file: %v", err)
 	}
 }
@@ -1246,6 +1248,9 @@ func TestLoginRecheckSameAccountIsNoSwitch(t *testing.T) {
 // The window the recheck closes: a command opened the lock's file, then the holder deleted it and let go. Its lock on
 // the old file succeeds, but the path names another file now, so it must not count as holding the lock.
 func TestCredentialsLockRecheckSeesADeletedFile(t *testing.T) {
+	if !openFilesRemovable {
+		t.Skip("an open file can't be deleted here (Windows), so the lock's file never goes while one waits on it")
+	}
 	home := portalEnv(t, http.NotFoundHandler())
 	os.MkdirAll(home, 0o700)
 	lock := filepath.Join(home, "credentials.json.lock")
@@ -1562,6 +1567,7 @@ func TestScanChecksTheLoginBeforeSending(t *testing.T) {
 // A switch whose old portal rules can't be removed fails: the old login stays as it was, the new device is given
 // back, and login says where the rules are.
 func TestLoginSwitchFailsWhenTheOldRulesCannotBeRemoved(t *testing.T) {
+	skipWithoutModes(t)
 	home, srv := switchEnv(t, "")
 	srv.loginEmail = "bob@example.com"
 	portal := filepath.Join(home, "portal")

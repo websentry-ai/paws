@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,10 +55,10 @@ func TestInstallSelfCopiesAndUpgrades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(user, "bin", "paws"); dest != want {
+	if want := filepath.Join(user, "bin", exe("paws")); dest != want {
 		t.Fatalf("dest = %q, want %q", dest, want)
 	}
-	if st, err := os.Stat(dest); err != nil || st.Mode().Perm()&0o100 == 0 {
+	if st, err := os.Stat(dest); err != nil || runtime.GOOS != "windows" && st.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("installed binary missing or not executable: %v %v", st, err)
 	}
 
@@ -90,7 +91,11 @@ func TestInstallSelfWithoutUserDirUsesSelf(t *testing.T) {
 func TestHookCommandUsesHomeVariable(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
-	if got, want := hookCommand(filepath.Join(home, ".paws", "bin", "paws")), `"$HOME/.paws/bin/paws" gate`; got != want {
+	want := `"$HOME/.paws/bin/paws" gate`
+	if runtime.GOOS == "windows" { // the hook names the binary's own path there (hookCommand)
+		want = shellQuote(filepath.Join(home, ".paws", "bin", "paws")) + " gate"
+	}
+	if got := hookCommand(filepath.Join(home, ".paws", "bin", "paws")); got != want {
 		t.Errorf("binary under HOME: got %s, want %s", got, want)
 	}
 	if got, want := hookCommand("/opt/paws"), `'/opt/paws' gate`; got != want {
@@ -232,7 +237,7 @@ func TestInitOnPathWritesTheCommandName(t *testing.T) {
 	}
 	bin := filepath.Join(home, ".local", "bin")
 	os.MkdirAll(bin, 0o755)
-	if err := os.Symlink(self, filepath.Join(bin, "unbound-paws")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, exe("unbound-paws"))); err != nil {
 		t.Skip(err)
 	}
 	t.Setenv("PATH", bin)
@@ -264,7 +269,7 @@ func TestOnPathIgnoresNpxBin(t *testing.T) {
 	self, _ := os.Executable()
 	bin := filepath.Join(t.TempDir(), "_npx", "abc", "node_modules", ".bin")
 	os.MkdirAll(bin, 0o755)
-	if err := os.Symlink(self, filepath.Join(bin, "unbound-paws")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, exe("unbound-paws"))); err != nil {
 		t.Skip(err)
 	}
 	t.Setenv("PATH", bin)
@@ -284,7 +289,7 @@ func TestInitKeepsProjectAndGlobalOnOneLine(t *testing.T) {
 	// unbound-paws is installed on PATH (some other build), but init runs off PATH (npx).
 	pathBin := filepath.Join(home, "path-bin")
 	os.MkdirAll(pathBin, 0o755)
-	os.WriteFile(filepath.Join(pathBin, "unbound-paws"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(pathBin, exe("unbound-paws")), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", pathBin)
 	doc := settingsDoc{}
 	ensureHooks(doc, "unbound-paws gate", hookGuard())
@@ -330,7 +335,7 @@ func TestInitOnPathWritesOneCommandInBothScopes(t *testing.T) {
 	}
 	bin := filepath.Join(home, ".local", "bin")
 	os.MkdirAll(bin, 0o755)
-	if err := os.Symlink(self, filepath.Join(bin, "unbound-paws")); err != nil {
+	if err := os.Symlink(self, filepath.Join(bin, exe("unbound-paws"))); err != nil {
 		t.Skip(err)
 	}
 	t.Setenv("PATH", bin)
@@ -406,10 +411,10 @@ func TestCliPathLooksPastNpxBin(t *testing.T) {
 	local := filepath.Join(dir, ".local", "bin")
 	for _, d := range []string{npxBin, local} {
 		os.MkdirAll(d, 0o755)
-		os.WriteFile(filepath.Join(d, "unbound-paws"), []byte("#!/bin/sh\n"), 0o755)
+		os.WriteFile(filepath.Join(d, exe("unbound-paws")), []byte("#!/bin/sh\n"), 0o755)
 	}
 	t.Setenv("PATH", npxBin+string(os.PathListSeparator)+local)
-	if got := cliPath(); got != filepath.Join(local, "unbound-paws") {
+	if got := cliPath(); got != filepath.Join(local, exe("unbound-paws")) {
 		t.Errorf("cliPath() = %q, want the installed one in %s", got, local)
 	}
 	// A relative entry after npx's .bin must not turn into a bare-name search that finds npx's copy.

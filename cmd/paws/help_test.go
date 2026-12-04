@@ -31,14 +31,16 @@ func output(t *testing.T, args ...string) (int, string, string) {
 	re, we, _ := os.Pipe()
 	null, _ := os.Open(os.DevNull)
 	os.Stdout, os.Stderr, os.Stdin = wo, we, null
+	// Read while paws writes: a Windows pipe holds far less than the usage text, so a write would block.
+	out, errOut := make(chan []byte), make(chan []byte)
+	go func() { b, _ := io.ReadAll(ro); out <- b }()
+	go func() { b, _ := io.ReadAll(re); errOut <- b }()
 	code := run(args)
 	wo.Close()
 	we.Close()
 	os.Stdout, os.Stderr, os.Stdin = oldOut, oldErr, oldIn
-	out, _ := io.ReadAll(ro)
-	errOut, _ := io.ReadAll(re)
 	null.Close()
-	return code, string(out), string(errOut)
+	return code, string(<-out), string(<-errOut)
 }
 
 // `help`, --help and -h print the usage on stdout and exit 0; no command, or an unknown one, prints it on stderr.

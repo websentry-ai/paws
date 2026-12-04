@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,10 +15,12 @@ import (
 func TestUIHandler(t *testing.T) {
 	t.Setenv("PAWS_HOME", t.TempDir())
 	t.Chdir(t.TempDir())
-	h := uiHandler("127.0.0.1:4242")
+	auth := newUIAuth()
+	h := uiHandler("127.0.0.1:4242", auth)
 	do := func(method, path, host string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
 		req.Host = host
+		req.Header.Set("X-Paws-Session", auth.session)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -60,6 +63,97 @@ func TestUIHandler(t *testing.T) {
 	}
 	if rec := do("POST", "/api/installed", "127.0.0.1:4242"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("writes should be refused, got %d", rec.Code)
+	}
+}
+
+// The JSON needs the run's session in a header, and only the one-time link in the URL ui prints hands
+// it out. It is never a cookie: a browser would send that to every port on 127.0.0.1.
+func TestUIHandlerNeedsSession(t *testing.T) {
+	t.Setenv("PAWS_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	auth := newUIAuth()
+	link := auth.link
+	h := uiHandler("127.0.0.1:4242", auth)
+	do := func(path string, header ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = "127.0.0.1:4242"
+		for i := 0; i+1 < len(header); i += 2 {
+			req.Header.Set(header[i], header[i+1])
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, p := range []string{"/api/stats", "/api/portal", "/api/installed"} {
+		if rec := do(p); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without a session: %d", p, rec.Code)
+		}
+		if rec := do(p, "X-Paws-Session", link); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s with the link as session: %d", p, rec.Code)
+		}
+		if rec := do(p, "Cookie", "paws_ui_4242="+auth.session); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s with the session as a cookie: %d", p, rec.Code)
+		}
+	}
+	// The page is the public build; it loads without a session and shows the API's 401 itself.
+	if rec := do("/"); rec.Code != 200 {
+		t.Errorf("page without a session: %d", rec.Code)
+	}
+
+	if rec := do("/api/session"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session without a link: %d", rec.Code)
+	}
+	if rec := do("/api/session", "X-Paws-Link", "wrong"); rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), auth.session) {
+		t.Errorf("wrong link: %d %s", rec.Code, rec.Body)
+	}
+	// The link in a query string or a cookie is not accepted; only the header is.
+	if rec := do("/api/session?t="+link, "Cookie", "t="+link); rec.Code != http.StatusUnauthorized {
+		t.Errorf("link outside the header: %d", rec.Code)
+	}
+	rec := do("/api/session", "X-Paws-Link", link)
+	var got struct{ Session string }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Session != auth.session || got.Session == link {
+		t.Fatalf("link should give the session: %d %s", rec.Code, rec.Body)
+	}
+	if c := rec.Result().Cookies(); len(c) != 0 {
+		t.Errorf("no cookie may carry the session: %v", c)
+	}
+	if rec := do("/api/stats", "X-Paws-Session", got.Session); rec.Code != 200 || !json.Valid(rec.Body.Bytes()) {
+		t.Errorf("stats with the session: %d %s", rec.Code, rec.Body)
+	}
+	// The link works once: a second browser, or whoever read it from the process list, gets nothing.
+	if rec := do("/api/session", "X-Paws-Link", link); rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), auth.session) {
+		t.Errorf("used link: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do("/api/stats", "X-Paws-Session", "x"+got.Session[1:]); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong session: %d", rec.Code)
+	}
+}
+
+// ui opens a private file that redirects to the link, so the link never shows in the browser's
+// arguments; the file goes once the link is used.
+func TestUIRedirectFile(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	auth := newUIAuth()
+	url := "http://127.0.0.1:4242/#t=" + auth.link
+	f, err := writeRedirectFile(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(f)
+	if !strings.Contains(string(data), `content="0;url=`+url+`"`) {
+		t.Errorf("redirect file: %s", data)
+	}
+	if fi, err := os.Stat(f); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
+		t.Errorf("redirect file should be 0600: %v %v", fi.Mode(), err)
+	}
+	auth.redirectFile = f
+	if auth.redeem("wrong"); !fileExists(f) {
+		t.Error("a wrong link must not remove the file")
+	}
+	if !auth.redeem(auth.link) || fileExists(f) {
+		t.Error("using the link should remove the file")
 	}
 }
 

@@ -227,21 +227,25 @@ function useNativeLauncher(bin) {
 // SET_UP marks an install setUp finished: until it is there, bin/paws.js runs setUp again.
 const SET_UP = path.join(VENDOR, ".set-up");
 
-// setUp does what installing the package does once its binary is in place: the native launcher, and the hook
-// copy refreshed. Neither step fails the install or the command. Once the hook copy is current (or there is none),
-// it marks the install set up; an elevated shell or an error leaves that for the next run.
+// setUp does what installing the package does once its binary is in place: the hook copy refreshed, then the native
+// launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none) the Node
+// launcher stays and SET_UP is left unwritten, so bin/paws.js tries again on the next run (after an elevated shell,
+// root, or an error).
 function setUp(bin) {
+  let refreshed = false;
+  try {
+    refreshed = refreshHookCopy(bin);
+  } catch (err) {
+    console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
+  }
+  if (!refreshed) return;
   try {
     useNativeLauncher(bin);
   } catch (err) {
     // The Node launcher still works, just slower.
     console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
   }
-  try {
-    if (refreshHookCopy(bin)) fs.writeFileSync(SET_UP, "");
-  } catch (err) {
-    console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
-  }
+  fs.writeFileSync(SET_UP, "");
 }
 
 module.exports = { ensureBinary, setUp, BINARY, SET_UP };

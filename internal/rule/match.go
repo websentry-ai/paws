@@ -11,16 +11,25 @@ import (
 // within double quotes), then through any mix of ( subshells and shells that run a script (bash -c "...",
 // sh -lc '...', /bin/zsh -ec "...": c anywhere in the combined short flags), as in bash -c '(git push)'. Echoed
 // text and commit messages can't trip it: a "(" or a "bash -c" inside a quoted argument doesn't start a command.
-const gitAnchor = `((^|[;&|\n])\s*|\$\()(\(\s*|(sudo\s+)?(\S*/)?(ba|z|da|k)?sh(\s+-\w+)*\s+-\w*c\w*\s+["']?)*\s*`
-const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
+// PowerShell's own ways to run a line count too, which the Bash parser can't see into: the block of an if, foreach,
+// while, switch, else, try, catch, finally or do that starts a command (if ($x) { git push }), pwsh -Command "...",
+// powershell -c '...' and iex / Invoke-Expression.
+const gitAnchor = `((^|[;&|\n])\s*|(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|catch(\s*\[[^\]\n]*\])*|finally|do)\s*\{\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
+	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?)*\s*`
+const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=\S+)?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
 const gitEnd = `($|[^\w-])`
 
+// gitName is the git program, also by a path, quoted or not, and as Windows names it: C:\Git\cmd\git.exe or
+// & "C:\Program Files\Git\cmd\git.exe" (any case, as Windows ignores it). PowerShell keeps the backslashes the
+// shell parser would remove, and its & call doesn't parse as Bash.
+const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
+
 var (
-	gitCommitRe = regexp.MustCompile(gitAnchor + `git` + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe   = regexp.MustCompile(gitAnchor + `git` + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushRe   = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+push` + gitEnd)
 )
 
 // fileTools carry a file path target (file_path, notebook_path), the only tools a file_glob can match.

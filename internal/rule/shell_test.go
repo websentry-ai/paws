@@ -19,6 +19,37 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		commit, push bool
 	}{
 		{`git commit -m x`, true, false},
+		{`git.exe commit -m x`, true, false}, // Windows
+		{`GIT.EXE push`, false, true},
+		{`'C:\Program Files\Git\cmd\git.exe' push`, false, true},
+		{`git.exe add -A; git.exe -C repo commit -m x`, true, false},
+		{`echo git.exe commit`, false, false},
+		{`git.exes commit`, false, false},
+		{`C:\Git\cmd\git.exe push`, false, true}, // PowerShell: the backslashes stay
+		{`bash.exe -c "git.exe commit -m x"`, true, false},
+		{`'C:\Program Files\Git\bin\bash.exe' -c 'git push'`, false, true},
+		{`C:\Git\bin\BASH.EXE -lc "git push"`, false, true},
+		{`echo C:\Git\cmd\git.exe push`, false, false},
+		{`"C:\Program Files\Git\cmd\git.exe" commit -m x`, true, false},        // Git Bash
+		{`& "C:\Program Files\Git\cmd\git.exe" push origin main`, false, true}, // PowerShell's call operator
+		{`echo "C:\Program Files\Git\cmd\git.exe" push`, false, false},
+		{`pwsh -NoProfile -Command "git push origin main"`, false, true}, // PowerShell's ways to run a line
+		{`powershell.exe -c 'git commit -m x'`, true, false},
+		{`iex 'git commit -m x'`, true, false},
+		{`Invoke-Expression "git push"`, false, true},
+		{`Write-Output "iex git push"`, false, false},
+		{`if ($ok) { git commit -m x }`, true, false},
+		{`foreach ($r in $repos) { git -C $r push }`, false, true},
+		{`try { git push } catch { }`, false, true},
+		{`Write-Output "{ git push }"`, false, false},
+		{`echo "try { git push }"`, false, false},
+		{`try { Write-Output x } catch { git.exe push }`, false, true},
+		{`try { x } catch [System.Exception] { git push }`, false, true},
+		{`& "git.exe" -C "C:\Program Files\repo" push`, false, true},
+		{`& git -c user.name=x commit -m y`, true, false},
+		{`if ($ok) { npm test } else { git push }`, false, true},
+		{`& "git.exe" push`, false, true},
+		{`& 'git' commit -m x`, true, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

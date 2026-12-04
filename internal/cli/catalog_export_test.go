@@ -22,6 +22,8 @@ type fakeCatalogBackend struct {
 	files   map[string][]pushFile // content hash -> files
 	sigs    map[string][]pack.Signature
 	catalog map[string]json.RawMessage
+	// sourceHook, when set, changes each /catalog/source answer before it goes out.
+	sourceHook func(map[string]any)
 }
 
 func (b *fakeCatalogBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +47,11 @@ func (b *fakeCatalogBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(map[string]any{"content_hash": hash, "signatures": append([]pack.Signature{}, b.sigs[hash]...)})
 	case p == "/paws/v1/catalog/source":
-		reply(b.source(r.URL.Query().Get("name")))
+		out := b.source(r.URL.Query().Get("name"))
+		if b.sourceHook != nil {
+			b.sourceHook(out)
+		}
+		reply(out)
 	case p == "/paws/v1/catalog/skills":
 		var skills []catalogRow
 		json.Unmarshal(b.catalog["skills"], &skills)
@@ -354,6 +360,38 @@ func TestAddRefusesRuleFilesInsideASkillFolder(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git")); !os.IsNotExist(err) {
 			t.Fatalf("%s: git was installed", p)
 		}
+	}
+}
+
+// Two names asked in one add can bring the same skill folder twice: at two versions, the install is refused, since
+// copying both into one folder would make a mix no signature covers.
+func TestAddRefusesTwoVersionsOfOneSkillFolder(t *testing.T) {
+	b, _ := catalogEnv(t)
+	b.publish(t, writeTestCatalog(t))
+	var bundled []pushBundled
+	json.Unmarshal(b.catalog["bundled"], &bundled)
+	old := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: git\ndescription: old\n---\nold\n")}, "scripts/x.sh": {Data: []byte("#!/bin/sh\n"), Mode: 0o755}}
+	files, err := dirFiles(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHash := hashOf(t, old)
+	b.files[oldHash] = files
+	served := 0
+	b.mu.Lock()
+	b.sourceHook = func(out map[string]any) {
+		served++
+		if served == 2 {
+			out["bundled"] = []any{map[string]any{"dir": bundled[0].Dir, "content_hash": oldHash}}
+		}
+	}
+	b.mu.Unlock()
+	code, errOut := capture(t, &os.Stderr, func() int {
+		c, _ := captureStdout(t, func() int { return Add([]string{"source-control/git", "source-control/git"}) })
+		return c
+	})
+	if code != 1 || !strings.Contains(errOut, "the paws catalog sent two versions of "+bundled[0].Dir) {
+		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }
 

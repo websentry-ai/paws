@@ -221,6 +221,7 @@ func addText(m fstest.MapFS, t catalogText, re *regexp.Regexp) error {
 // catalog on disk.
 func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 	m := fstest.MapFS{}
+	bundled := map[string]string{} // skill folder -> the hash its files came from
 	for _, name := range names {
 		var s catalogSlice
 		if err := fetchCatalog(portalCtx, api+"/paws/v1/catalog/source?name="+url.QueryEscape(name), maxPortalResponse, &s); err != nil {
@@ -252,6 +253,15 @@ func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 			if !bundledDirRe.MatchString(b.Dir) {
 				return nil, fmt.Errorf("the paws catalog sent a bad skill directory %q", printable(b.Dir))
 			}
+			// Each name asks separately, so a folder can come twice. Two versions copied into one folder would be a
+			// mix no signature covers.
+			if h, ok := bundled[b.Dir]; ok {
+				if h != b.ContentHash {
+					return nil, fmt.Errorf("the paws catalog sent two versions of %s; refusing to install", printable(b.Dir))
+				}
+				continue
+			}
+			bundled[b.Dir] = b.ContentHash
 			// A skill Unbound wrote comes by its hash, like any other skill, and must hash to it.
 			files, err := skillFilesFor(api)(portalCtx, b.ContentHash)
 			if err != nil {

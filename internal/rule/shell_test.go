@@ -77,7 +77,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{"cat > example.txt <<'EOF'\nif ($ok) { git push }\nEOF", false, false}, // heredoc text is data
 		{"cat > a.md <<EOF\nStart-Process git -ArgumentList push\nEOF\nif ($ok) { git push }", false, true},
 		{"cat <<-EOF\n\tif ($x) { git commit -m y }\n\tEOF", false, false},
-		{"bash <<'EOF'\ngit push\nEOF", false, true}, // a heredoc a shell runs
+		{"cat <<A <<B\nfirst\nA\nif ($ok) { git push }\nB", false, false}, // two heredocs: both bodies are text
+		{"bash <<'EOF'\ngit push\nEOF", false, true},                      // a heredoc a shell runs
 		{`Start-Job -Name release -ScriptBlock { git push } | Wait-Job`, false, true},
 		{`Invoke-Command -ComputerName "build 1" -ScriptBlock { git commit -m x }`, true, false},
 		{`Start-Process git -ArgumentList push -Wait`, false, true},

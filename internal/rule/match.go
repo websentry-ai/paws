@@ -123,24 +123,26 @@ func psTexts(line string, depth int) []string {
 // heredoc is a Bash heredoc operator (<<EOF, <<-'EOF', <<"EOF"), not a here-string (<<<).
 var heredoc = regexp.MustCompile(`(^|[^<])<<-?\s*(['"]?)([A-Za-z_]\w*)(['"]?)`)
 
-// noHeredocs is line without the bodies of its Bash heredocs: text a command reads, not PowerShell to run. A heredoc
-// whose closing line isn't there is left as it is.
+// noHeredocs is line without the bodies of its Bash heredocs: text a command reads, not PowerShell to run. Bodies
+// follow one another: with two heredocs on one command (cat <<A <<B), B's body starts after A's. A heredoc whose
+// closing line isn't there is left as it is.
 func noHeredocs(line string) string {
 	if !strings.Contains(line, "<<") {
 		return line
 	}
 	u := unquoted(line)
-	var b strings.Builder
-	from := 0 // copied up to here
+	var dropped [][2]int
+	last := 0 // where the last body dropped ends
 	for _, m := range heredoc.FindAllStringSubmatchIndex(u, -1) {
-		if m[0] < from {
-			continue // inside a body already dropped
+		if inside(m[0], dropped) {
+			continue // in a body already dropped
 		}
-		nl := strings.IndexByte(line[m[1]:], '\n')
+		p := max(m[1], last)
+		nl := strings.IndexByte(line[p:], '\n')
 		if nl < 0 {
 			break
 		}
-		start, delim := m[1]+nl+1, line[m[6]:m[7]]
+		start, delim := p+nl+1, line[m[6]:m[7]]
 		end := -1
 		for i := start; i <= len(line); {
 			j := strings.IndexByte(line[i:], '\n')
@@ -156,8 +158,14 @@ func noHeredocs(line string) string {
 		if end < 0 {
 			continue
 		}
-		b.WriteString(line[from:start])
-		from = end
+		dropped = append(dropped, [2]int{start - 1, end}) // inside() counts from just after the first index
+		last = end
+	}
+	var b strings.Builder
+	from := 0
+	for _, d := range dropped {
+		b.WriteString(line[from : d[0]+1])
+		from = d[1]
 	}
 	b.WriteString(line[from:])
 	return b.String()

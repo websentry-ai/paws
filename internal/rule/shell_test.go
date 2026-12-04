@@ -2,8 +2,10 @@ package rule
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func gitRule(t *testing.T, event string) *Rule {
@@ -60,7 +62,14 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`& { git push }`, false, true},
 		{`. { git commit -m x }`, true, false},
 		{`@(git push)`, false, true},
-		{`function p { git push }; p`, false, true},
+		{`function p { git push; }; p`, false, true},
+		{`function publish { git push; }`, false, false}, // a body counts where it's called
+		{`Start-Job -Name release -ScriptBlock { git push } | Wait-Job`, false, true},
+		{`Invoke-Command -ComputerName "build 1" -ScriptBlock { git commit -m x }`, true, false},
+		{`Start-Process git -ArgumentList push -Wait`, false, true},
+		{`Start-Process -FilePath "git.exe" -ArgumentList 'commit','-m','x'`, true, false},
+		{`Start-Process notepad -ArgumentList push`, false, false},
+		{`pwsh -c "if ($ok) { git push }"`, false, true},
 		{`echo "% { git push }"`, false, false},
 		{"g`it push", false, true}, // PowerShell's ` escape
 		{"git com`mit -m x", true, false},
@@ -197,6 +206,11 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
 	}
+	for _, line := range []string{`pwsh -Command "npm install posthog-js"`, `iex 'npm install posthog-js'`, `cmd /c "npm install posthog-js"`} {
+		if !caret.Matches("Bash", line) {
+			t.Errorf("a ^ rule sees the script %q runs", line)
+		}
+	}
 	if !r.Matches("Bash", "n`pm install posthog-js") {
 		t.Error("a command_regex sees the line without PowerShell's ` escapes")
 	}
@@ -284,4 +298,22 @@ func TestMatchesFromSeveralGoroutines(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// Each PowerShell block's text ends where the next block starts, so a long line of blocks costs time in its length.
+func TestManyPowerShellBlocksStayFast(t *testing.T) {
+	r := gitRule(t, "pre-push")
+	for _, line := range []string{
+		strings.Repeat("if ($x) { echo hi }; ", 5000),
+		strings.Repeat("if ($x) { ", 5000) + strings.Repeat("}", 5000),
+		strings.Repeat("$a | % { $_ } ", 7000),
+	} {
+		start := time.Now()
+		if r.Matches("Bash", line) {
+			t.Error("no git push here")
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%d bytes took %v", len(line), d)
+		}
+	}
 }

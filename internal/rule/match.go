@@ -29,32 +29,73 @@ const gitEnd = `($|[^\w-])`
 // shell parser would remove, and its & call doesn't parse as Bash.
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
+// gitProc is git started by PowerShell's Start-Process, the subcommand somewhere in its arguments
+// (Start-Process git -ArgumentList push).
+const gitProc = `(?i:\b(start-process|saps)\s+(-filepath\s+)?)` + gitName + `[^;|\n]*[\s'",]`
+
 var (
-	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe   = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd + `|` + gitProc + `commit(-tree)?` + gitEnd)
+	gitPushRe   = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd + `|` + gitProc + `push` + gitEnd)
 )
 
-// psBlock is the opening of a PowerShell block: the { of an if, elseif, foreach, for, while, switch, else, try, catch,
-// finally, do or function, of a script block that ForEach-Object (%), Where-Object (?), Invoke-Command, Start-Job or
-// Start-ThreadJob runs, of one run by & or . on its own, or of one kept in a variable ($sb = { git push }; & $sb).
-// An if's condition may span lines.
-var psBlock = regexp.MustCompile(`(?i:\b(if|elseif|foreach|for|while|switch)\s*\([^{]*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
-	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+)*|\bfunction\s+[\w:-]+|\$[\w:]+\s*=|[%?&.])\s*\{`)
+// psStart opens what PowerShell runs as commands of their own, which the Bash parser can't read:
+//   - a block: the { of an if, elseif, foreach, for, while, switch, else, try, catch, finally or do, of a script block
+//     that ForEach-Object (%), Where-Object (?), Invoke-Command, Start-Job or Start-ThreadJob runs (parameters and
+//     their values may come first), of one run by & or . on its own, or of one kept in a variable ($sb = { git push }).
+//     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
+//   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
+var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\([^{]*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
+	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
+	`([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?(\s+-\w+)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
 
-// psBlocks is the text after the { of each PowerShell block on line whose keyword starts a command (at the start,
-// after ; & | or a newline, or after another block's { or }), as in if ($a) { if ($b) { git push } }. A command at
-// the start of a block starts its text, where the regexes and a rule's ^ anchor see it. The Bash parser can't read
-// these lines. A block in a quoted argument (echo "a; try { git push }") isn't one.
-func psBlocks(line string) []string {
+// psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
+// ; & | or a newline, or after another block's { or }), as in if ($a) { if ($b) { git push } }, each up to the next
+// one, so the texts add up to the line, not more. A command at the start of one starts its text, where the regexes and
+// a rule's ^ anchor see it. A script is read again for its own blocks and scripts. A block in a quoted argument
+// (echo "a; try { git push }") isn't one.
+func psTexts(line string, depth int) []string {
+	if depth > 3 {
+		return nil
+	}
 	u := unquoted(line)
-	var out []string
-	for _, m := range psBlock.FindAllStringIndex(u, -1) {
+	var starts [][]int
+	for _, m := range psStart.FindAllStringIndex(u, -1) {
 		before := strings.TrimRight(u[:m[0]], " \t")
 		if before == "" || strings.ContainsRune(";&|\n{}", rune(before[len(before)-1])) {
-			out = append(out, strings.TrimLeft(line[m[1]:], " \t\r\n"))
+			starts = append(starts, m)
 		}
 	}
+	var out []string
+	for i, m := range starts {
+		end := len(line)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		t := line[m[1]:end]
+		if u[m[1]-1] != '{' { // a script: inside its quotes, read again
+			if q := line[m[1]-1]; q == '"' || q == '\'' {
+				if j := closingQuote(t, q); j >= 0 {
+					t = t[:j]
+				}
+			}
+			out = append(out, psTexts(t, depth+1)...)
+		}
+		out = append(out, strings.TrimLeft(t, " \t\r\n"))
+	}
 	return out
+}
+
+// closingQuote is the index in s of the q that closes a string s is inside (a " skips ` escapes), or -1.
+func closingQuote(s string, q byte) int {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case q == '"' && s[i] == '`':
+			i++
+		case s[i] == q:
+			return i
+		}
+	}
+	return -1
 }
 
 // noTicks drops PowerShell's ` escapes outside quotes, where a command's name is: g`it push is git push. Inside double
@@ -149,7 +190,7 @@ func (r *Rule) Matches(tool, target string) bool {
 		texts = append(texts, t)
 	}
 	for _, t := range texts {
-		texts = append(texts, psBlocks(t)...)
+		texts = append(texts, psTexts(t, 0)...)
 	}
 	if r.re != nil && !anyText(texts, r.re) && !anyCommand(cmds, func(c command) bool {
 		return anyText(c.texts, r.re)

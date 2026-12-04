@@ -30,7 +30,7 @@ Loads humanizer before a PR body goes out.
 | `pre-push` | a Bash call that runs `git push` anywhere in it | the command |
 | `session-start` | a session starting | `startup`, `resume`, `clear` or `compact` |
 
-On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, a block (`if`, `try`, `catch`, `% { }`, `ForEach-Object { }`, `& { }`, `Start-Job { }`), `$sb = { }`, `[void](git push)`, `pwsh -Command`, `iex`, `cmd /c`, `$out = git push` and ``g`it``. They do not see git started by `Start-Process`, or by a script block passed in from elsewhere (`Invoke-Command $sb` with `$sb` set in an earlier call). A `command_regex` also sees the command that starts a PowerShell block, and the line without backtick escapes, so `^git push` matches `if ($ok) { git push }`.
+On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, a block (`if`, `try`, `catch`, `% { }`, `ForEach-Object { }`, `Invoke-Command -ScriptBlock { }`, `Start-Job { }`, `& { }`), `$sb = { }`, `[void](git push)`, `pwsh -Command`, `iex`, `cmd /c`, `Start-Process git`, `$out = git push` and ``g`it``. They do not see git run by a script block set in an earlier call (`Invoke-Command $sb`), or by a PowerShell function the line defines and calls (`function p { git push }; p`): a function body counts only where the Bash parser sees the call. A `command_regex` also sees the first command of a PowerShell block or of a script `pwsh -Command`, `iex` or `cmd /c` runs, and the line without backtick escapes, so `^git push` matches `if ($ok) { git push }`.
 
 Per tool, `pre-tool` matches against:
 

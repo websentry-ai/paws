@@ -47,6 +47,10 @@ func TestCommands(t *testing.T) {
 		"f() { git push -f; }; f":                                 {"git push -f", "f"},
 		// Cut short inside a heredoc: split roughly, so the commit is still seen as one.
 		"cd x && git commit -F - <<'EOF'\nfix: y": {"cd x", "git commit -F - <<'EOF'", "fix: y"},
+		// PowerShell: the commands of a block or a script it runs.
+		`if ($ok) { git push -f }`:              {"if ($ok) { git push -f }", "git push -f"},
+		`pwsh -Command "npm test; git push -f"`: {"pwsh -Command npm test; git push -f", "npm test", "git push -f"},
+		`Write-Output "if ($ok) { git push }"`:  {"Write-Output if ($ok) { git push }"},
 	}
 	for line, want := range cases {
 		if got := Commands(line); !slices.Equal(got, want) {

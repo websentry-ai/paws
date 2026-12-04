@@ -120,7 +120,7 @@ Upgrading from 0.3.0: install with the line above, then run `unbound-paws init`
 unbound-paws uninstall                          # removes everything paws added, after listing it and asking
 unbound-paws uninstall --hook-only [--global]   # removes only the hook
 rm ~/.local/bin/unbound-paws                    # then the binary, if install.sh put it there
-del %USERPROFILE%\.local\bin\unbound-paws.exe    # or on Windows (CMD), if install.ps1 or install.cmd put it there
+del "%USERPROFILE%\.local\bin\unbound-paws.exe"  # or on Windows (CMD), if install.ps1 or install.cmd put it there
 npm rm -g unbound-paws                          # or, if you used npm
 brew uninstall --cask unbound-paws              # or, if you used Homebrew
 ```

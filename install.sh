@@ -53,9 +53,9 @@ if [ "$os" = windows ]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL -o "$tmp/install.ps1" "$ps1" || fail "download failed: $ps1"
-  # The Windows installer reads Windows paths.
+  # The Windows installer reads Windows paths. A relative path stays as it is (a relative PAWS_HOME doesn't count).
   for v in PAWS_INSTALL_DIR PAWS_HOME; do
-    if [ -n "${!v:-}" ]; then export "$v=$(cygpath -w "${!v}")"; fi
+    case "${!v:-}" in /*) export "$v=$(cygpath -w "${!v}")" ;; esac
   done
   PAWS_INSTALL_EXIT=1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")" ${VERSION:+"$VERSION"}
   exit 0

@@ -177,7 +177,9 @@ exit /b %ERRORLEVEL%
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
       $target = Join-Path $dir 'unbound-paws.exe'
       Install-Exe "$tmp\paws.exe" $target
-      Write-Host "Installed paws $(Get-Version $target) at $target"
+      # The version comes from the checked download, not from running the binary: an elevated installer must not run a
+      # file the user's own programs can replace.
+      Write-Host "Installed paws $version at $target"
 
       # `unbound-paws init` run before the folder was on PATH copied the binary for the hook; keep that copy current
       # too. As the npm package does: only a newer release (or a copy that no longer runs) replaces it, never an older
@@ -204,7 +206,10 @@ exit /b %ERRORLEVEL%
 
     $userEnv = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     $userPath = [string]$userEnv.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    if (-not (Test-InPath $dir $userPath) -and -not (Test-InPath $dir $env:Path)) {
+    # Only the saved user and machine PATH count: a folder that this shell alone put on PATH (a Git Bash rc file) is
+    # missing from a new CMD or PowerShell window.
+    $machinePath = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue).Path
+    if (-not (Test-InPath $dir $userPath) -and -not (Test-InPath $dir $machinePath)) {
       if ($dir -eq $defaultDir -and $env:PAWS_NO_MODIFY_PATH -ne '1') {
         $kind = if ($userPath) { $userEnv.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
         $userEnv.SetValue('Path', ($(if ($userPath) { $userPath.TrimEnd(';') + ';' }) + $dir), $kind)
@@ -212,13 +217,13 @@ exit /b %ERRORLEVEL%
         # terminal sees the new PATH. Writing the registry directly keeps the value's type and any %VARIABLES% in it.
         [Environment]::SetEnvironmentVariable('PAWS_INSTALL_REFRESH', '1', 'User')
         [Environment]::SetEnvironmentVariable('PAWS_INSTALL_REFRESH', $null, 'User')
-        $env:Path = $env:Path.TrimEnd(';') + ';' + $dir
+        if (-not (Test-InPath $dir $env:Path)) { $env:Path = $env:Path.TrimEnd(';') + ';' + $dir }
         Write-Host "Added $dir to your user PATH. Open a new terminal to use unbound-paws."
       } else {
         Write-Host "$dir isn't on your PATH; add it to run unbound-paws by name."
       }
     } elseif (-not (Test-InPath $dir $env:Path)) {
-      $env:Path = $env:Path.TrimEnd(';') + ';' + $dir # on the user PATH since this terminal opened
+      $env:Path = $env:Path.TrimEnd(';') + ';' + $dir # saved on PATH since this terminal opened
     }
     $userEnv.Close()
     # An earlier unbound-paws on PATH (often npm's) is the one a terminal runs.

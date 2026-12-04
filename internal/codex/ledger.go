@@ -149,43 +149,33 @@ func masked(v any) any {
 // ledgerCache holds ledgers already read in this process (paws gate is one process per hook call).
 var ledgerCache = map[string][]record{}
 
-// readLedger is the records of the ledger at path, oldest first; nil when there is none or it can't be read.
+// readLedger is the records of the ledger at path, oldest first; nil when there is none.
 func readLedger(path string) []record {
-	recs, _ := ledgerRecords(path)
+	if recs, ok := ledgerCache[path]; ok {
+		return recs
+	}
+	recs := loadLedger(path)
+	ledgerCache[path] = recs
 	return recs
 }
 
-// ledgerRecords is readLedger with why a ledger that is there couldn't be read; a missing one is no error.
-func ledgerRecords(path string) ([]record, error) {
-	if recs, ok := ledgerCache[path]; ok {
-		return recs, nil
-	}
-	recs, err := loadLedger(path)
-	if err == nil {
-		ledgerCache[path] = recs
-	}
-	return recs, err
-}
-
-func loadLedger(path string) ([]record, error) {
+func loadLedger(path string) []record {
 	if path == "" {
-		return nil, nil
+		return nil
 	}
 	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
+	if err != nil {
+		return nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil
 	}
 	off := max(st.Size()-maxLedgerRead, 0)
 	buf := make([]byte, st.Size()-off)
 	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil
 	}
 	lines := bytes.Split(buf, []byte("\n"))
 	if off > 0 && len(lines) > 0 {
@@ -198,46 +188,7 @@ func loadLedger(path string) ([]record, error) {
 			recs = append(recs, r)
 		}
 	}
-	return recs, nil
-}
-
-// ledgerStart is when the ledger's first record was made, read from its first line alone; zero when unknown.
-func ledgerStart(path string) time.Time {
-	f, err := os.Open(path)
-	if err != nil {
-		return time.Time{}
-	}
-	defer f.Close()
-	line, _ := bufio.NewReaderSize(f, 1<<20).ReadBytes('\n')
-	var r record
-	json.Unmarshal(line, &r)
-	return r.At
-}
-
-// ledgerSince is the records of the ledger at path from since on, read whole a line at a time, so only those are held;
-// a missing ledger has none.
-func ledgerSince(path string, since time.Time) ([]record, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var recs []record
-	br := bufio.NewReaderSize(f, 1<<20)
-	for {
-		line, err := br.ReadBytes('\n')
-		var r record
-		if len(line) > 0 && json.Unmarshal(line, &r) == nil && !r.At.Before(since) {
-			recs = append(recs, r)
-		}
-		if errors.Is(err, io.EOF) {
-			return recs, nil
-		} else if err != nil {
-			return nil, err
-		}
-	}
+	return recs
 }
 
 // results is whether each call that finished succeeded, by id.
@@ -473,21 +424,13 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 			calls = append(calls, toCall(r, ran))
 		}
 	}
-	for _, p := range t.subLedgers() {
-		// A turn missing a subagent's calls would grade a retry it made as stopped: no turn rather than half.
-		recs, err := ledgerRecords(p)
-		if err != nil {
-			return nil, start, err
-		}
+	subs, _ := filepath.Glob(filepath.Join(filepath.Dir(ledgerPath(t.session, "")), idPart.ReplaceAllString(t.session, "")+".*.jsonl"))
+	for _, p := range subs {
+		recs := readLedger(p)
 		ran := ranCalls(recs)
-		// The subagent started at its ledger's first record, which may be a turn or more ago (and before the tail read
-		// above): it was running before this turn's calls, not launched by them.
-		started := ledgerStart(p)
 		for _, r := range recs {
 			if r.Kind == "call" && !r.At.Before(start) && !r.At.After(until) {
-				c := toCall(r, ran)
-				c.AgentStart = started
-				calls = append(calls, c)
+				calls = append(calls, toCall(r, ran))
 			}
 		}
 	}
@@ -495,31 +438,67 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 	return calls, start, nil
 }
 
-// CallsBetween are the session's calls from since up to, not at, until, across turns: the main thread's and its
-// subagents', oldest first. A ledger that is there but can't be read is an error. Each ledger is read whole, not just
-// its tail (see ledgerSince), so a busy session's window is complete.
-func (t turns) CallsBetween(since, until time.Time) ([]outcome.Call, error) {
-	var calls []outcome.Call
-	for _, p := range append([]string{ledgerPath(t.session, "")}, t.subLedgers()...) {
-		recs, err := ledgerSince(p, since)
-		if err != nil {
-			return nil, err
+// EarlierCalls are the main thread's calls in the last n turns before until, none before since, oldest first. The
+// ledger is read whole, a line at a time (see ledgerSince), so a busy session's window is complete; a ledger that is
+// there but can't be read is an error.
+func (t turns) EarlierCalls(since, until time.Time, n int) ([]outcome.Call, error) {
+	recs, err := ledgerSince(ledgerPath(t.session, ""), since)
+	if err != nil {
+		return nil, err
+	}
+	began := map[string]time.Time{} // each turn's first record in the window
+	for _, r := range recs {
+		if r.Turn != "" && r.At.Before(until) && (began[r.Turn].IsZero() || r.At.Before(began[r.Turn])) {
+			began[r.Turn] = r.At
 		}
-		ran := ranCalls(recs)
-		for _, r := range recs {
-			if r.Kind == "call" && !r.At.Before(since) && r.At.Before(until) {
-				calls = append(calls, toCall(r, ran))
-			}
+	}
+	var order []string
+	for turn := range began {
+		order = append(order, turn)
+	}
+	sort.Slice(order, func(i, j int) bool { return began[order[i]].Before(began[order[j]]) })
+	keep := map[string]bool{}
+	for _, turn := range order[max(len(order)-n, 0):] {
+		keep[turn] = true
+	}
+	ran := ranCalls(recs)
+	var calls []outcome.Call
+	for _, r := range recs {
+		if r.Kind == "call" && keep[r.Turn] && r.At.Before(until) {
+			calls = append(calls, toCall(r, ran))
 		}
 	}
 	sortCalls(calls)
 	return calls, nil
 }
 
-// subLedgers are the ledgers of the session's subagents.
-func (t turns) subLedgers() []string {
-	subs, _ := filepath.Glob(filepath.Join(filepath.Dir(ledgerPath(t.session, "")), idPart.ReplaceAllString(t.session, "")+".*.jsonl"))
-	return subs
+// ledgerSince is the records of the ledger at path from since on, read whole a line at a time, so only those are held;
+// a missing ledger has none.
+func ledgerSince(path string, since time.Time) ([]record, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var recs []record
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		var r record
+		if len(line) > 0 && json.Unmarshal(line, &r) == nil && !r.At.Before(since) {
+			recs = append(recs, r)
+		}
+		if errors.Is(err, io.EOF) {
+			return recs, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // ranCalls are the ids of a ledger's calls whose PostToolUse came back: Codex ran them.

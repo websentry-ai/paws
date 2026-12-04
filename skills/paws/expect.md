@@ -65,16 +65,17 @@ expect:
       call.text matches "..."
 ```
 
-`retry`, `after` and `never` look only at the blocked agent's turn.
-`before` also looks back: every call of the session, subagents' included,
-up to 30 minutes before the turn began. `before`, `after` and `never` look
-at every call, of any tool, not only calls the rule matches: a rule that
-blocks a shell command can still check a later MCP or Write call.
+All `when` values look only at the blocked agent's turn, except that
+`before`, for a block in the main conversation, also counts the main
+conversation's calls in the last 3 turns (none older than 30 minutes before
+the turn began); subagents' calls never count for it. `before`, `after` and
+`never` look at every call, of any tool, not only calls the rule matches: a
+rule that blocks a shell command can still check a later MCP or Write call.
 
 | `when` | Passes when |
 |---|---|
 | `retry` | the retry (the next call the rule matches that goes through) matches |
-| `before` | a call before the retry matches, or the retry itself does. Calls before the block count, back into earlier turns, and so do other agents' calls between the block and the retry. Calls sent in the same parallel batch as the blocked call or the retry don't |
+| `before` | a call of the blocked agent before the retry matches, or the retry itself does. Calls before the block count, back into the last 3 turns for the main conversation. Calls sent in the same parallel batch as the blocked call or the retry don't |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the block matches |
 

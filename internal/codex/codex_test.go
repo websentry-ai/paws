@@ -874,61 +874,36 @@ func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 	}
 }
 
-// CallsBetween reads the main and subagent ledgers; a missing ledger is no history, an unreadable one is an error (a
-// before check graded without it would fail for a call it can't see).
-func TestCallsBetweenFailsOnAnUnreadableLedger(t *testing.T) {
+// EarlierCalls reads the main thread's ledger only: its last n turns before until, none before since. A missing
+// ledger is no history; one that can't be read is an error.
+func TestEarlierCallsReadsTheLastTurns(t *testing.T) {
 	ledgerEnv(t)
 	tl := turns{session: "s1"}
-	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 0 {
+	now := time.Now().UTC()
+	if calls, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err != nil || len(calls) != 0 {
 		t.Fatalf("no ledger: %v, %v; want no calls and no error", calls, err)
 	}
-	sub := ledgerPath("s1", "a1")
-	mustWrite(t, sub, `{"kind":"call","at":"`+time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)+`","id":"c1","tool":"Bash","target":"ls"}`+"\n")
-	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 1 || calls[0].Target != "ls" {
-		t.Fatalf("a subagent ledger: %v, %v; want its call", calls, err)
+	var b strings.Builder
+	for i, turn := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		at := now.Add(time.Duration(i-5) * time.Minute).Format(time.RFC3339Nano)
+		b.WriteString(`{"kind":"turn","at":"` + at + `","turn":"` + turn + `"}` + "\n")
+		b.WriteString(`{"kind":"call","at":"` + at + `","turn":"` + turn + `","id":"` + turn + `","tool":"Bash","target":"ls"}` + "\n")
 	}
-	ledgerCache = map[string][]record{}
-	if err := os.Chmod(sub, 0o000); err != nil {
+	mustWrite(t, ledgerPath("s1", ""), b.String())
+	mustWrite(t, ledgerPath("s1", "a1"), `{"kind":"call","at":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`","id":"sub","tool":"Bash","target":"ls"}`+"\n")
+	calls, err := tl.EarlierCalls(now.Add(-time.Hour), now.Add(-90*time.Second), 3) // t5 is the turn at until
+	var got []string
+	for _, c := range calls {
+		got = append(got, strings.SplitN(c.ID, "/", 2)[0])
+	}
+	if err != nil || strings.Join(got, " ") != "t2 t3 t4" {
+		t.Errorf("EarlierCalls = %v, %v; want t2 t3 t4 (the last 3 turns, main thread only)", got, err)
+	}
+	if err := os.Chmod(ledgerPath("s1", ""), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(sub, 0o600) })
-	if _, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err == nil {
-		t.Error("an unreadable subagent ledger read as no history")
-	}
-	// A busy ledger, past the tail the gate reads: the window is read whole.
-	old := maxLedgerRead
-	maxLedgerRead = 64
-	t.Cleanup(func() { maxLedgerRead = old })
-	main := ledgerPath("s1", "")
-	mustWrite(t, main, `{"kind":"call","at":"`+time.Now().Add(-10*time.Minute).UTC().Format(time.RFC3339Nano)+`","id":"m1","tool":"Bash","target":"go test ./..."}`+"\n"+
-		strings.Repeat(`{"kind":"turn","at":"`+time.Now().Add(-5*time.Minute).UTC().Format(time.RFC3339Nano)+`","turn":"t0"}`+"\n", 20))
-	if recs := readLedger(main); len(recs) >= 21 {
-		t.Fatalf("the gate's read isn't cut short (%d records): the test needs a ledger past its tail", len(recs))
-	}
-	os.Chmod(sub, 0o600)
-	if calls, err := tl.CallsBetween(time.Now().Add(-time.Hour), time.Now()); err != nil || len(calls) != 2 || calls[0].Target != "go test ./..." {
-		t.Fatalf("a ledger past its tail: %v, %v; want its early call too", calls, err)
-	}
-	os.Chmod(sub, 0o000)
-	mustWrite(t, ledgerPath("s1", ""), `{"kind":"turn","at":"`+time.Now().Add(-2*time.Minute).UTC().Format(time.RFC3339Nano)+`","turn":"t1"}`+"\n")
-	if _, _, err := (turns{session: "s1", turn: "t1"}).TurnCalls(time.Now()); err == nil {
-		t.Error("TurnCalls read an unreadable subagent ledger as no calls")
-	}
-}
-
-// A subagent's start is its ledger's first record, even when the gate reads only the ledger's tail.
-func TestASubagentStartsAtItsLedgersFirstRecord(t *testing.T) {
-	ledgerEnv(t)
-	old := maxLedgerRead
-	maxLedgerRead = 256
-	t.Cleanup(func() { maxLedgerRead = old })
-	began := time.Now().Add(-time.Hour).UTC()
-	now := time.Now().Add(-time.Minute).UTC()
-	mustWrite(t, ledgerPath("s2", ""), `{"kind":"turn","at":"`+now.Format(time.RFC3339Nano)+`","turn":"t2"}`+"\n")
-	mustWrite(t, ledgerPath("s2", "a1"), `{"kind":"call","at":"`+began.Format(time.RFC3339Nano)+`","id":"old","tool":"Bash","target":"git status"}`+"\n"+
-		strings.Repeat(`{"kind":"call","at":"`+now.Add(time.Second).Format(time.RFC3339Nano)+`","id":"c1","tool":"Bash","target":"ls"}`+"\n", 10))
-	calls, _, err := (turns{session: "s2", turn: "t2"}).TurnCalls(time.Now())
-	if err != nil || len(calls) == 0 || !calls[0].AgentStart.Equal(began) {
-		t.Fatalf("calls %v, %v; want AgentStart %v from the ledger's first record", calls, err, began)
+	t.Cleanup(func() { os.Chmod(ledgerPath("s1", ""), 0o600) })
+	if _, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err == nil {
+		t.Error("an unreadable ledger read as no history")
 	}
 }

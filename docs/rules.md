@@ -4,8 +4,7 @@ A rule is one markdown file under `.paws/` (repo) or `~/.paws/` (you). The
 frontmatter is the rule; the body is its README. paws reads every rule fresh
 on each tool call, so an edit takes effect on the next call. A repo's `.paws/`
 rules run only once the user trusts the repo with `unbound-paws trust`; until
-then `unbound-paws explain` only counts them as off (see the README, "Trusting a
-repo's rules").
+then `unbound-paws explain` only counts them as off (see [trust.md](trust.md)).
 
 ```markdown
 ---
@@ -206,15 +205,16 @@ the grade instead of passing, so a commit-message check isn't counted on a `gh p
 
 Quote an expression that holds `#` or `: ` in single quotes, as above: unquoted, YAML reads ` #` as a comment.
 
-`when` picks the calls the check looks at. After the deny, they come from the same turn and the blocked agent; for a
-deny in the main conversation, subagents it starts after the deny count too, and one already running doesn't (a
-subagent can't start subagents of its own in Claude Code). Before the deny, `before` counts every call of the session
-back to 30 minutes before the turn began, subagents' included: tests run in the turn before still came first. A
-compaction summary or a task notification mid-turn doesn't end the turn; only a prompt you type does:
+`when` picks the calls the check looks at. All of them come from the same turn and the blocked agent; for a deny in
+the main conversation, subagents it starts after the deny count too, and one already running doesn't (a subagent
+can't start subagents of its own in Claude Code). `before` counts only the blocked agent's own calls, and for a deny in
+the main conversation also its calls in the last 3 turns, none older than 30 minutes before the turn began: tests run
+in the turn before still came first. A compaction summary or a task notification mid-turn doesn't end the turn; only a
+prompt you type does:
 
 | `when` | Passes when |
 |---|---|
-| `before` | a call before the retry, the retry included, matches (before the deny, another agent's between the deny and the retry, and calls in earlier turns count) |
+| `before` | a call of the blocked agent before the retry, the retry included, matches (before the deny, and in the last 3 turns, counts; not one in the blocked call's or the retry's parallel batch) |
 | `retry` | the retry (the next call the rule matches that goes through) matches |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the deny matches |

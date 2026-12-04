@@ -45,30 +45,50 @@ func TurnCalls(transcriptPath string, until time.Time) ([]outcome.Call, time.Tim
 	return calls, start, nil
 }
 
-// CallsBetween reads the calls Claude Code logged from since up to, not at, until, across turns: the main conversation's
-// and its subagents', oldest first. A subagent log last written before since holds none of them and isn't read; one
-// that can't be read is an error, as in TurnCalls. The logs are read to the end, so a call made before until and refused
-// after it (a subagent still running) still reads as refused.
-func CallsBetween(transcriptPath string, since, until time.Time) ([]outcome.Call, error) {
+// EarlierCalls reads the main conversation's calls in the last n turns before until, none before since, oldest
+// first. Subagents' logs aren't read: a before check counts the main conversation's own work. The log is read to the
+// end, so a call refused after until still reads as refused; a log that can't be read through is an error.
+func EarlierCalls(transcriptPath string, since, until time.Time, n int) ([]outcome.Call, error) {
 	calls, _, err := readTurnLog(transcriptPath, "", since, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	logs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(transcriptPath, ".jsonl"), "subagents", "*.jsonl"))
-	for _, p := range logs {
-		if st, err := os.Stat(p); err != nil || st.ModTime().Before(since) {
-			continue
-		}
-		agent := strings.TrimPrefix(strings.TrimSuffix(filepath.Base(p), ".jsonl"), "agent-")
-		sub, _, err := readTurnLog(p, agent, since, time.Time{})
-		if err != nil {
-			return nil, fmt.Errorf("subagent log %s: %w", filepath.Base(p), err)
-		}
-		calls = append(calls, sub...)
+	prompts, err := promptTimes(transcriptPath, since, until)
+	if err != nil {
+		return nil, err
 	}
-	calls = slices.DeleteFunc(calls, func(c outcome.Call) bool { return !c.At.Before(until) })
-	sort.SliceStable(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
-	return calls, nil
+	cutoff := since // fewer than n prompts in the window: the turn it began in is one of the n
+	if len(prompts) >= n {
+		cutoff = prompts[len(prompts)-n]
+	}
+	return slices.DeleteFunc(calls, func(c outcome.Call) bool { return c.At.Before(cutoff) || !c.At.Before(until) }), nil
+}
+
+// promptTimes are when the prompts logged from since up to, not at, until were sent, oldest first: each begins a turn.
+func promptTimes(path string, since, until time.Time) ([]time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []time.Time
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 && bytes.Contains(line, []byte(`"type":"user"`)) && gate.IsUserPromptLine(line) {
+			var rec struct {
+				Timestamp time.Time `json:"timestamp"`
+			}
+			if json.Unmarshal(line, &rec) == nil && !rec.Timestamp.Before(since) && rec.Timestamp.Before(until) {
+				out = append(out, rec.Timestamp)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // lastTail is how much of a log's end LastRecordAt and StopRecordAt read: the turn's last records sit in it.

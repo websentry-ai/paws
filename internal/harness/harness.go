@@ -82,9 +82,10 @@ type TurnLog interface {
 	LastRecordAt(until time.Time) (at time.Time, ok bool)
 	// TurnCalls are the calls of the turn that holds until (every agent's, oldest first) and when the turn started.
 	TurnCalls(until time.Time) ([]outcome.Call, time.Time, error)
-	// CallsBetween are the session's calls logged from since up to, not at, until: every agent's, oldest first. A before
-	// check reads the turns before the one it grades through it.
-	CallsBetween(since, until time.Time) ([]outcome.Call, error)
+	// EarlierCalls are the main conversation's calls in the last n turns before until, none before since, oldest
+	// first: what a before check reads from the turns before the one it grades. An error is a log that is there but
+	// can't be read.
+	EarlierCalls(since, until time.Time, n int) ([]outcome.Call, error)
 }
 
 // Pick is the adapter for a hook call: the one named (by `paws gate --agent`), else the first that claims stdin,

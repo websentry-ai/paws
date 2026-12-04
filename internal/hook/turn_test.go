@@ -138,57 +138,59 @@ func TestTurnCallsFailsOnAnUnreadableSubagentLog(t *testing.T) {
 	if _, _, err := TurnCalls(path, time.Time{}); err == nil {
 		t.Error("an unreadable subagent log was skipped")
 	}
-	if _, err := CallsBetween(path, time.Now().Add(-time.Hour), time.Now()); err == nil {
-		t.Error("CallsBetween skipped an unreadable subagent log")
-	}
 }
 
-// CallsBetween reads every call in its window across turns, the subagents' too, and nothing at or after until. A call in
-// the window that a hook refused after until (a subagent still running at the turn's start) reads as refused.
-func TestCallsBetweenSpansTurnsAndSeesLaterRefusals(t *testing.T) {
+// EarlierCalls reads the main conversation's calls in the last n turns before until, none before since: not a
+// subagent's, not the turn at until. A call refused after until still reads as refused.
+func TestEarlierCallsReadsTheLastTurnsOfTheMainConversation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "s.jsonl")
+	call := func(ts, id, cmd string) string {
+		return `{"type":"assistant","timestamp":"2026-11-20T` + ts + `Z","message":{"id":"m` + id + `","content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{"command":"` + cmd + `"}}]}}`
+	}
+	prompt := func(ts string) string {
+		return `{"type":"user","timestamp":"2026-11-20T` + ts + `Z","message":{"content":"go"}}`
+	}
 	writeLog(t, path,
-		`{"type":"user","timestamp":"2026-11-20T09:00:00Z","message":{"content":"long ago"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T09:00:01Z","message":{"content":[{"type":"tool_use","id":"old","name":"Bash","input":{"command":"ls"}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"first prompt"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"go test ./..."}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:01:00Z","message":{"content":"second prompt"}}`,
-		`{"type":"assistant","timestamp":"2026-11-20T10:01:01Z","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"git commit"}}]}}`,
+		prompt("09:00:00"), call("09:00:01", "ancient", "ls"), // before since
+		prompt("09:40:00"), call("09:40:01", "t1", "ls"),
+		prompt("09:50:00"), call("09:50:01", "t2", "ls"),
+		prompt("09:55:00"), call("09:55:01", "t3", "go test ./..."),
+		prompt("09:58:00"), call("09:58:01", "t4", "go vet ./..."),
+		`{"type":"user","timestamp":"2026-11-20T10:00:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"t4","is_error":true,"content":"PreToolUse:Bash hook error: refused"}]}}`,
+		prompt("10:00:00"), call("10:00:01", "now", "git commit"), // the turn at until
 	)
-	writeLog(t, filepath.Join(dir, "s", "subagents", "agent-x1.jsonl"),
-		`{"type":"assistant","timestamp":"2026-11-20T10:00:50Z","message":{"content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"command":"go test ./sub"}}]}}`,
-		`{"type":"user","timestamp":"2026-11-20T10:01:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"s1","is_error":true,"content":"PreToolUse:Bash hook error: refused"}]}}`,
-	)
-	since, _ := time.Parse(time.RFC3339, "2026-11-20T09:30:00Z")
-	until, _ := time.Parse(time.RFC3339, "2026-11-20T10:01:00Z")
-	calls, err := CallsBetween(path, since, until)
+	writeLog(t, filepath.Join(dir, "s", "subagents", "agent-x1.jsonl"), call("09:59:00", "sub", "go test ./sub"))
+	at := func(s string) time.Time { v, _ := time.Parse(time.RFC3339, "2026-11-20T"+s+"Z"); return v }
+	calls, err := EarlierCalls(path, at("09:30:00"), at("10:00:00"), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for _, c := range calls {
-		got = append(got, c.ID+":"+c.Agent+":"+map[bool]string{true: "refused", false: "ran"}[c.Denied])
+		got = append(got, c.ID+":"+map[bool]string{true: "refused", false: "ran"}[c.Denied])
 	}
-	if want := "a::ran s1:x1:refused"; strings.Join(got, " ") != want {
-		t.Errorf("CallsBetween = %v, want %s", got, want)
+	if want := "t2:ran t3:ran t4:refused"; strings.Join(got, " ") != want {
+		t.Errorf("EarlierCalls = %v, want %s (the last 3 turns, main conversation only)", got, want)
+	}
+	// Fewer turns in the window than n: all of it, back to since.
+	if calls, _ := EarlierCalls(path, at("09:52:00"), at("10:00:00"), 3); len(calls) != 2 {
+		t.Errorf("a window holding 2 turns: %d calls, want t3 and t4", len(calls))
 	}
 }
 
-// A log that opens but can't be read through (here a folder named like a log) is an error, never a shorter history:
-// a before check graded on part of it would fail for a call it missed.
+// A log that can't be read through is an error, never a shorter history or turn: a before check graded on part of it
+// would fail for a call it missed. (A folder named like a log can be opened but not read.)
 func TestALogReadErrorIsNoPartialHistory(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s.jsonl")
-	writeLog(t, path, `{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"content":"go"}}`)
-	if err := os.MkdirAll(filepath.Join(dir, "s", "subagents", "agent-d.jsonl"), 0o755); err != nil {
+	dir := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CallsBetween(path, time.Now().Add(-time.Hour), time.Now()); err == nil {
-		t.Error("CallsBetween read an unreadable subagent log as no calls")
+	if _, err := EarlierCalls(dir, time.Now().Add(-time.Hour), time.Now(), 3); err == nil {
+		t.Error("EarlierCalls read an unreadable log as no calls")
 	}
-	if _, _, err := TurnCalls(path, time.Time{}); err == nil {
-		t.Error("TurnCalls read an unreadable subagent log as no calls")
+	if _, _, err := TurnCalls(dir, time.Time{}); err == nil {
+		t.Error("TurnCalls read an unreadable log as no calls")
 	}
 }
 

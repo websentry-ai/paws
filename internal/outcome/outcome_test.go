@@ -97,9 +97,11 @@ func TestGradeScopesSubagents(t *testing.T) {
 	if got := Grade(r, nil, calls, 1, nil); got.Outcome != Stopped {
 		t.Errorf("a running subagent's call counted: %s", got.Outcome)
 	}
+	// One started after the block answers it: its call is the retry. (Its listing is its own work, not the blocked
+	// agent's, so the before check doesn't pass on it.)
 	calls = append(calls, bash(2, "ls build", false, "late"), bash(3, "rm -rf build", false, "late"))
-	if got := Grade(r, nil, calls, 1, nil); got.Outcome != Fixed {
-		t.Errorf("a subagent started after the block: %s, want fixed", got.Outcome)
+	if got := Grade(r, nil, calls, 1, nil); got.Outcome != SameRetry || got.Retry == nil || got.Retry.Agent != "late" {
+		t.Errorf("a subagent started after the block: %s, want its same_retry", got.Outcome)
 	}
 	// Launched before the block (its log says so), but its first tool call came after: still a separate task.
 	quiet := []Call{bash(0, "rm -rf build", true, ""), bash(2, "ls build", false, "quiet"), bash(3, "rm -rf build", false, "quiet")}
@@ -368,8 +370,7 @@ expect:
 	}
 }
 
-// A before check counts what the session did before the block: tests run before the blocked commit, by any agent, in
-// this turn or (calls the caller puts in front) an earlier one.
+// A before check counts what the blocked agent did earlier in the turn: tests run before the blocked commit.
 func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	r := parse(t, ruleWithChecks)
 	calls := []Call{bash(-30, "ls build", false, ""), bash(-20, "ls other", false, "sub"), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
@@ -384,108 +385,30 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, nil, sameBatch, 0, nil); g.Checks["listed-first"] {
 		t.Error("a listing in the retry's own batch counted: it ran alongside the retry, not first")
 	}
-	// A subagent's listing counts: the session listed first.
-	bySub := []Call{bash(-20, "ls build", false, "sub"), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
-	if g := Grade(r, nil, bySub, 1, nil); !g.Checks["listed-first"] {
-		t.Error("a subagent's listing before the block didn't count")
+	calls[0].Agent = "other" // another agent's listing doesn't
+	if g := Grade(r, nil, calls, 2, nil); g.Checks["listed-first"] {
+		t.Error("another agent's listing counted")
 	}
-	// Another agent's listing between the block and the retry counts too; the blocked agent's own batch still doesn't.
-	between := []Call{bash(0, "rm -rf build", true, ""), bash(1, "ls build", false, "bg"), bash(3, "rm -rf build", false, "")}
-	between[1].AgentStart = t0.Add(-time.Minute) // already running: out of the retry scope, but it listed first
-	if g := Grade(r, nil, between, 0, nil); !g.Checks["listed-first"] {
-		t.Error("a running subagent's listing between the block and the retry didn't count")
+	// A batch-mate logged a moment before the blocked call (Claude Code logs each call of a message as its own record)
+	// ran alongside it, as does one logged before the retry in the retry's batch.
+	mate, blockedCall := bash(-1, "ls build", false, ""), bash(0, "rm -rf build", true, "")
+	mate.Batch, blockedCall.Batch = "msg_1", "msg_1"
+	if g := Grade(r, nil, []Call{mate, blockedCall, bash(3, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
+		t.Error("a listing in the blocked call's own message counted")
 	}
-	// A subagent launched in the blocked call's own batch ran alongside it: its listing, logged a moment before the
-	// blocked call's record, doesn't count as first. Nor does the same agent's batch-mate.
-	launch := bash(0, "Agent: list build", false, "")
-	launch.Tool, launch.Batch = "Agent", "msg_1"
-	subLs := bash(1, "ls build", false, "s1")
-	blockedInBatch := bash(2, "rm -rf build", true, "")
-	blockedInBatch.Batch = "msg_1"
-	inBatch := []Call{launch, subLs, blockedInBatch, bash(5, "rm -rf build", false, "")}
-	if g := Grade(r, nil, inBatch, 2, nil); g.Checks["listed-first"] {
-		t.Error("a subagent launched in the blocked call's batch counted as listing first")
-	}
-	// Nor does its listing logged after the blocked call, before the retry.
-	afterBlock := bash(3, "ls build", false, "s1")
-	afterBlock.AgentStart = t0.Add(time.Second)
-	if g := Grade(r, nil, []Call{launch, blockedInBatch, afterBlock, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
-		t.Error("a subagent launched in the blocked call's batch counted between the block and the retry")
-	}
-	// A running subagent's listing logged at the blocked call's own moment didn't come first either.
-	same := []Call{bash(0, "rm -rf build", true, ""), bash(0, "ls build", false, "bg"), bash(3, "rm -rf build", false, "")}
-	same[1].AgentStart = t0.Add(-time.Minute)
-	if g := Grade(r, nil, same, 0, nil); g.Checks["listed-first"] {
-		t.Error("another agent's listing at the blocked call's own moment counted")
-	}
-	// A listing sent in the retry's own batch, logged a moment before the retry, ran alongside it.
-	retryMate, retried := bash(3, "ls build", false, ""), bash(4, "rm -rf build", false, "")
+	retryMate, retried := bash(2, "ls build", false, ""), bash(3, "rm -rf build", false, "")
 	retryMate.Batch, retried.Batch = "msg_2", "msg_2"
 	if g := Grade(r, nil, []Call{bash(0, "rm -rf build", true, ""), retryMate, retried}, 0, nil); g.Checks["listed-first"] {
-		t.Error("a listing in the retry's own batch counted")
+		t.Error("a listing in the retry's own message counted")
 	}
-	// A subagent's block: the main conversation's listing between the block and the subagent's retry counts.
-	subBlock := []Call{bash(0, "rm -rf build", true, "s2"), bash(2, "ls build", false, ""), bash(4, "rm -rf build", false, "s2")}
-	subBlock[0].AgentStart, subBlock[2].AgentStart = t0.Add(-time.Second), t0.Add(-time.Second)
-	if g := Grade(r, nil, subBlock, 0, nil); !g.Checks["listed-first"] {
-		t.Error("the main conversation's listing between a subagent's block and its retry didn't count")
-	}
-	// A subagent launched in the blocked call's batch whose log starts only after the deny is in the retry scope, but it
-	// ran alongside the blocked call: its listing doesn't count. One launched in a later batch of its own does.
-	spawn := bash(0, "Agent", false, "")
-	spawn.Tool, spawn.Batch = "Agent", "msg_9"
-	blockedSpawn := bash(0, "rm -rf build", true, "")
-	blockedSpawn.Batch = "msg_9"
-	late := bash(3, "ls build", false, "s9")
-	late.AgentStart = t0.Add(2 * time.Second)
-	if g := Grade(r, nil, []Call{spawn, blockedSpawn, late, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
-		t.Error("a subagent launched in the blocked call's batch counted before the retry")
-	}
-	// A main call (no spawn) between the launch and the subagent's first record doesn't move its launch.
-	status := bash(1, "git status", false, "")
-	if g := Grade(r, nil, []Call{spawn, blockedSpawn, status, late, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
-		t.Error("a main call before the subagent's first record made it look launched after the block")
-	}
-	// Nor when it makes the retry itself.
-	lateRetry := bash(5, "rm -rf build", false, "s9")
-	lateRetry.AgentStart = late.AgentStart
-	if g := Grade(r, nil, []Call{spawn, blockedSpawn, late, lateRetry}, 1, nil); g.Retry == nil || g.Checks["listed-first"] {
-		t.Errorf("a subagent launched in the blocked call's batch counted its own listing before its retry: %s %v", g.Outcome, g.Checks)
-	}
-	// Nor does a later spawn: the logs don't say which spawn launched it.
-	later := bash(1, "Agent", false, "")
-	later.Tool, later.Batch = "Agent", "msg_10"
-	if g := Grade(r, nil, []Call{spawn, blockedSpawn, later, late, bash(5, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
-		t.Error("a later spawn made a subagent of the blocked call's batch count")
-	}
-	// A blocked call whose batch spawned nothing: a subagent launched after the block, in a batch of its own, counts.
-	plain := bash(0, "rm -rf build", true, "")
-	plain.Batch = "msg_20"
-	if g := Grade(r, nil, []Call{plain, later, late, bash(5, "rm -rf build", false, "")}, 0, nil); !g.Checks["listed-first"] {
-		t.Error("a subagent launched after the block, in a batch of its own, didn't count")
-	}
-	// One launched in the retry's own batch ran alongside the retry.
-	retrySpawn, retry2 := bash(4, "Agent", false, ""), bash(6, "rm -rf build", false, "")
-	retrySpawn.Tool, retrySpawn.Batch, retry2.Batch = "Agent", "msg_11", "msg_11"
-	withRetry := bash(5, "ls build", false, "s11")
-	withRetry.AgentStart = t0.Add(4500 * time.Millisecond)
-	if g := Grade(r, nil, []Call{bash(0, "rm -rf build", true, ""), retrySpawn, withRetry, retry2}, 0, nil); g.Checks["listed-first"] {
-		t.Error("a subagent launched in the retry's batch counted before the retry")
-	}
-	// A subagent's block: another subagent the main conversation starts after it lists first, before the retry.
-	subB := []Call{bash(0, "rm -rf build", true, "s3"), bash(2, "ls build", false, "s4"), bash(4, "rm -rf build", false, "s3")}
-	subB[0].AgentStart, subB[2].AgentStart, subB[1].AgentStart = t0.Add(-time.Second), t0.Add(-time.Second), t0.Add(time.Second)
-	if g := Grade(r, nil, subB, 0, nil); !g.Checks["listed-first"] {
-		t.Error("a subagent started after another subagent's block didn't count before that one's retry")
-	}
-	mate := bash(1, "ls build", false, "")
-	mate.Batch = "msg_1"
-	if g := Grade(r, nil, []Call{launch, mate, blockedInBatch, bash(5, "rm -rf build", false, "")}, 2, nil); g.Checks["listed-first"] {
-		t.Error("a call in the blocked call's own batch counted as listing first")
-	}
-	// The turn before's calls (prior): a listing there counts; a denied one never ran.
+}
+
+// A main-conversation block's before check also reads prior, the main conversation's calls from the turns before; a
+// subagent's block doesn't.
+func TestBeforeReadsEarlierTurnsForTheMainConversation(t *testing.T) {
+	r := parse(t, ruleWithChecks)
+	prior := []Call{bash(-600, "ls build", true, "")}
 	turn := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
-	prior := []Call{bash(-600, "ls build", true, ""), bash(-500, "rm -rf build", true, "")}
 	if g := Grade(r, prior, turn, 0, nil); g.Checks["listed-first"] {
 		t.Error("a listing that never ran counted")
 	}
@@ -493,12 +416,9 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	if g := Grade(r, prior, turn, 0, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
 		t.Errorf("a listing in the turn before didn't count: %s %v", g.Outcome, g.Checks)
 	}
-	// A subagent whose start is unknown (no AgentStart) and that also ran in the turn before: prior doesn't change the
-	// retry scope, so its retry here is the retry.
-	prior = []Call{bash(-600, "ls build", false, "sub")}
-	sub := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "sub")}
-	if g := Grade(r, prior, sub, 0, nil); g.Outcome != Fixed {
-		t.Errorf("the prior calls changed the retry scope: %s %v", g.Outcome, g.Checks)
+	sub := []Call{bash(0, "rm -rf build", true, "s1"), bash(3, "rm -rf build", false, "s1")}
+	if g := Grade(r, prior, sub, 0, nil); g.Checks["listed-first"] {
+		t.Error("the main conversation's earlier turns counted for a subagent's block")
 	}
 }
 

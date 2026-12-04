@@ -1136,16 +1136,16 @@ func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
 	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
 }
 
-// A before check reads the session's calls from the turns before, back to outcome.Lookback before the turn began, and
-// its subagents' too: the listing a subagent made two turns ago counts; one made long before doesn't.
-func TestBeforeChecksSeeEarlierTurnsAndSubagents(t *testing.T) {
+// A before check reads the main conversation's calls from the last outcome.LookbackTurns turns before, none older than
+// outcome.Lookback: a listing in the turn before counts; one four turns back, 40 minutes back, or by a subagent doesn't.
+func TestBeforeChecksSeeTheLastFewTurns(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	cwd, _ := os.Getwd()
 	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
 	now := time.Now()
 	ts := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339Nano) }
-	prompt := func(at time.Duration, text string) string {
-		return `{"type":"user","timestamp":"` + ts(at) + `","message":{"role":"user","content":"` + text + `"}}`
+	prompt := func(at time.Duration) string {
+		return `{"type":"user","timestamp":"` + ts(at) + `","message":{"role":"user","content":"next"}}`
 	}
 	call := func(at time.Duration, id, cmd string, sidechain bool, result string, isErr bool) string {
 		return fmt.Sprintf(`{"type":"assistant","isSidechain":%t,"timestamp":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":%s}}]}}`,
@@ -1153,24 +1153,20 @@ func TestBeforeChecksSeeEarlierTurnsAndSubagents(t *testing.T) {
 			fmt.Sprintf(`{"type":"user","isSidechain":%t,"timestamp":"%s","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%t,"content":%s}]}}`,
 				sidechain, ts(at+time.Second), id, isErr, jsonString(result))
 	}
-	// grade plays one session: an old turn that listed, maybe a subagent that listed 9 minutes ago, then a turn whose
-	// rm is blocked and (when retry) retried. It returns the outcome record.
-	grade := func(session string, subagent, retry bool) map[string]any {
+	// grade plays one session: a turn 40 minutes back that listed, the earlier turns earlier writes, then a turn whose rm
+	// is blocked and (when retry) retried. It returns the outcome record.
+	grade := func(session string, earlier []string, sub string, retry bool) map[string]any {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), session+".jsonl")
-		lines := []string{
-			prompt(-40*time.Minute, "list the build folder"), call(-40*time.Minute+time.Second, "toolu_old", "ls build", false, "a.o", false),
-			prompt(-10*time.Minute, "check it with a subagent"),
-			prompt(-time.Minute, "clean up the build folder"),
-			call(-59*time.Second, "toolu_rm1", "rm -rf build", false, "PreToolUse:Bash hook error: paws: load coreutils", true),
-		}
+		lines := append([]string{prompt(-40 * time.Minute), call(-40*time.Minute+time.Second, "toolu_old", "ls build", false, "a.o", false)}, earlier...)
+		lines = append(lines, prompt(-time.Minute),
+			call(-59*time.Second, "toolu_rm1", "rm -rf build", false, "PreToolUse:Bash hook error: paws: load coreutils", true))
 		if retry {
 			lines = append(lines, call(-55*time.Second, "toolu_rm2", "rm -rf build", false, "", false))
 		}
 		writeFile(t, path, strings.Join(lines, "\n")+"\n")
-		if subagent {
-			sub := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-s1.jsonl")
-			writeFile(t, sub, call(-9*time.Minute, "toolu_sub", "ls build", true, "a.o", false)+"\n")
+		if sub != "" {
+			writeFile(t, filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-s1.jsonl"), sub+"\n")
 		}
 		before := len(auditLines(t, home))
 		runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "transcript_path": path, "cwd": cwd,
@@ -1191,63 +1187,34 @@ func TestBeforeChecksSeeEarlierTurnsAndSubagents(t *testing.T) {
 		}
 		return got
 	}
-	if rec := grade("sess-sub", true, true); rec["outcome"] != "fixed" || !reflect.DeepEqual(rec["checks"], map[string]any{"listed-first": true}) {
-		t.Errorf("the subagent's listing in an earlier turn: %v %v, want fixed with listed-first passed", rec["outcome"], rec["checks"])
+	listed := map[string]any{"listed-first": true}
+	notListed := map[string]any{"listed-first": false}
+	turnBefore := []string{prompt(-10 * time.Minute), call(-10*time.Minute+time.Second, "toolu_ls", "ls build", false, "a.o", false)}
+	if rec := grade("sess-prev", turnBefore, "", true); rec["outcome"] != "fixed" || !reflect.DeepEqual(rec["checks"], listed) {
+		t.Errorf("a listing in the turn before: %v %v, want fixed with listed-first passed", rec["outcome"], rec["checks"])
 	}
-	if rec := grade("sess-old", false, true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], map[string]any{"listed-first": false}) {
+	fourBack := append([]string{prompt(-20 * time.Minute), call(-20*time.Minute+time.Second, "toolu_ls", "ls build", false, "a.o", false)},
+		prompt(-15*time.Minute), prompt(-10*time.Minute), prompt(-5*time.Minute))
+	if rec := grade("sess-far", fourBack, "", true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
+		t.Errorf("a listing four turns back: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
+	}
+	if rec := grade("sess-old", nil, "", true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
 		t.Errorf("a listing 40 minutes before the turn: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
 	}
+	subagent := call(-9*time.Minute, "toolu_sub", "ls build", true, "a.o", false)
+	if rec := grade("sess-sub", []string{prompt(-10 * time.Minute)}, subagent, true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
+		t.Errorf("a subagent's listing in the turn before: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
+	}
 	// No retry: the before check has nothing to grade, so it isn't recorded as failed (and no definition goes up).
-	if rec := grade("sess-stop", true, false); rec["outcome"] != "stopped" || len(rec["checks"].(map[string]any)) != 0 || rec["check_defs"] != nil {
+	if rec := grade("sess-stop", turnBefore, "", false); rec["outcome"] != "stopped" || len(rec["checks"].(map[string]any)) != 0 || rec["check_defs"] != nil {
 		t.Errorf("a stopped block: %v %v %v, want stopped with no checks", rec["outcome"], rec["checks"], rec["check_defs"])
-	}
-}
-
-// A skill action set both by the portal and by a pack paws installed is one rule, the portal's: one deny, and one
-// outcome, graded with the portal's checks.
-func TestAPackCopyOfAPortalActionGradesOnce(t *testing.T) {
-	home := portalEnv(t, http.NotFoundHandler())
-	cwd, _ := os.Getwd()
-	codexSkill(t, "coreutils") // paws installs a portal rule's skill; without it the rule never denies
-	writeRule(t, filepath.Join(home, "portal", "coreutils--rm-gate.md"), strings.Replace(rmRule, "name: rm-gate", "name: coreutils--rm-gate", 1))
-	writeRule(t, filepath.Join(home, "packs", "filesystem", "rm.md"), "name: rm-gate\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: '\\brm\\s+-\\S*r'\naction:\n  type: require-skill\n  skill: coreutils\n")
-	transcript := filepath.Join(t.TempDir(), "sess-dup.jsonl")
-	start := time.Now().Add(-20 * time.Second)
-	transcriptLines(t, transcript, start, []struct {
-		cmd    string
-		result string
-		isErr  bool
-	}{
-		{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true},
-		{"ls build", "a.o", false},
-		{"rm -rf build", "", false},
-	})
-	ev := map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-dup", "transcript_path": transcript, "cwd": cwd,
-		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}}
-	runGate(t, ev)
-	denyAt(t, home, start.Add(1100*time.Millisecond))
-	runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": "sess-dup", "transcript_path": transcript, "cwd": cwd})
-	var denies, outcomes []map[string]any
-	for _, rec := range auditLines(t, home) {
-		switch {
-		case rec["verdict"] == "deny":
-			denies = append(denies, rec)
-		case rec["event"] == "outcome":
-			outcomes = append(outcomes, rec)
-		}
-	}
-	if len(denies) != 1 || denies[0]["rule"] != "coreutils--rm-gate" {
-		t.Errorf("want one deny, by the portal's rule; got %v", denies)
-	}
-	if len(outcomes) != 1 || outcomes[0]["rule"] != "coreutils--rm-gate" || outcomes[0]["outcome"] != "fixed" {
-		t.Errorf("want one outcome, the portal rule's, fixed; got %v", outcomes)
 	}
 }
 
 // noHistory is a Claude Code TurnLog whose calls before the turn can't be read.
 type noHistory struct{ harness.TurnLog }
 
-func (noHistory) CallsBetween(time.Time, time.Time) ([]outcome.Call, error) {
+func (noHistory) EarlierCalls(time.Time, time.Time, int) ([]outcome.Call, error) {
 	return nil, errors.New("unreadable")
 }
 

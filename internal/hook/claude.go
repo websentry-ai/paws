@@ -71,8 +71,8 @@ func (t transcriptTurns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, 
 	return TurnCalls(t.path, until)
 }
 
-func (t transcriptTurns) CallsBetween(since, until time.Time) ([]outcome.Call, error) {
-	return CallsBetween(t.path, since, until)
+func (t transcriptTurns) EarlierCalls(since, until time.Time, n int) ([]outcome.Call, error) {
+	return EarlierCalls(t.path, since, until, n)
 }
 
 func (Claude) History() (history.Source, string) {

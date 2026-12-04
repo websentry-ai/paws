@@ -110,9 +110,9 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 	}
 }
 
-// priorCalls reads the session's calls in the outcome.Lookback before its turn began at start, once, the first time a
-// before check that failed on the turn alone asks: most blocks have none, and then the log isn't read at all. An error
-// is a log that is there but can't be read.
+// priorCalls reads the main conversation's calls in the outcome.LookbackTurns turns before its turn began at start
+// (none older than outcome.Lookback), once, the first time a before check that failed on the turn alone asks: most
+// blocks have none, and then the log isn't read at all. An error is a log that is there but can't be read.
 func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, error) {
 	var calls []outcome.Call
 	var err error
@@ -120,7 +120,7 @@ func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, 
 	return func() ([]outcome.Call, error) {
 		if !read {
 			read = true
-			calls, err = turns.CallsBetween(start.Add(-outcome.Lookback), start)
+			calls, err = turns.EarlierCalls(start.Add(-outcome.Lookback), start, outcome.LookbackTurns)
 		}
 		return calls, err
 	}
@@ -175,8 +175,9 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 			calls[i].DeniedAt = at
 		}
 		res := outcome.Grade(r, nil, calls, i, applied)
-		if failed := failedBefore(r, res.Checks); len(failed) > 0 {
-			// Only a before check that failed on the turn alone needs the calls before it: most blocks never read them.
+		if failed := failedBefore(r, res.Checks); len(failed) > 0 && calls[i].Agent == "" {
+			// Only a main-conversation block's before check that failed on the turn alone reads the turns before: most
+			// blocks never read them.
 			before, perr := prior()
 			switch {
 			case perr != nil:

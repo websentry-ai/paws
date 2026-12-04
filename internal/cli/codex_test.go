@@ -415,11 +415,15 @@ func TestCodexInitCopiesInstalledSkills(t *testing.T) {
 	}
 }
 
-// On Codex too, a before check reads the turns before from the ledger, subagents' ledgers included: a listing a
-// subagent made in the turn before counts for the push blocked in this one.
+// On Codex too, a before check reads the main thread's earlier turns from the ledger: a listing in the turn before
+// counts for the push blocked in this one; a subagent's listing doesn't.
 func TestCodexBeforeCheckSeesTheTurnBefore(t *testing.T) {
-	home := portalEnv(t, http.NotFoundHandler())
-	writeRule(t, filepath.Join(home, "push.md"), `name: push
+	for _, c := range []struct {
+		name, agent, want string
+	}{{"main thread", "", "map[listed:true]"}, {"subagent", "sub-1", "map[listed:false]"}} {
+		t.Run(c.name, func(t *testing.T) {
+			home := portalEnv(t, http.NotFoundHandler())
+			writeRule(t, filepath.Join(home, "push.md"), `name: push
 event: pre-tool
 matcher:
   tool: Bash
@@ -433,104 +437,45 @@ expect:
     when: before
     if: call.text matches "^ls\\b"
 `)
-	md := codexSkill(t, "git")
-	bash := func(id, cmd string) map[string]any {
-		return map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
-	}
-	ran := func(turn, id, cmd string, extra map[string]any) {
-		m := map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}, "tool_response": "Exit code: 0\nOutput:\nok\n"}
-		for k, v := range extra {
-			m[k] = v
-		}
-		runGate(t, codexCall("PostToolUse", turn, m))
-	}
-	stop := map[string]any{"stop_hook_active": false, "last_assistant_message": "done"}
-	sub := map[string]any{"agent_id": "sub-1", "agent_type": "explorer"}
-	// Turn 1: a subagent lists the files.
-	runGate(t, codexCall("UserPromptSubmit", "t1", nil))
-	listing := bash("c1", "ls")
-	for k, v := range sub {
-		listing[k] = v
-	}
-	runGate(t, codexCall("PreToolUse", "t1", listing))
-	ran("t1", "c1", "ls", sub)
-	runGate(t, codexCall("Stop", "t1", stop))
-	// Turn 2: the push is blocked, the skill read, the push retried.
-	runGate(t, codexCall("UserPromptSubmit", "t2", nil))
-	if reasonOf(t, runGate(t, codexCall("PreToolUse", "t2", bash("c2", "git push")))) == "" {
-		t.Fatal("the push wasn't denied")
-	}
-	read := "sed -n '1,240p' " + md
-	runGate(t, codexCall("PreToolUse", "t2", bash("c3", read)))
-	runGate(t, codexCall("PostToolUse", "t2", map[string]any{"tool_name": "Bash", "tool_use_id": "c3", "tool_input": map[string]any{"command": read}, "tool_response": "# git\n"}))
-	runGate(t, codexCall("PreToolUse", "t2", bash("c4", "git push")))
-	ran("t2", "c4", "git push", nil)
-	runGate(t, codexCall("Stop", "t2", stop))
-	var graded []map[string]any
-	for _, rec := range auditLines(t, home) {
-		if rec["event"] == "outcome" {
-			graded = append(graded, rec)
-		}
-	}
-	if len(graded) != 1 || graded[0]["outcome"] != "fixed" || fmt.Sprint(graded[0]["checks"]) != "map[listed:true]" {
-		t.Errorf("want one outcome, fixed with listed passed from the turn before; got %v", graded)
-	}
-}
-
-// A Codex subagent that has run since an earlier turn is already running when the main thread's push is blocked: its
-// listing between the block and the retry counts for the before check.
-func TestCodexRunningSubagentCountsBeforeTheRetry(t *testing.T) {
-	home := portalEnv(t, http.NotFoundHandler())
-	writeRule(t, filepath.Join(home, "push.md"), `name: push
-event: pre-tool
-matcher:
-  tool: Bash
-  command_regex: '\bgit\s+push\b'
-action:
-  type: require-skill
-  skill: git
-expect:
-  - id: listed
-    label: Listed the files first
-    when: before
-    if: call.text matches "^ls\\b"
-`)
-	md := codexSkill(t, "git")
-	sub := map[string]any{"agent_id": "sub-1", "agent_type": "explorer"}
-	call := func(event, turn, id, cmd string, extra map[string]any) {
-		m := map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
-		if event == "PostToolUse" {
-			m["tool_response"] = "Exit code: 0\nOutput:\nok\n"
-		}
-		for k, v := range extra {
-			m[k] = v
-		}
-		runGate(t, codexCall(event, turn, m))
-	}
-	stop := map[string]any{"stop_hook_active": false, "last_assistant_message": "done"}
-	// Turn 1: the subagent starts and checks the status.
-	runGate(t, codexCall("UserPromptSubmit", "t1", nil))
-	call("PreToolUse", "t1", "c1", "git status", sub)
-	call("PostToolUse", "t1", "c1", "git status", sub)
-	runGate(t, codexCall("Stop", "t1", stop))
-	// Turn 2: the push is blocked, the running subagent lists the files, the skill is read, the push retried.
-	runGate(t, codexCall("UserPromptSubmit", "t2", nil))
-	call("PreToolUse", "t2", "c2", "git push", nil)
-	call("PreToolUse", "t2", "c3", "ls", sub)
-	call("PostToolUse", "t2", "c3", "ls", sub)
-	read := "sed -n '1,240p' " + md
-	call("PreToolUse", "t2", "c4", read, nil)
-	call("PostToolUse", "t2", "c4", read, nil)
-	call("PreToolUse", "t2", "c5", "git push", nil)
-	call("PostToolUse", "t2", "c5", "git push", nil)
-	runGate(t, codexCall("Stop", "t2", stop))
-	var graded []map[string]any
-	for _, rec := range auditLines(t, home) {
-		if rec["event"] == "outcome" {
-			graded = append(graded, rec)
-		}
-	}
-	if len(graded) != 1 || graded[0]["outcome"] != "fixed" || fmt.Sprint(graded[0]["checks"]) != "map[listed:true]" {
-		t.Errorf("want one outcome, fixed with listed passed by the running subagent; got %v", graded)
+			md := codexSkill(t, "git")
+			call := func(event, turn, id, cmd string, extra map[string]any) {
+				m := map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
+				if event == "PostToolUse" {
+					m["tool_response"] = "Exit code: 0\nOutput:\nok\n"
+				}
+				for k, v := range extra {
+					m[k] = v
+				}
+				runGate(t, codexCall(event, turn, m))
+			}
+			var who map[string]any
+			if c.agent != "" {
+				who = map[string]any{"agent_id": c.agent, "agent_type": "explorer"}
+			}
+			stop := map[string]any{"stop_hook_active": false, "last_assistant_message": "done"}
+			runGate(t, codexCall("UserPromptSubmit", "t1", nil))
+			call("PreToolUse", "t1", "c1", "ls", who)
+			call("PostToolUse", "t1", "c1", "ls", who)
+			runGate(t, codexCall("Stop", "t1", stop))
+			runGate(t, codexCall("UserPromptSubmit", "t2", nil))
+			if reasonOf(t, runGate(t, codexCall("PreToolUse", "t2", map[string]any{"tool_name": "Bash", "tool_use_id": "c2", "tool_input": map[string]any{"command": "git push"}}))) == "" {
+				t.Fatal("the push wasn't denied")
+			}
+			read := "sed -n '1,240p' " + md
+			call("PreToolUse", "t2", "c3", read, nil)
+			call("PostToolUse", "t2", "c3", read, nil)
+			call("PreToolUse", "t2", "c4", "git push", nil)
+			call("PostToolUse", "t2", "c4", "git push", nil)
+			runGate(t, codexCall("Stop", "t2", stop))
+			var graded []map[string]any
+			for _, rec := range auditLines(t, home) {
+				if rec["event"] == "outcome" {
+					graded = append(graded, rec)
+				}
+			}
+			if len(graded) != 1 || fmt.Sprint(graded[0]["checks"]) != c.want {
+				t.Errorf("want one outcome with checks %s; got %v", c.want, graded)
+			}
+		})
 	}
 }

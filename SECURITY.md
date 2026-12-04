@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Please report security problems privately, not in a public issue. Email hello@getunbound.ai with "paws security" in
+Please report security problems privately, not in a public issue. Email engg@unboundsecurity.ai with "paws security" in
 the subject.
 
 Tell us what you found, the paws version (`unbound-paws --version`), and the steps to reproduce it. We reply within

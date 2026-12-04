@@ -58,8 +58,12 @@ func psTexts(line string, depth int) []string {
 		return nil
 	}
 	u := unquoted(line)
+	bodies := funcBodies(u)
 	var starts [][]int
 	for _, m := range psStart.FindAllStringIndex(u, -1) {
+		if inside(m[0], bodies) {
+			continue // a function's body runs where it is called, not where it is defined
+		}
 		before := strings.TrimRight(u[:m[0]], " \t")
 		if before == "" || strings.ContainsRune(";&|\n{}(", rune(before[len(before)-1])) {
 			starts = append(starts, m)
@@ -105,6 +109,42 @@ func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
 	}
 	add(text[from:])
 	return out
+}
+
+// funcStart opens a function's body: function name { (PowerShell, Bash) or name() { (Bash).
+var funcStart = regexp.MustCompile(`(?i:\bfunction\s+[\w:.-]+(\s*\([^)\n]*\))?|[\w.:-]+\s*\(\s*\))\s*\{`)
+
+// funcBodies are the [open, close] byte ranges of the function bodies on u (a line with its quoted braces blanked),
+// from each body's { to the } that closes it, or to the end of the line.
+func funcBodies(u string) [][2]int {
+	var out [][2]int
+	for _, m := range funcStart.FindAllStringIndex(u, -1) {
+		if inside(m[0], out) {
+			continue // a function defined inside another one's body
+		}
+		end, depth := len(u), 0
+		for i := m[1] - 1; i < len(u); i++ {
+			if u[i] == '{' {
+				depth++
+			} else if u[i] == '}' {
+				if depth--; depth == 0 {
+					end = i
+					break
+				}
+			}
+		}
+		out = append(out, [2]int{m[1] - 1, end})
+	}
+	return out
+}
+
+func inside(i int, ranges [][2]int) bool {
+	for _, r := range ranges {
+		if i > r[0] && i <= r[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // closingQuote is the index in s of the q that closes a string s is inside (a " skips ` escapes), or -1.

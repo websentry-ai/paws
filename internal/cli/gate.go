@@ -172,16 +172,21 @@ var dedupeHookCalls = true
 // ~/.paws/calls/<hash of the input>, which only one process can do, and the gate runs once; the second allows, and
 // the harness still applies the first copy's deny.
 //
-// Only a call that names itself counts: a session and a tool call's id, or a Codex turn. Claude Code's Stop, prompt
-// and session start carry no id, and two turns in a row can send the same input, so those always run.
+// Only a call that names itself counts: a session, and a tool call's id, or a Codex turn for an event that is not a
+// tool call (a turn has one prompt, but can run the same command twice). Claude Code's Stop, prompt and session start
+// carry no id, and two turns in a row can send the same input, so those always run.
 func takenAlready(data []byte) bool {
 	dir := gate.UserDir()
 	var call struct {
-		Session string `json:"session_id"`
-		Tool    string `json:"tool_use_id"`
-		Turn    string `json:"turn_id"`
+		Session  string `json:"session_id"`
+		ID       string `json:"tool_use_id"`
+		ToolName string `json:"tool_name"`
+		Turn     string `json:"turn_id"`
 	}
-	if !dedupeHookCalls || dir == "" || json.Unmarshal(data, &call) != nil || call.Session == "" || call.Tool == "" && call.Turn == "" {
+	if !dedupeHookCalls || dir == "" || json.Unmarshal(data, &call) != nil || call.Session == "" {
+		return false
+	}
+	if call.ID == "" && (call.ToolName != "" || call.Turn == "") {
 		return false
 	}
 	dir = filepath.Join(dir, "calls")

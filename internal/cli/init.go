@@ -160,16 +160,17 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 	mirrorInstalled(a, settingsPath)
 	if !changed {
 		fmt.Printf("%s: paws already registered in %s\n", a.Title(), shortPath(settingsPath))
-		return did
+	} else {
+		if err := writeSettings(settingsPath, doc); err != nil {
+			fmt.Fprintf(os.Stderr, "paws: %v\n", err)
+			did.code = 1
+			return did
+		}
+		did.guarded = guard && !global // the note is about a repo's hook, which teammates run
+		fmt.Printf("%s: registered paws in %s\n  command: %s\n", a.Title(), shortPath(settingsPath), command)
 	}
-	if err := writeSettings(settingsPath, doc); err != nil {
-		fmt.Fprintf(os.Stderr, "paws: %v\n", err)
-		did.code = 1
-		return did
-	}
-	did.guarded = guard && !global // the note is about a repo's hook, which teammates run
-	fmt.Printf("%s: registered paws in %s\n  command: %s\n", a.Title(), shortPath(settingsPath), command)
-	// A different paws hook in the other scope makes the harness run paws twice: say which init fixes it.
+	// A different paws hook in the other scope makes the harness run paws twice: say which init fixes it, also when
+	// this scope was already up to date.
 	other, fix := user, "`"+cliName+" init --global"+agentFlag(a)+"`"
 	if global {
 		cwd, _ := os.Getwd()

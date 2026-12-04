@@ -360,6 +360,11 @@ func TestInitOnPathWritesOneCommandInBothScopes(t *testing.T) {
 		if !strings.Contains(out, "has a different paws hook. Run `unbound-paws init --global"+agentFlag(a)+"` too") {
 			t.Errorf("%s: project init should point at init --global for a plain global hook:\n%s", agent, out)
 		}
+		// Run again with the project hook already current: it still says so.
+		_, out = captureStdout(t, func() int { return Init([]string{"--agent", agent}) })
+		if !strings.Contains(out, "already registered") || !strings.Contains(out, "has a different paws hook") {
+			t.Errorf("%s: an up-to-date project hook should still point at the plain global one:\n%s", agent, out)
+		}
 	}
 }
 

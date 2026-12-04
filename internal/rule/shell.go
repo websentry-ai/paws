@@ -526,10 +526,13 @@ func Commands(line string) []string {
 			}
 		}
 	}
-	// PowerShell's call operator runs what follows it: & git push runs git push.
+	// PowerShell's call operator runs what follows it (& git push runs git push), and so does an assignment
+	// ($out = git push -f).
 	for _, c := range out {
 		if m := callOp.FindStringIndex(c); m != nil && !slices.Contains(out, called(c[m[1]:])) {
 			out = append(out, called(c[m[1]:]))
+		} else if m := assignTo.FindStringIndex(c); m != nil && m[1] < len(c) && !slices.Contains(out, c[m[1]:]) {
+			out = append(out, c[m[1]:])
 		}
 	}
 	// PowerShell runs the commands of its blocks and scripts (if ($ok) { git push }, pwsh -Command "..."), which the

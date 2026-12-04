@@ -282,9 +282,6 @@ func noTicks(line string) string {
 			b.WriteByte(c)
 			i++
 			c = line[i]
-			b.WriteByte(c)
-			i++
-			c = line[i]
 		case q == 0 && (c == '\'' || c == '"'):
 			q = c
 		case q == c:

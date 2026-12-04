@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -678,7 +679,28 @@ func (a Adapter) HookFiles(root string) []string {
 	return []string{a.HookFile(false, root), a.HookFile(true, "")}
 }
 
-func (Adapter) HookCommand(gate string) string { return gate + " --agent " + Name }
+func (Adapter) HookCommand(gate string) string { return hookCommand(runtime.GOOS, gate) }
+
+// hookCommand is the hooks.json command that runs gate for Codex on goos. On Windows Codex runs a hook through
+// PowerShell, where a quoted path is only a string until & calls it, so a shell-quoted path (init's) is called with &
+// and quoted again for PowerShell.
+func hookCommand(goos, gate string) string {
+	if quoted, ok := strings.CutSuffix(gate, " gate"); ok && goos == "windows" && strings.HasPrefix(quoted, "'") {
+		gate = "& " + PSQuote(strings.ReplaceAll(quoted[1:len(quoted)-1], `'\''`, "'")) + " gate"
+	}
+	return gate + " --agent " + Name
+}
+
+// PSQuotes are the characters PowerShell reads as a single quote: the ASCII one and four typographic ones.
+var PSQuotes = []string{"'", "\u2018", "\u2019", "\u201a", "\u201b"}
+
+// PSQuote is p in PowerShell single quotes, where nothing expands: each quote character in p is written twice.
+func PSQuote(p string) string {
+	for _, q := range PSQuotes {
+		p = strings.ReplaceAll(p, q, q+q)
+	}
+	return "'" + p + "'"
+}
 
 // Events are the hooks paws registers in Codex: Claude Code's five, plus PostCompact for the ledger.
 func (Adapter) Events() []string {

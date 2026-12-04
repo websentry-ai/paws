@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/harness"
 )
 
@@ -432,8 +433,8 @@ var agentName = regexp.MustCompile(`^[a-z][a-z-]*$`)
 const legacyMarker = "PAWS_MANAGED=1 "
 
 // isPawsCommand recognises exactly the commands init writes: `paws gate`, `"$HOME/<path>" gate` or a
-// shellQuote'd path then ` gate`, the binary named paws (paws.exe), or any such single path
-// after 0.3.0's marker. Nothing that can expand or chain (`"$(x)/paws"`, `scan; paws gate`) counts.
+// shellQuote'd path (for Codex on Windows, `& ` and a PowerShell-quoted path) then ` gate`, the binary named paws
+// (paws.exe), or any such single path after 0.3.0's marker. Nothing that can expand or chain (`"$(x)/paws"`, `scan; paws gate`) counts.
 func isPawsCommand(command string) bool {
 	command = unguard(command)
 	rest, marked := strings.CutPrefix(command, legacyMarker)
@@ -457,6 +458,14 @@ func isPawsCommand(command string) bool {
 	case strings.HasPrefix(prog, "'") && len(prog) >= 2:
 		path = strings.ReplaceAll(prog[1:len(prog)-1], `'\''`, "'")
 		if shellQuote(path) != prog {
+			return false
+		}
+	case strings.HasPrefix(prog, "& '") && len(prog) >= 4: // PowerShell, as Codex runs hooks on Windows
+		path = prog[3 : len(prog)-1]
+		for _, q := range codex.PSQuotes {
+			path = strings.ReplaceAll(path, q+q, q)
+		}
+		if "& "+codex.PSQuote(path) != prog {
 			return false
 		}
 	default:

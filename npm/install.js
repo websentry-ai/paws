@@ -11,7 +11,7 @@ const fs = require("fs");
 const https = require("https");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 
 const pkg = require("./package.json");
 const VENDOR = path.join(__dirname, "vendor");
@@ -209,6 +209,39 @@ function elevated() {
   }
 }
 
+// finishUpdate rewrites the registered paws hooks the way this version writes them, as `unbound-paws update`
+// does after its own npm install. On Windows that update can't run npm itself, so this is the only step that
+// moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
+// as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
+// own hook there is rewritten too. npm shows a postinstall's output only when it fails, yet Codex skips a changed hook
+// with no message until the user trusts it again: that warning, or a refresh that failed, goes to the console as well.
+function finishUpdate(bin) {
+  if (process.platform !== "win32" || elevated()) return;
+  const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
+  if (r.error) {
+    if (!process.stderr.isTTY) toConsole(`unbound-paws: could not refresh the paws hooks: ${r.error.message} (run \`unbound-paws init\` again)\n`);
+    throw r.error;
+  }
+  process.stdout.write(r.stdout || "");
+  process.stderr.write(r.stderr || "");
+  // npm hides this script's output unless the install fails: a warning or a failed refresh goes to the console too.
+  if (!process.stderr.isTTY && (r.status !== 0 || /WARNING/.test(r.stderr || ""))) {
+    toConsole((r.stderr || "") + (r.status !== 0 ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
+  }
+  if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
+}
+
+// toConsole writes text to the Windows console this process runs in, past npm's pipes, if there is one.
+function toConsole(text) {
+  try {
+    const fd = fs.openSync("\\\\.\\CONOUT$", "w");
+    fs.writeSync(fd, text);
+    fs.closeSync(fd);
+  } catch {
+    // No console (a service, a scheduled task): the warning is in npm's log.
+  }
+}
+
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary
 // itself, so the command (and the Claude Code hook that runs it) doesn't start Node on every call.
 // Windows keeps the Node launcher: npm's .cmd shim there always runs node.
@@ -237,6 +270,11 @@ if (require.main === module) {
         refreshHookCopy(bin);
       } catch (err) {
         console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
+      }
+      try {
+        finishUpdate(bin);
+      } catch (err) {
+        console.warn(`unbound-paws: could not refresh the paws hooks: ${err.message} (run \`unbound-paws init\` again)`);
       }
     },
     (err) => {

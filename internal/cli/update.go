@@ -18,10 +18,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -565,9 +567,19 @@ func updateFinish() int {
 		code = 1
 	}
 	cwd, _ := os.Getwd()
+	rewroteCodex := false // a Codex hook command this version writes another way (0.5.1's on Windows)
 	for _, a := range adapters {
 		root := projectRoot(cwd)
 		files := []string{a.HookFile(true, ""), a.HookFile(false, root)}
+		if a.Name() == codex.Name {
+			// Codex's hook is set up repo by repo, and 0.5.1's command can't run on Windows: refresh the hook of each
+			// repo the user set paws up and trusted in (trusted.json), not only this one.
+			for _, r := range gate.LoadTrusted().Repos {
+				if f := a.HookFile(false, r); !slices.Contains(files, f) {
+					files = append(files, f)
+				}
+			}
+		}
 		if local := filepath.Join(root, ".claude", "settings.local.json"); a == defaultAdapter() && inside(local, root) {
 			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook. A
 			// link from it out of the repo (a checkout may hold any link) is left alone.
@@ -588,7 +600,11 @@ func updateFinish() int {
 			if command == "" {
 				continue
 			}
-			changed, err := ensureHooksFor(a, doc, unguard(command), guardOf(command))
+			plain := unguard(command)
+			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok {
+				plain = a.HookCommand(gate) // a command this version writes another way (Codex's on Windows, 0.5.1)
+			}
+			changed, err := ensureHooksFor(a, doc, plain, guardOf(command))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "paws: %s: %v\n", path, err)
 				code = 1
@@ -603,11 +619,18 @@ func updateFinish() int {
 				continue
 			}
 			fmt.Printf("%s: updated the paws hook entries in %s\n", a.Title(), shortPath(path))
-			if a != defaultAdapter() {
+			if written := guardOf(command).command(plain, "PreToolUse"); written != command {
+				warnRetrust(a, path, command, written)
+				rewroteCodex = rewroteCodex || a.Name() == codex.Name
+			} else if a != defaultAdapter() {
 				// Codex runs a new or changed hook only once the user trusts it.
 				fmt.Printf("%s runs a changed hook only once you trust it: start it, run /hooks and trust paws.\n", a.Title())
 			}
 		}
+	}
+	if rewroteCodex {
+		// paws knows the repos it was set up and trusted in; one set up by 0.5.1 without that left no trace.
+		fmt.Fprintf(os.Stderr, "paws: a repo's own Codex hook that paws has no record of keeps its old command. Run `%s init --agent codex` in that repo.\n", cliName)
 	}
 	return code
 }

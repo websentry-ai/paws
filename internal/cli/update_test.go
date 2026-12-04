@@ -551,3 +551,28 @@ func TestUpdateFinishSkipsALocalSettingsLinkOutOfTheRepo(t *testing.T) {
 		t.Errorf("the file outside the repo changed: %s", data)
 	}
 }
+
+// Codex's hook is set up repo by repo: update --finish refreshes the hook of each repo in trusted.json, not only the
+// repo it runs in, so a 0.5.1 command in another repo is rewritten too (here, an entry missing its other events).
+func TestUpdateFinishRefreshesTrustedReposCodexHooks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	repo, elsewhere := filepath.Join(home, "repo"), filepath.Join(home, "elsewhere")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(repo, ".codex"), 0o755)
+	os.MkdirAll(elsewhere, 0o755)
+	real, _ := filepath.EvalSymlinks(repo)
+	os.MkdirAll(filepath.Join(home, ".paws"), 0o700)
+	data, _ := json.Marshal(map[string]any{"repos": []string{real}})
+	os.WriteFile(filepath.Join(home, ".paws", "trusted.json"), data, 0o600)
+	hooks := filepath.Join(repo, ".codex", "hooks.json")
+	os.WriteFile(hooks, []byte(`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"unbound-paws gate --agent codex","timeout":15}]}]}}`), 0o644)
+	t.Chdir(elsewhere)
+	code, out := captureStdout(t, func() int { return Update([]string{"--finish"}) })
+	if b, _ := os.ReadFile(hooks); code != 0 || !strings.Contains(string(b), `"Stop"`) || !strings.Contains(out, "updated the paws hook entries") {
+		t.Errorf("exit %d, stdout %q, hooks.json %s", code, out, b)
+	}
+}

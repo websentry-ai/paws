@@ -154,6 +154,7 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		}
 	}
 	written := guard.command(command, "PreToolUse")
+	before := pawsCommandIn(settingsPath)
 	changed, err := ensureHooksFor(a, doc, command, guard)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "paws: %s: %v\n", settingsPath, err)
@@ -171,6 +172,7 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		}
 		did.guarded = guard == guardRepo // the note is about a repo's hook, which teammates run
 		fmt.Printf("%s: registered paws in %s\n  command: %s\n", a.Title(), shortPath(settingsPath), command)
+		warnRetrust(a, settingsPath, before, written)
 	}
 	// A different paws hook in the other scope makes the harness run paws twice: say which init fixes it, also when
 	// this scope was already up to date.
@@ -184,6 +186,18 @@ func initOne(a harness.Adapter, settingsPath string) (did initDone) {
 		fmt.Printf("%s has a different paws hook. Run %s too,\nso %s runs paws once.\n", shortPath(other), fix, a.Title())
 	}
 	return did
+}
+
+// warnRetrust says loudly that paws changed the command of a Codex hook that was already there. Codex keeps the trust
+// it recorded for the old command, then skips the changed hook without a word until the user trusts it again in
+// /hooks, so every rule stops until then. Claude Code runs a changed hook as is.
+func warnRetrust(a harness.Adapter, path, was, now string) {
+	if a == defaultAdapter() || was == "" || was == now {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "\npaws: WARNING: the paws hook command in %s changed.\n  was: %s\n  now: %s\n"+
+		"%s skips a changed hook, with no message, until you trust it again, and no paws rule runs until then.\n"+
+		"Start %s, run /hooks and trust the paws hook.\n\n", shortPath(path), was, now, a.Title(), a.Title())
 }
 
 // mirrorInstalled copies the skills paws installed for the other harnesses into this harness's skills folders, the

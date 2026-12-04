@@ -649,12 +649,12 @@ func TestTakenAlreadyHasOneWinner(t *testing.T) {
 		t.Error("a paws folder that can't hold marks must not drop calls")
 	}
 	// A tool call without its own id runs every time, even in one turn: the agent can run the same command again.
+	t.Setenv("PAWS_HOME", t.TempDir())
 	retry := []byte(`{"hook_event_name":"PreToolUse","session_id":"s1","turn_id":"t1","tool_name":"Bash","tool_input":{"command":"git push"}}`)
 	if takenAlready(retry) || takenAlready(retry) {
 		t.Error("a tool call without a tool_use_id must always run")
 	}
 	// Claude Code's Stop names no call: two turns in a row can send the same input, so it always runs.
-	t.Setenv("PAWS_HOME", t.TempDir())
 	stop := []byte(`{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"done"}`)
 	if takenAlready(stop) || takenAlready(stop) {
 		t.Error("a call without an id must always run")

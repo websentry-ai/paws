@@ -11,7 +11,7 @@ const fs = require("fs");
 const https = require("https");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 
 const pkg = require("./package.json");
 const VENDOR = path.join(__dirname, "vendor");
@@ -213,10 +213,27 @@ function elevated() {
 // does after its own npm install. On Windows that update can't run npm itself, so this is the only step that
 // moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
 // as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
-// own hook there is rewritten too.
+// own hook there is rewritten too. npm shows a postinstall's output only when it fails, yet Codex skips a changed hook
+// with no message until the user trusts it again: that warning goes to the console itself as well.
 function finishUpdate(bin) {
   if (process.platform !== "win32" || elevated()) return;
-  execFileSync(bin, ["update", "--finish"], { stdio: "inherit", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
+  const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
+  if (r.error) throw r.error;
+  process.stdout.write(r.stdout || "");
+  process.stderr.write(r.stderr || "");
+  if (!process.stderr.isTTY && /WARNING/.test(r.stderr || "")) toConsole(r.stderr);
+  if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
+}
+
+// toConsole writes text to the Windows console this process runs in, past npm's pipes, if there is one.
+function toConsole(text) {
+  try {
+    const fd = fs.openSync("\\\\.\\CONOUT$", "w");
+    fs.writeSync(fd, text);
+    fs.closeSync(fd);
+  } catch {
+    // No console (a service, a scheduled task): the warning is in npm's log.
+  }
 }
 
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary

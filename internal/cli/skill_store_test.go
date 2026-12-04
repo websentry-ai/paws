@@ -168,7 +168,7 @@ func TestClaudeAddedAfterCodexGetsTheSkills(t *testing.T) {
 	mustRun(t, Add, "writing")
 	mustRun(t, Add, "--project", "testing/tdd")
 	out := mustRun(t, Init)
-	for _, want := range []string{"copied 1 skill(s) paws installed into ~/.claude/skills: humanizer", "copied 1 skill(s) paws installed into .claude/skills: tdd"} {
+	for _, want := range []string{"copied 1 skill(s) paws installed into ~/.claude/skills: humanizer", "copied 1 skill(s) paws installed into " + filepath.FromSlash(".claude/skills") + ": tdd"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init output lacks %q:\n%s", want, out)
 		}

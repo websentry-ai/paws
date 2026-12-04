@@ -3,6 +3,7 @@ package hook
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
 	push := CallOf("Bash", map[string]any{"command": "git push"})
 	blocked := push
 	blocked.Denied = true
-	read := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + md})
+	read := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + filepath.ToSlash(md)})
 	if read.SkillLoad != "git" {
 		t.Fatalf("a sed -n read of git's SKILL.md should load git, got %q", read.SkillLoad)
 	}
@@ -42,7 +43,7 @@ func TestGradingTreatsASKILLmdReadAsTheAnswer(t *testing.T) {
 	}
 	// Graded at Stop after the file was removed: the read still answered the deny.
 	os.Remove(md)
-	if gone := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + md}); gone.SkillLoad != "git" {
+	if gone := CallOf("Bash", map[string]any{"command": "sed -n '1,240p' " + filepath.ToSlash(md)}); gone.SkillLoad != "git" {
 		t.Errorf("a past read of a SKILL.md removed since still loads, got %q", gone.SkillLoad)
 	}
 }
@@ -54,8 +55,8 @@ func TestTurnCallsResolveRelativeReadsFromTheSessionCwd(t *testing.T) {
 	writeLog(t, md, "# git")
 	log := filepath.Join(t.TempDir(), "s.jsonl")
 	writeLog(t, log,
-		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":"`+repo+`","message":{"role":"user","content":"go"}}`,
-		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":"`+repo+`","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
+		`{"type":"user","timestamp":"2026-11-26T10:00:00Z","cwd":`+strconv.Quote(repo)+`,"message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","timestamp":"2026-11-26T10:00:01Z","cwd":`+strconv.Quote(repo)+`,"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat .claude/skills/git/SKILL.md"}}]}}`,
 	)
 	calls, _, err := TurnCalls(log, time.Time{})
 	if err != nil || len(calls) != 1 || calls[0].SkillLoad != "git" {

@@ -37,15 +37,15 @@ func TestReadingSKILLmdIsNeverGated(t *testing.T) {
 		input map[string]any
 	}{
 		"Read tool":          {"Read", map[string]any{"file_path": md}},
-		"cat":                {"Bash", map[string]any{"command": "cat " + md}},
+		"cat":                {"Bash", map[string]any{"command": "cat " + shPath(md)}},
 		"sed -n":             {"Bash", map[string]any{"command": "sed -n '1,240p' '" + md + "'"}},
-		"head":               {"Bash", map[string]any{"command": "head -n 200 " + md}},
-		"/bin/cat":           {"Bash", map[string]any{"command": "/bin/cat " + md}},
-		"tail +1":            {"Bash", map[string]any{"command": "tail -n +1 " + md}},
-		"sed -e":             {"Bash", map[string]any{"command": "sed -n -e '1,240p' " + md}},
-		"bat -p":             {"Bash", map[string]any{"command": "bat -p --paging=never " + md}},
-		"a later range":      {"Bash", map[string]any{"command": "sed -n '241,480p' " + md}},
-		"other skill's file": {"Bash", map[string]any{"command": "cat " + skillMD(t, "other")}},
+		"head":               {"Bash", map[string]any{"command": "head -n 200 " + shPath(md)}},
+		"/bin/cat":           {"Bash", map[string]any{"command": "/bin/cat " + shPath(md)}},
+		"tail +1":            {"Bash", map[string]any{"command": "tail -n +1 " + shPath(md)}},
+		"sed -e":             {"Bash", map[string]any{"command": "sed -n -e '1,240p' " + shPath(md)}},
+		"bat -p":             {"Bash", map[string]any{"command": "bat -p --paging=never " + shPath(md)}},
+		"a later range":      {"Bash", map[string]any{"command": "sed -n '241,480p' " + shPath(md)}},
+		"other skill's file": {"Bash", map[string]any{"command": "cat " + shPath(skillMD(t, "other"))}},
 		"Get-Content":        {"Bash", map[string]any{"command": "Get-Content -Raw '" + md + "'"}}, // Codex on Windows
 		"gc":                 {"Bash", map[string]any{"command": "gc " + md}},
 	} {
@@ -54,24 +54,24 @@ func TestReadingSKILLmdIsNeverGated(t *testing.T) {
 		}
 	}
 	for name, cmd := range map[string]string{
-		"chained":           "cat " + md + " && git push",
-		"redirected":        "cat " + md + " > /tmp/x",
-		"piped":             "cat " + md + " | sh",
+		"chained":           "cat " + shPath(md) + " && git push",
+		"redirected":        "cat " + shPath(md) + " > /tmp/x",
+		"piped":             "cat " + shPath(md) + " | sh",
 		"not SKILL.md":      "cat " + filepath.Join(filepath.Dir(md), "notes.md"),
 		"missing file":      "cat " + filepath.Join(home, "skills", "deployer", "SKILL.md"),
-		"sed script":        "sed -n 'w /tmp/x' " + md,
-		"sed in place":      "sed -n -i '1p' " + md,
-		"awk in place":      "awk -i inplace '{print}' " + md,
-		"sed script file":   "sed -n -f s.sed 1p " + md,
-		"sed expression":    "sed -n --expression='e touch x' 1p " + md,
-		"awk program file":  "awk -f prog.awk " + md,
-		"bat pager":         "bat --pager='sh -c x' " + md,
-		"less log":          "less -o out.txt " + md,
-		"head nothing":      "head -n 0 " + md,
-		"awk past the top":  "awk 'NR>9999' " + md,
-		"bat line range":    "bat -r 9999: " + md,
-		"own cat":           "/tmp/cat " + md,
-		"local cat":         "./cat " + md,
+		"sed script":        "sed -n 'w /tmp/x' " + shPath(md),
+		"sed in place":      "sed -n -i '1p' " + shPath(md),
+		"awk in place":      "awk -i inplace '{print}' " + shPath(md),
+		"sed script file":   "sed -n -f s.sed 1p " + shPath(md),
+		"sed expression":    "sed -n --expression='e touch x' 1p " + shPath(md),
+		"awk program file":  "awk -f prog.awk " + shPath(md),
+		"bat pager":         "bat --pager='sh -c x' " + shPath(md),
+		"less log":          "less -o out.txt " + shPath(md),
+		"head nothing":      "head -n 0 " + shPath(md),
+		"awk past the top":  "awk 'NR>9999' " + shPath(md),
+		"bat line range":    "bat -r 9999: " + shPath(md),
+		"own cat":           "/tmp/cat " + shPath(md),
+		"local cat":         "./cat " + shPath(md),
 		"Get-Content piped": "Get-Content " + md + " | Set-Content out",
 		"Get-Content waits": "Get-Content -Wait " + md,
 	} {
@@ -131,7 +131,7 @@ func TestReadingSKILLmdClearsTheGate(t *testing.T) {
 	}
 	push := map[string]any{"command": "git push"}
 	readInput, _ := json.Marshal(map[string]string{"file_path": md})
-	catInput, _ := json.Marshal(map[string]string{"command": "sed -n '1,240p' " + md})
+	catInput, _ := json.Marshal(map[string]string{"command": "sed -n '1,240p' " + shPath(md)})
 	if out := gateCall(t, "Bash", push, transcript("Read", string(readInput), false)); out != "{}" {
 		t.Errorf("a Read of SKILL.md should clear the gate, got %s", out)
 	}
@@ -141,7 +141,7 @@ func TestReadingSKILLmdClearsTheGate(t *testing.T) {
 	// A read from inside the skill's folder names the file alone; the record's cwd places it.
 	rel := transcript("Bash", `{"command":"cat SKILL.md"}`, false)
 	data, _ := os.ReadFile(rel)
-	os.WriteFile(rel, []byte(strings.ReplaceAll(string(data), `"type":"assistant",`, `"type":"assistant","cwd":"`+filepath.Dir(md)+`",`)), 0o600)
+	os.WriteFile(rel, []byte(strings.ReplaceAll(string(data), `"type":"assistant",`, `"type":"assistant","cwd":`+jsonString(filepath.Dir(md))+`,`)), 0o600)
 	if out := gateCall(t, "Bash", push, rel); out != "{}" {
 		t.Errorf("cat SKILL.md run in the skill's folder should clear the gate, got %s", out)
 	}
@@ -149,7 +149,7 @@ func TestReadingSKILLmdClearsTheGate(t *testing.T) {
 		t.Errorf("a failed read loads nothing, got %s", out)
 	}
 	// A read of the whole file stops counting once the file is deleted, as it would once the file changed.
-	done := transcript("Bash", `{"command":"cat `+md+`"}`, false)
+	done := transcript("Bash", `{"command":"cat `+shPath(md)+`"}`, false)
 	if out := gateCall(t, "Bash", push, done); out != "{}" {
 		t.Errorf("a whole read of the SKILL.md counts, got %s", out)
 	}
@@ -202,7 +202,7 @@ func TestSKILLmdReadLogsASkillAction(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	md := skillMD(t, "deployer")
 	runGate(t, map[string]any{"hook_event_name": "PostToolUse", "cwd": t.TempDir(), "session_id": "s",
-		"tool_name": "Bash", "tool_input": map[string]any{"command": "cat " + md}})
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "cat " + shPath(md)}})
 	n := 0
 	for _, rec := range auditLines(t, home) {
 		if rec["event"] == "action" {
@@ -261,17 +261,17 @@ func TestSKILLmdReadsLoadWhenTheyCoverTheFile(t *testing.T) {
 		calls  []map[string]any
 		loaded bool
 	}{
-		"1,240p then 241,480p":    {[]map[string]any{bash("sed -n '1,240p' " + md), bash("sed -n '241,480p' " + md)}, true},
-		"the chunks out of order": {[]map[string]any{bash("sed -n '241,480p' " + md), bash("sed -n '1,240p' " + md)}, true},
-		"1,240p alone":            {[]map[string]any{bash("sed -n '1,240p' " + md)}, false},
-		"head -n 5":               {[]map[string]any{bash("head -n 5 " + md)}, false},
-		"a gap between chunks":    {[]map[string]any{bash("sed -n '1,100p' " + md), bash("sed -n '102,300p' " + md)}, false},
-		"head, then tail +201":    {[]map[string]any{bash("head -n 200 " + md), bash("tail -n +201 " + md)}, true},
-		"full cat":                {[]map[string]any{bash("cat " + md)}, true},
+		"1,240p then 241,480p":    {[]map[string]any{bash("sed -n '1,240p' " + shPath(md)), bash("sed -n '241,480p' " + shPath(md))}, true},
+		"the chunks out of order": {[]map[string]any{bash("sed -n '241,480p' " + shPath(md)), bash("sed -n '1,240p' " + shPath(md))}, true},
+		"1,240p alone":            {[]map[string]any{bash("sed -n '1,240p' " + shPath(md))}, false},
+		"head -n 5":               {[]map[string]any{bash("head -n 5 " + shPath(md))}, false},
+		"a gap between chunks":    {[]map[string]any{bash("sed -n '1,100p' " + shPath(md)), bash("sed -n '102,300p' " + shPath(md))}, false},
+		"head, then tail +201":    {[]map[string]any{bash("head -n 200 " + shPath(md)), bash("tail -n +201 " + shPath(md))}, true},
+		"full cat":                {[]map[string]any{bash("cat " + shPath(md))}, true},
 		"Read in two parts":       {[]map[string]any{{"file_path": md, "limit": 150}, {"file_path": md, "offset": 151, "limit": 150}}, true},
 		"Read of a part":          {[]map[string]any{{"file_path": md, "offset": 100}}, false},
 		"Read of the whole file":  {[]map[string]any{{"file_path": md}}, true},
-		"awk NR<1 prints nothing": {[]map[string]any{bash("awk 'NR<1' " + md)}, false},
+		"awk NR<1 prints nothing": {[]map[string]any{bash("awk 'NR<1' " + shPath(md))}, false},
 	} {
 		out := gateCall(t, "Bash", push, reads(c.calls...))
 		if loaded := out == "{}"; loaded != c.loaded {
@@ -285,7 +285,7 @@ func TestASKILLmdReadBeforeTheFileChangedDoesntCount(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	writeRule(t, filepath.Join(home, "push.md"), "name: push\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: git push\naction:\n  type: require-skill\n  skill: deployer\n")
 	md := skillMD(t, "deployer")
-	in, _ := json.Marshal(map[string]string{"command": "cat " + md})
+	in, _ := json.Marshal(map[string]string{"command": "cat " + shPath(md)})
 	log := func(at time.Time) string {
 		p := filepath.Join(t.TempDir(), "s.jsonl")
 		ts := at.UTC().Format(time.RFC3339Nano)
@@ -345,29 +345,29 @@ func TestACutReadCoversOnlyWhatTheAgentSaw(t *testing.T) {
 		return p
 	}
 	push := map[string]any{"command": "git push"}
-	if out := gateCall(t, "Bash", push, log([2]string{"cat " + md, preview})); !strings.Contains(out, `"deny"`) {
+	if out := gateCall(t, "Bash", push, log([2]string{"cat " + shPath(md), preview})); !strings.Contains(out, `"deny"`) {
 		t.Errorf("a cat shown as a 40-line preview doesn't load a 1000-line skill, got %s", out)
 	}
-	rest := [2]string{"sed -n '41,1000p' " + md, "rule line 41 ..."}
-	if out := gateCall(t, "Bash", push, log([2]string{"cat " + md, preview}, rest)); out != "{}" {
+	rest := [2]string{"sed -n '41,1000p' " + shPath(md), "rule line 41 ..."}
+	if out := gateCall(t, "Bash", push, log([2]string{"cat " + shPath(md), preview}, rest)); out != "{}" {
 		t.Errorf("the preview's 40 lines and lines 41-1000 cover it, got %s", out)
 	}
 	// tail -n 1000 of the 1000 lines starts at line 1: its preview covers lines 1-40 as cat's does.
-	if out := gateCall(t, "Bash", push, log([2]string{"tail -n 1000 " + md, preview}, rest)); out != "{}" {
+	if out := gateCall(t, "Bash", push, log([2]string{"tail -n 1000 " + shPath(md), preview}, rest)); out != "{}" {
 		t.Errorf("a cut tail -n 1000 shows lines 1-40; with 41-1000 that covers it, got %s", out)
 	}
 	claudeCut := "rule line 1\nrule line 2\n... [996 lines truncated] ...\nrule line 999\nrule line 1000\n"
-	if out := gateCall(t, "Bash", push, log([2]string{"cat " + md, claudeCut})); !strings.Contains(out, `"deny"`) {
+	if out := gateCall(t, "Bash", push, log([2]string{"cat " + shPath(md), claudeCut})); !strings.Contains(out, `"deny"`) {
 		t.Errorf("an output Claude Code cut with [N lines truncated] covers only its first lines, got %s", out)
 	}
 	// A skill line that only mentions a cut, in a sentence, is not one.
 	os.WriteFile(md, []byte("Codex can print ... 12 lines truncated ... when output is long.\n"), 0o644)
-	if out := gateCall(t, "Bash", push, log([2]string{"cat " + md, "Codex can print ... 12 lines truncated ... when output is long.\n"})); out != "{}" {
+	if out := gateCall(t, "Bash", push, log([2]string{"cat " + shPath(md), "Codex can print ... 12 lines truncated ... when output is long.\n"})); out != "{}" {
 		t.Errorf("a full read of a skill that mentions a cut loads it, got %s", out)
 	}
 	os.WriteFile(md, []byte(body.String()), 0o644)
 	codexCut := "rule line 1\nrule line 2\n…48211 tokens truncated…\nrule line 1000\n"
-	if out := gateCall(t, "Bash", push, log([2]string{"cat " + md, codexCut})); !strings.Contains(out, `"deny"`) {
+	if out := gateCall(t, "Bash", push, log([2]string{"cat " + shPath(md), codexCut})); !strings.Contains(out, `"deny"`) {
 		t.Errorf("an output cut in the middle covers only its first lines, got %s", out)
 	}
 }
@@ -407,17 +407,17 @@ func TestCommandRunningReadsOfSKILLmdAreGated(t *testing.T) {
 		return strings.Contains(gateCall(t, "Bash", map[string]any{"command": cmd}, ""), `"deny"`)
 	}
 	for _, cmd := range []string{
-		"sed -n '1,5p;e touch x' " + md, "sed -n '1e id' " + md, "sed -n 'w out' " + md, "sed -n 'W out' " + md,
-		"sed -n 's/a/id/e' " + md, "sed -n -f s.sed " + md, "sed -n -e 1p -e 'w out' " + md,
-		`awk '{system("id")}' ` + md, `awk '{print | "sh"}' ` + md, `awk '{print > "out"}' ` + md, `awk 'BEGIN{system("id")}' ` + md,
-		"LESSOPEN='|id %s' less " + md, "less " + md, "more " + md, "bat --pager=sh " + md, "bat --pager sh " + md,
-		"cat " + md + " > out", "cat " + md + " 2>/dev/null", "FOO=1 cat " + md, "PAGER=sh bat " + md,
+		"sed -n '1,5p;e touch x' " + shPath(md), "sed -n '1e id' " + shPath(md), "sed -n 'w out' " + shPath(md), "sed -n 'W out' " + shPath(md),
+		"sed -n 's/a/id/e' " + shPath(md), "sed -n -f s.sed " + shPath(md), "sed -n -e 1p -e 'w out' " + shPath(md),
+		`awk '{system("id")}' ` + shPath(md), `awk '{print | "sh"}' ` + shPath(md), `awk '{print > "out"}' ` + shPath(md), `awk 'BEGIN{system("id")}' ` + shPath(md),
+		"LESSOPEN='|id %s' less " + shPath(md), "less " + shPath(md), "more " + shPath(md), "bat --pager=sh " + shPath(md), "bat --pager sh " + shPath(md),
+		"cat " + shPath(md) + " > out", "cat " + shPath(md) + " 2>/dev/null", "FOO=1 cat " + shPath(md), "PAGER=sh bat " + shPath(md),
 	} {
 		if !gated(cmd) {
 			t.Errorf("not a plain read, so it is gated: %s", cmd)
 		}
 	}
-	for _, cmd := range []string{"sed -n '1,240p' " + md, "sed -n '10,$p' " + md, "awk 'NR<=200' " + md, "bat -p " + md, "cat " + md} {
+	for _, cmd := range []string{"sed -n '1,240p' " + shPath(md), "sed -n '10,$p' " + shPath(md), "awk 'NR<=200' " + shPath(md), "bat -p " + shPath(md), "cat " + shPath(md)} {
 		if gated(cmd) {
 			t.Errorf("a plain read passes: %s", cmd)
 		}
@@ -433,11 +433,11 @@ func TestReadingSeveralSKILLmdFilesLoadsEach(t *testing.T) {
 	md, other := skillMD(t, "deployer"), skillMD(t, "other")
 	notes := filepath.Join(t.TempDir(), "notes.txt")
 	writeFile(t, notes, "x\n")
-	read := "cat " + other + " " + md
+	read := "cat " + shPath(other) + " " + shPath(md)
 	if out := gateCall(t, "Bash", map[string]any{"command": read}, ""); out != "{}" {
 		t.Errorf("a read of two SKILL.md files is never gated, got %s", out)
 	}
-	if out := gateCall(t, "Bash", map[string]any{"command": "cat " + md + " " + notes}, ""); !strings.Contains(out, `"deny"`) {
+	if out := gateCall(t, "Bash", map[string]any{"command": "cat " + shPath(md) + " " + shPath(notes)}, ""); !strings.Contains(out, `"deny"`) {
 		t.Errorf("a read that also prints another file is a command the cat rule gates, got %s", out)
 	}
 	transcript := func(output string) string {
@@ -464,12 +464,12 @@ func TestVerboseHeadOrTailIsNoSKILLmdRead(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())
 	writeRule(t, filepath.Join(home, "catch-all.md"), "name: catch-all\nevent: pre-tool\naction:\n  type: require-skill\n  skill: deployer\n")
 	md := skillMD(t, "deployer")
-	for _, cmd := range []string{"head -v -n 300 " + md, "tail -v -n +1 " + md} {
+	for _, cmd := range []string{"head -v -n 300 " + shPath(md), "tail -v -n +1 " + shPath(md)} {
 		if !strings.Contains(gateCall(t, "Bash", map[string]any{"command": cmd}, ""), `"deny"`) {
 			t.Errorf("%s: not a plain read", cmd)
 		}
 	}
-	if strings.Contains(gateCall(t, "Bash", map[string]any{"command": "head -q -n 300 " + md}, ""), `"deny"`) {
+	if strings.Contains(gateCall(t, "Bash", map[string]any{"command": "head -q -n 300 " + shPath(md)}, ""), `"deny"`) {
 		t.Error("head -q prints no header: a plain read")
 	}
 }

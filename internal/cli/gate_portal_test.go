@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,10 @@ func TestPostToolUseWritesNormalizedActions(t *testing.T) {
 	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
 	userHome := os.Getenv("HOME")
 	long := "echo " + strings.Repeat("x", 6000)
+	system := "/etc/hosts" // a file outside the repo, by its absolute path
+	if runtime.GOOS == "windows" {
+		system = `C:\Windows\System32\drivers\etc\hosts`
+	}
 
 	cases := []struct {
 		tool       string
@@ -99,7 +104,7 @@ func TestPostToolUseWritesNormalizedActions(t *testing.T) {
 		{tool: "Read", input: map[string]any{"file_path": filepath.Join(repo, "src", "app", "main.go")}, action: "read src/**", file: "src/app/main.go"},
 		{tool: "Edit", input: map[string]any{"file_path": filepath.Join(repo, "README.md"), "old_string": "SECRET-OLD", "new_string": "SECRET-NEW"}, action: "edit README.md", file: "README.md", mustNotSee: "SECRET-"},
 		{tool: "Write", input: map[string]any{"file_path": "migrations/0002_users.sql", "content": "SECRET-CONTENT"}, action: "edit migrations/**", file: "migrations/0002_users.sql", mustNotSee: "SECRET-CONTENT"},
-		{tool: "Read", input: map[string]any{"file_path": "/etc/hosts"}, action: "read", mustNotSee: "/etc/hosts"},
+		{tool: "Read", input: map[string]any{"file_path": system}, action: "read", mustNotSee: system},
 		{tool: "Edit", input: map[string]any{"file_path": filepath.Join(userHome, ".zshrc")}, action: "edit", mustNotSee: ".zshrc"},
 		{tool: "Read", input: map[string]any{"file_path": "../outside.txt"}, action: "read", mustNotSee: "outside"},
 		// MCP: server and verb, never the tool input.

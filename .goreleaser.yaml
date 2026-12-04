@@ -88,6 +88,21 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# Signs checksums.txt with Sigstore keyless signing: cosign gets a short-lived certificate for the
+# release job's GitHub OIDC identity, and the signature lands in the public Rekor log. The bundle
+# (checksums.txt.sigstore.json) ships with the release; install.sh checks it when cosign is
+# installed, and docs/releases.md shows how to check it by hand. The release job installs cosign;
+# smoke.py skips this step, since its snapshot build runs without an OIDC token.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - --yes
+
 changelog:
   use: github
   sort: asc

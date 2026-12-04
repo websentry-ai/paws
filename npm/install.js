@@ -133,7 +133,8 @@ function newer(a, b) {
 // refreshHookCopy upgrades the copy `paws init` made for the hook (<paws home>/bin), if there is one,
 // so `npm i -g unbound-paws@latest` is the whole upgrade. Every repo's hook runs that one copy, so it
 // is only replaced by a newer release (or when it no longer runs), never by an older pinned or npx'd
-// one, and a local build (`paws dev`) is left alone. Same rename-into-place as init.
+// one, and a local build (`paws dev`) is left alone. Same rename-into-place as init. It reports false
+// when it left an older copy for a later run (root, an elevated shell).
 function refreshHookCopy(bin) {
   const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
   const copy = path.join(home, "bin", EXE);
@@ -142,23 +143,23 @@ function refreshHookCopy(bin) {
   // shell (`sudo npm i -g` would run or write through a binary and folder the user controls), never
   // through a symlink. Windows has no uid: npm's global folder and the copy are both in the user's
   // profile, as with `paws init`.
-  if (!windows && process.getuid() === 0) return;
+  if (!windows && process.getuid() === 0) return false;
   const dir = path.dirname(copy);
   let st, dst;
   try {
     st = fs.lstatSync(copy);
     dst = fs.lstatSync(dir);
   } catch {
-    return; // no copy yet
+    return true; // no copy yet
   }
-  if (!st.isFile() || !dst.isDirectory()) return;
+  if (!st.isFile() || !dst.isDirectory()) return true;
   if (windows && elevated()) {
     console.warn(`unbound-paws: left the paws hook binary at ${copy} alone in an elevated shell; run \`npm i -g unbound-paws@latest\` again in a normal one`);
-    return;
+    return false;
   }
   if (!windows) {
     const uid = process.getuid();
-    if (st.uid !== uid || dst.uid !== uid || (dst.mode & 0o022) !== 0) return;
+    if (st.uid !== uid || dst.uid !== uid || (dst.mode & 0o022) !== 0) return true;
   }
   let current = null;
   try {
@@ -169,7 +170,7 @@ function refreshHookCopy(bin) {
   if (current !== null) {
     const m = /^paws (\d+\.\d+\.\d+(-\S+)?)$/.exec(current.trim());
     // A source build (0.2.0-dev, dev) is someone's own; leave it.
-    if (!m || /dev/.test(m[1]) || !newer(pkg.version, m[1])) return;
+    if (!m || /dev/.test(m[1]) || !newer(pkg.version, m[1])) return true;
   }
   // Windows can't replace a running .exe but can rename it: the old one moves aside (a hook mid-run
   // keeps using it), after the previous leftover is cleared, as `paws init` does. A leftover that
@@ -197,6 +198,7 @@ function refreshHookCopy(bin) {
     fs.renameSync(staged, copy);
   }
   console.error(`updated the paws hook binary at ${copy}`); // stderr: bin/paws.js may run this before a command's output
+  return true;
 }
 
 // elevated reports whether this Windows process runs elevated (high integrity), as `Run as
@@ -222,8 +224,12 @@ function useNativeLauncher(bin) {
   fs.renameSync(staged, launcher);
 }
 
+// SET_UP marks an install setUp finished: until it is there, bin/paws.js runs setUp again.
+const SET_UP = path.join(VENDOR, ".set-up");
+
 // setUp does what installing the package does once its binary is in place: the native launcher, and the hook
-// copy refreshed. Neither step fails the install or the command.
+// copy refreshed. Neither step fails the install or the command. Once the hook copy is current (or there is none),
+// it marks the install set up; an elevated shell or an error leaves that for the next run.
 function setUp(bin) {
   try {
     useNativeLauncher(bin);
@@ -232,13 +238,13 @@ function setUp(bin) {
     console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
   }
   try {
-    refreshHookCopy(bin);
+    if (refreshHookCopy(bin)) fs.writeFileSync(SET_UP, "");
   } catch (err) {
     console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
   }
 }
 
-module.exports = { ensureBinary, setUp, BINARY };
+module.exports = { ensureBinary, setUp, BINARY, SET_UP };
 
 if (require.main === module) {
   ensureBinary().then(

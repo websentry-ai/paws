@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -43,8 +44,9 @@ var TrustedRootOverride string
 var testSigningIdentity string
 
 // requireSignatures says whether a catalog skill with no valid signature is refused. It is off while the catalog's
-// existing versions get signed: until then paws refuses only a signature that verifies but doesn't vouch for these
-// files. A later release turns it on. PAWS_REQUIRE_SIGNED_SKILLS=1 turns it on early; nothing turns it off.
+// existing versions get signed: until then paws refuses a signature that verifies but doesn't vouch for these files,
+// and unsigned files in place of a copy that was signed (installSkill). A later release turns it on.
+// PAWS_REQUIRE_SIGNED_SKILLS=1 turns it on early; nothing turns it off.
 var requireSignatures = false
 
 const (
@@ -81,6 +83,15 @@ type manifestFile struct {
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 	Exec   bool   `json:"exec"`
+}
+
+// vouched holds the content hashes a signature vouched for in this run, so an install of those files marks its copy
+// signed (installSkill).
+var vouched sync.Map
+
+func vouchedFor(hash string) bool {
+	_, ok := vouched.Load(hash)
+	return ok
 }
 
 func signaturesRequired() bool {
@@ -123,6 +134,7 @@ func VerifySkill(name, hash string, fsys fs.FS, sigs []Signature) error {
 			refused = why
 		default:
 			if why = checkManifest(data, name, hash, fsys); why == "" {
+				vouched.Store(hash, true)
 				return nil
 			}
 			refused = why

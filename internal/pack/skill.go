@@ -32,6 +32,9 @@ type marker struct {
 	// Installed is the hash of what paws wrote (after placeholders). A directory whose content
 	// no longer matches was edited by the user and is left alone.
 	Installed string `json:"installed"`
+	// Signed: a catalog signature vouched for these files (signature.go). paws then never replaces the copy with
+	// files no signature vouches for, even before signatures are required.
+	Signed bool `json:"signed,omitempty"`
 }
 
 // Fetch checks out repo (a host path, validated by the catalog) at ref (a commit SHA) into
@@ -155,8 +158,16 @@ func installSkill(src fs.FS, skillsDir, name string, m marker) (installed bool, 
 	if !catalog.ValidSkillName(name) {
 		return false, fmt.Errorf("invalid skill name %q", name)
 	}
-	if dest := filepath.Join(skillsDir, name); exists(dest) && !replaceable(dest) {
+	dest := filepath.Join(skillsDir, name)
+	if exists(dest) && !replaceable(dest) {
 		return false, nil
+	}
+	if !m.Signed {
+		h, err := HashSkill(src)
+		m.Signed = err == nil && vouchedFor(h)
+	}
+	if !m.Signed && exists(dest) && readMarker(dest).Signed {
+		return false, &SignatureError{Skill: name, Reason: "the installed copy was signed and these files aren't; keeping it"}
 	}
 	if err := writeSkill(src, skillsDir, name, m); err != nil {
 		return false, err
@@ -293,7 +304,7 @@ func MirrorSkill(from, to, name string) (installed bool, err error) {
 	if json.Unmarshal(data, &m) != nil {
 		return false, nil
 	}
-	return installSkill(os.DirFS(src), to, name, marker{Skill: m.Skill, Source: m.Source, Hash: m.Hash})
+	return installSkill(os.DirFS(src), to, name, marker{Skill: m.Skill, Source: m.Source, Hash: m.Hash, Signed: m.Signed})
 }
 
 // removeSkill removes a skill paws installed from the target's skills folder and its mirrors; removed is whether any
@@ -449,7 +460,9 @@ func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string)
 		if !replaceable(dest) {
 			return nil, BundledKept, nil
 		}
-		if m := readMarker(dest); m.Source == source && m.Hash == want {
+		// A copy installed before signatures were required is checked once now: it is fetched again with its
+		// signature.
+		if m := readMarker(dest); m.Source == source && m.Hash == want && (m.Signed || !signaturesRequired()) {
 			return nil, BundledCurrent, nil
 		}
 	}

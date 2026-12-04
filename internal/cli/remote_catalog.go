@@ -153,7 +153,9 @@ func skillFilesFrom(api string) func(ctx context.Context, hash string) (fs.FS, [
 			Files      []remoteFile     `json:"files"`
 			Signatures []pack.Signature `json:"signatures"`
 		}
-		if err := fetchCatalog(ctx, api+"/paws/v1/skill-files/"+url.PathEscape(hash), maxSkillFiles, &got); err != nil {
+		// ?signatures=1: answers cached before the backend signed anything (for a year, with no signatures) live
+		// under the bare URL; this one never matches them. The backend ignores the parameter.
+		if err := fetchCatalog(ctx, api+"/paws/v1/skill-files/"+url.PathEscape(hash)+"?signatures=1", maxSkillFiles, &got); err != nil {
 			return nil, nil, err
 		}
 		m := fstest.MapFS{}

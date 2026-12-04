@@ -88,7 +88,9 @@ refusing to install tidy: its signature is for tidy sha256:539b…, not tidy sha
 
 A bundle that verifies but names another signer, or covers other files, is refused always. A bundle that doesn't verify
 at all (a forgery, or a key this build's trusted root lacks) counts as no signature: allowed until signatures are
-required, then refused.
+required, then refused. A copy installed with a valid signature is marked so (`signed` in `.paws-skill.json`), and paws
+never replaces it with files no signature vouches for, before the cutover too: a server that strips the signature of an
+update can't swap a signed skill out.
 
 **Trusted root updates.** Each release refreshes the built-in trusted root ([releases.md](releases.md)). If Sigstore
 rotates a key before a paws release carries it, put the new trusted root at `$PAWS_HOME/sigstore-trusted-root.json`
@@ -100,15 +102,15 @@ Each step is safe on its own; nothing changes for laptops until step 3.
 
 1. paws-backend: the signatures table, the endpoints and the signing workflow. Deploy. The workflow signs every version
    it can from the next run on; its job summary lists what it skipped and which of those laptops install (`in use`).
-2. paws CLI: the check. Until a release requires signatures, an unsigned skill installs as before, and paws refuses only
-   a bundle that verifies but doesn't vouch for the files.
+2. paws CLI: the check. Until a release requires signatures, an unsigned skill installs as before. paws refuses a
+   bundle that verifies but doesn't vouch for the files, and unsigned files in place of a copy that was signed.
 3. When no in-use version is unsigned, turn on `PAWS_SIGNED_CATALOG_ONLY` in paws-backend's prod values, then release a
    CLI with `requireSignatures = true`. From then on paws refuses unsigned files. `PAWS_REQUIRE_SIGNED_SKILLS=1` turns
-   that on early, for one laptop or a test run. Nothing turns it off. A copy installed before the cutover is not
-   downloaded again while its hash stays the same, so that release should also check each installed copy once.
+   that on early, for one laptop or a test run. Nothing turns it off. A copy installed before then, not marked signed,
+   is downloaded again with its signature and checked once.
 
-During the rollout a server can still strip signatures, and CLIs from before step 2 never check. Signing protects
-laptops once they run a CLI from step 3. No AWS resource, secret or GitHub setting is needed at any step.
+During the rollout a server can still strip the signature of a skill a laptop never installed signed, and CLIs from
+before step 2 never check. Signing fully protects laptops once they run a CLI from step 3. No AWS resource, secret or GitHub setting is needed at any step.
 
 ## What is still trusted
 

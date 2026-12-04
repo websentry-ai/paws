@@ -32,6 +32,9 @@ type vector struct {
 
 func loadVector(t *testing.T) (vector, fstest.MapFS) {
 	t.Helper()
+	forgetVouched := func() { vouched.Range(func(k, _ any) bool { vouched.Delete(k); return true }) }
+	forgetVouched() // what earlier tests verified in this process
+	t.Cleanup(forgetVouched)
 	data, err := os.ReadFile(filepath.Join("testdata", "signed_skill.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -246,5 +249,78 @@ func TestFetchSkillByHashRefusesABundleForOtherFiles(t *testing.T) {
 	// The right name installs.
 	if f, _, err := FetchSkillByHash(context.Background(), dir, "tidy", "catalog:tidy", v.ContentHash); err != nil || f == nil {
 		t.Fatalf("tidy: %v", err)
+	}
+}
+
+// serveFiles makes the backend answer every hash with fsys and sigs.
+func serveFiles(t *testing.T, fsys fs.FS, sigs []Signature) {
+	t.Helper()
+	orig := SkillFiles
+	t.Cleanup(func() { SkillFiles = orig })
+	SkillFiles = func(context.Context, string) (fs.FS, []Signature, error) { return fsys, sigs, nil }
+}
+
+func install(t *testing.T, dir, name, hash string) error {
+	t.Helper()
+	f, _, err := FetchSkillByHash(context.Background(), dir, name, "catalog:"+name, hash)
+	if err != nil || f == nil {
+		return err
+	}
+	_, err = f.Install()
+	return err
+}
+
+// Before signatures are required, a copy a signature vouched for is still never replaced by unsigned files: a server
+// that strips the signature of an update can't swap a signed skill out.
+func TestASignedCopyIsNeverReplacedByUnsignedFiles(t *testing.T) {
+	v, fsys := loadVector(t)
+	acceptBranch(t, v)
+	dir := t.TempDir()
+	serveFiles(t, fsys, []Signature{v.sig()})
+	if err := install(t, dir, "tidy", v.ContentHash); err != nil {
+		t.Fatal(err)
+	}
+	if !readMarker(filepath.Join(dir, "tidy")).Signed {
+		t.Fatal("the copy is marked signed")
+	}
+	other := fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: tidy\n---\nUnsigned update.\n"), Mode: 0o644}}
+	h, _ := HashSkill(other)
+	serveFiles(t, other, nil)
+	wantRefused(t, install(t, dir, "tidy", h), "the installed copy was signed and these files aren't; keeping it")
+	if data, _ := os.ReadFile(filepath.Join(dir, "tidy", "SKILL.md")); strings.Contains(string(data), "Unsigned update") {
+		t.Error("the signed copy was replaced")
+	}
+	// A mirror for another harness keeps the mark.
+	mirror := t.TempDir()
+	if ok, err := MirrorSkill(dir, mirror, "tidy"); err != nil || !ok || !readMarker(filepath.Join(mirror, "tidy")).Signed {
+		t.Errorf("mirror: ok %v, err %v, marker %+v", ok, err, readMarker(filepath.Join(mirror, "tidy")))
+	}
+}
+
+// Once signatures are required, a copy installed before (unsigned, same hash) is fetched again and checked once,
+// instead of being taken as current.
+func TestACopyFromBeforeEnforcementIsCheckedOnce(t *testing.T) {
+	v, fsys := loadVector(t)
+	acceptBranch(t, v)
+	dir := t.TempDir()
+	serveFiles(t, fsys, nil)
+	if err := install(t, dir, "tidy", v.ContentHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, outcome, _ := FetchSkillByHash(context.Background(), dir, "tidy", "catalog:tidy", v.ContentHash); outcome != BundledCurrent {
+		t.Fatalf("rollout: outcome %q, want current", outcome)
+	}
+	requireSigned(t)
+	_, _, err := FetchSkillByHash(context.Background(), dir, "tidy", "catalog:tidy", v.ContentHash)
+	wantRefused(t, err, "not signed")
+	serveFiles(t, fsys, []Signature{v.sig()})
+	if err := install(t, dir, "tidy", v.ContentHash); err != nil {
+		t.Fatal(err)
+	}
+	if !readMarker(filepath.Join(dir, "tidy")).Signed {
+		t.Fatal("checked once, the copy is marked signed")
+	}
+	if _, outcome, _ := FetchSkillByHash(context.Background(), dir, "tidy", "catalog:tidy", v.ContentHash); outcome != BundledCurrent {
+		t.Errorf("then current: outcome %q", outcome)
 	}
 }

@@ -10,16 +10,24 @@ import (
 	"time"
 )
 
-// paws ui's file opens with the http handler LaunchServices names, read from the user's plist with plutil; without
-// one, browserFor is nil and the file opens as before.
+// paws ui's file opens with the http handler LaunchServices names, read from the user's plist with plutil; with
+// none recorded, macOS's default browser is Safari.
 func TestBrowserForReadsLaunchServices(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if cmd := browserFor("/tmp/paws-ui-1.html"); cmd != nil {
-		t.Errorf("no LaunchServices plist, yet %v", cmd.Args)
+	if cmd := browserFor("/tmp/paws-ui-1.html"); !slices.Equal(cmd.Args, []string{"open", "-b", "com.apple.Safari", "/tmp/paws-ui-1.html"}) {
+		t.Errorf("no LaunchServices plist: %v, want Safari", cmd.Args)
 	}
 	dir := filepath.Join(home, "Library", "Preferences", "com.apple.LaunchServices")
 	os.MkdirAll(dir, 0o755)
+	// An editor took .html, and no http handler was ever picked: still Safari, not the editor.
+	os.WriteFile(filepath.Join(dir, "com.apple.launchservices.secure.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>LSHandlers</key><array>
+<dict><key>LSHandlerContentType</key><string>public.html</string><key>LSHandlerRoleAll</key><string>com.microsoft.vscode</string></dict>
+</array></dict></plist>`), 0o644)
+	if cmd := browserFor("/tmp/paws-ui-1.html"); !slices.Equal(cmd.Args, []string{"open", "-b", "com.apple.Safari", "/tmp/paws-ui-1.html"}) {
+		t.Errorf("no http handler: %v, want Safari", cmd.Args)
+	}
 	os.WriteFile(filepath.Join(dir, "com.apple.launchservices.secure.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>LSHandlers</key><array>

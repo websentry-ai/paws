@@ -212,10 +212,11 @@ function elevated() {
 // finishUpdate rewrites the registered paws hooks the way this version writes them, as `unbound-paws update`
 // does after its own npm install. On Windows that update can't run npm itself, so this is the only step that
 // moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
-// as with the hook binary.
+// as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
+// own hook there is rewritten too.
 function finishUpdate(bin) {
   if (process.platform !== "win32" || elevated()) return;
-  execFileSync(bin, ["update", "--finish"], { stdio: "inherit", timeout: 60000 });
+  execFileSync(bin, ["update", "--finish"], { stdio: "inherit", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
 }
 
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary

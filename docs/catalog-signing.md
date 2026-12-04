@@ -87,24 +87,24 @@ then carry both signatures, and a CLI that knows either key accepts them. Drop t
 
 ## Rollout
 
-Each step is safe on its own; nothing changes for laptops until step 5.
+Each step is safe on its own; nothing changes for laptops until step 4.
 
-1. paws-backend: signatures table and endpoints. Deploy. `SIGNING_KEYS` is empty, so the upload endpoint answers 503
-   and the daily job works as before.
+1. paws-backend: the signatures table, its endpoints and the signing workflow. Deploy. `SIGNING_KEYS` is empty, so the
+   upload endpoint answers 503 and the daily job works as before; the workflow is a no-op until its environment has
+   secrets.
 2. paws CLI: the check. With no built-in key, every signature is by an unknown key, and unsigned files install as
    before. From the first release that trusts a key, paws refuses a signature by it that doesn't check out, and a
    failed signature read (other than an older backend's 404).
-3. paws-backend: the signing workflow. A no-op until its environment has secrets.
-4. AWS and GitHub setup (below).
-5. Put the key's public PEM in `SIGNING_KEYS` (paws-backend) and `signingKeys` (paws). Deploy and release. The workflow
+3. AWS and GitHub setup (below).
+4. Put the key's public PEM in `SIGNING_KEYS` (paws-backend) and `signingKeys` (paws). Deploy and release. The workflow
    signs everything it can; its job summary lists what it skipped and which of those laptops install (`in use`).
-6. When no in-use version is unsigned, release a CLI with `requireSignatures = true`. From then on paws refuses
+5. When no in-use version is unsigned, release a CLI with `requireSignatures = true`. From then on paws refuses
    unsigned files. `PAWS_REQUIRE_SIGNED_SKILLS=1` turns that on early, for one laptop or a test run. Nothing turns it off.
    A copy installed before the cutover is not downloaded again while its hash stays the same, so that release should
    also check each installed copy once against the signatures.
 
 During the rollout a server can still strip signatures, and CLIs from before step 2 never check. Signing protects
-laptops once they run a CLI from step 6.
+laptops once they run a CLI from step 5.
 
 ## Setup (AWS account 228304386839, us-west-2)
 

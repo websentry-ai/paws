@@ -48,7 +48,7 @@ It names the skill, so one skill's signed files can't be installed as another. I
 which the content hash leaves out. `source` records where the signer read the files.
 
 **The signer.** `scripts/sign_catalog.py` in paws-backend, run by `.github/workflows/sign-catalog.yml` daily at 05:15
-UTC (after the daily job adds versions) and by hand after a catalog push. It asks the backend which versions its key
+UTC (after the daily job adds versions) and by hand after a staged catalog push. It asks the backend which versions its key
 has not signed, and trusts nothing else the backend says. For each version:
 
 1. The repo and folder come from `scripts/catalog_sources.json`, which changes only through a reviewed pull request.
@@ -66,8 +66,9 @@ has not signed, and trusts nothing else the backend says. For each version:
 `GET /paws/v1/skill-signatures/<content_hash>`. Once it trusts a key, the daily job moves the catalog only to signed
 versions, so a new install never gets files the CLI would refuse: to the newest commit when it is signed, else to the
 folder's state one commit before it when that is signed, so a revert upstream is never skipped over. A new upstream
-commit reaches the catalog a day later than before. A catalog push
-publishes unsigned versions, and its result lists them: run the workflow after it.
+commit reaches the catalog a day later than before. A catalog push with new files goes in three
+steps: `catalog_push --stage` stores the files and publishes nothing, the workflow signs them, and the push publishes
+them. A push that skips the stage lists its unsigned skills in its result.
 
 **The CLI.** `internal/pack/signature.go`. After a download hashes to its pin, paws fetches the signatures and keeps
 the ones by keys built into the binary (`signingKeys`; a key's id is the first 16 hex digits of the sha256 of its DER

@@ -18,11 +18,6 @@ const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+
 	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
-// gitBlock is where a PowerShell block starts a command: the block of an if, foreach, while, switch, else, try,
-// catch, finally or do that itself starts a command or follows a } (if ($x) { git push }). It is matched against
-// unquoted (below), so `echo "a; try { git push }"` doesn't trip it.
-const gitBlock = `(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|catch(\s*\[[^\]\n]*\](\s*,)?)*|finally|do)\s*\{\s*`
-
 const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
@@ -35,19 +30,41 @@ const gitEnd = `($|[^\w-])`
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
 var (
-	gitCommitRe      = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe        = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
-	gitCommitBlockRe = regexp.MustCompile(gitBlock + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushBlockRe   = regexp.MustCompile(gitBlock + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushRe   = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
 )
 
-// gitRuns reports whether line runs the git subcommand that re (from gitStart) or blockRe (from gitBlock) finds.
-func gitRuns(line string, re, blockRe *regexp.Regexp) bool {
-	return re.MatchString(line) || blockRe.MatchString(unquoted(line))
+// psBlock is the opening of a PowerShell block: the { of an if, elseif, foreach, for, while, switch, else, try, catch,
+// finally or do.
+var psBlock = regexp.MustCompile(`(?i:\b(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*)\s*\{`)
+
+// psBlocks is the text after the { of each PowerShell block on line whose keyword starts a command (at the start,
+// after ; & | or a newline, or after another block's { or }), as in if ($a) { if ($b) { git push } }. A command at
+// the start of a block starts its text, where the regexes and a rule's ^ anchor see it. The Bash parser can't read
+// these lines. A block in a quoted argument (echo "a; try { git push }") isn't one.
+func psBlocks(line string) []string {
+	u := unquoted(line)
+	var out []string
+	for _, m := range psBlock.FindAllStringIndex(u, -1) {
+		before := strings.TrimRight(u[:m[0]], " \t")
+		if before == "" || strings.ContainsRune(";&|\n{}", rune(before[len(before)-1])) {
+			out = append(out, strings.TrimLeft(line[m[1]:], " \t"))
+		}
+	}
+	return out
 }
 
-// unquoted blanks the separators and braces inside PowerShell quotes ('...' as is, "..." with ` escapes), so a block
-// keyword in a quoted argument starts no command. Quoted names stay, as in if ($x) { & "git.exe" push }.
+func anyText(texts []string, re *regexp.Regexp) bool {
+	for _, t := range texts {
+		if re.MatchString(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// unquoted blanks the separators and braces inside PowerShell quotes ('...' as is, "..." with ` escapes), keeping
+// each byte's place.
 func unquoted(line string) string {
 	b := []byte(line)
 	var q byte
@@ -92,24 +109,20 @@ func (r *Rule) Matches(tool, target string) bool {
 	// The shell parser only adds matches: a call matches whenever the whole-line regexes match, as before, and also
 	// when one of the commands the parser finds (inside bash -c, behind sudo, ...) matches.
 	cmds := parseLine(target)
-	if r.re != nil && !r.re.MatchString(target) && !anyCommand(cmds, func(c command) bool {
-		for _, t := range c.texts {
-			if r.re.MatchString(t) {
-				return true
-			}
-		}
-		return false
+	blocks := psBlocks(target)
+	if r.re != nil && !r.re.MatchString(target) && !anyText(blocks, r.re) && !anyCommand(cmds, func(c command) bool {
+		return anyText(c.texts, r.re)
 	}) {
 		return false
 	}
 	switch r.Event {
 	case "pre-commit":
-		return gitRuns(target, gitCommitRe, gitCommitBlockRe) || anyCommand(cmds, func(c command) bool {
+		return gitCommitRe.MatchString(target) || anyText(blocks, gitCommitRe) || anyCommand(cmds, func(c command) bool {
 			sub := gitSubcommand(c.words)
 			return sub == "commit" || sub == "commit-tree"
 		})
 	case "pre-push":
-		return gitRuns(target, gitPushRe, gitPushBlockRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
+		return gitPushRe.MatchString(target) || anyText(blocks, gitPushRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
 	}
 	return true
 }

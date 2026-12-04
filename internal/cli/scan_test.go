@@ -276,6 +276,25 @@ func TestScanMatchesLoggedCallsByInput(t *testing.T) {
 	}
 }
 
+// The hook logs Claude Code's PowerShell tool as Bash: scan pairs the transcript's PowerShell call with that record.
+func TestScanPairsAPowerShellCallWithItsBashRecord(t *testing.T) {
+	home, srv := syncEnv(t)
+	srv.triggers = scanTriggersJSON
+	fixScanClock(t)
+	userHome, _ := os.UserHomeDir()
+	writeFile(t, filepath.Join(userHome, ".claude", "projects", "p", "s9.jsonl"),
+		`{"type":"assistant","timestamp":"2026-11-05T10:00:00Z","message":{"content":[{"type":"tool_use","id":"p1","name":"PowerShell","input":{"command":"git status"}}]}}`+"\n")
+	api := strings.TrimSuffix(os.Getenv("PAWS_PORTAL_API"), "/")
+	writePrivate(filepath.Join(home, "credentials.json"), credentials{API: api, Token: "tok-abc", CreatedAt: "2026-11-01T00:00:00Z"})
+	appendLines(t, filepath.Join(home, "audit.log"), `{"v":2,"ts":"2026-11-05T10:00:01Z","event":"action","session":"s9","tool":"Bash","action":"git status","command":"git status","target_hash":"`+gate.TargetHash("git status")+`"}`)
+	code, dry := captureStdout(t, func() int { return Scan([]string{"--dry-run"}) })
+	var got historyUpload
+	json.Unmarshal([]byte(dry), &got)
+	if code != 0 || got.ToolCalls != 0 {
+		t.Errorf("the PowerShell call the hook logged as Bash counted again: exit %d, %d calls", code, got.ToolCalls)
+	}
+}
+
 // An audit log that exists but can't be read stops a logged-in scan: it couldn't tell which calls sync uploaded.
 func TestScanFailsOnAnUnreadableAuditLog(t *testing.T) {
 	home, srv := syncEnv(t)

@@ -126,6 +126,7 @@ func (s skillReads) Calls(since, until time.Time, fn func(history.Call)) (int, e
 // as the hook redacts it), file (as the hook keeps it, relative to the repo) or action key, written while c could
 // have been running. The log has whole seconds, so a record may read up to a second before the call.
 func (s skipSynced) take(c history.Call) bool {
+	c.Tool = gate.ToolName(c.Tool) // the hook logs a PowerShell call as Bash
 	want := gate.DescribeAction(gate.Event{Tool: c.Tool, Target: c.Target})
 	hash := gate.TargetHash(c.Target)
 	for _, r := range s.logged[c.Session] {

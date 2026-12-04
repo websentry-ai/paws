@@ -51,6 +51,9 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`& "git.exe" push`, false, true},
 		{`& 'git' commit -m x`, true, false},
 		{`echo "a; try { git push }"`, false, false}, // a block keyword inside quotes starts nothing
+		{`if ($a) { if ($b) { git push } }`, false, true},
+		{`try { if ($b) { git commit -m x } } catch { }`, true, false},
+		{`Write-Output { git push }`, false, false}, // a script block that isn't run
 		{`Write-Output 'x; if ($y) { git commit -m z }'`, false, false},
 		{`Write-Output "a"; try { git push } catch { }`, false, true},
 		{`if ($m -eq "a;b") { git push }`, false, true},
@@ -154,12 +157,15 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	r := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: (^|[;&|\\n])\\s*npm\\s+install\\s+posthog\naction:\n  type: require-skill\n  skill: s\n---\n")
 	sudo := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^sudo\\b\naction:\n  type: require-skill\n  skill: s\n---\n")
 	for line, want := range map[string]bool{
-		`npm install posthog-js`:                 true,
-		`cd web && npm install posthog-js`:       true,
-		`sudo npm install posthog-js`:            true,
-		`bash -c "npm install posthog-js"`:       true,
-		`echo "a; npm install posthog-js"`:       true, // the whole-line regex matched this before too
-		`git commit -m "npm install posthog-js"`: false,
+		`npm install posthog-js`:                         true,
+		`cd web && npm install posthog-js`:               true,
+		`sudo npm install posthog-js`:                    true,
+		`bash -c "npm install posthog-js"`:               true,
+		`echo "a; npm install posthog-js"`:               true, // the whole-line regex matched this before too
+		`git commit -m "npm install posthog-js"`:         false,
+		`if ($ok) { npm install posthog-js }`:            true, // PowerShell blocks
+		`if ($a) { if ($b) { npm install posthog-js } }`: true,
+		`Write-Output "try { npm install posthog-js }"`:  false,
 	} {
 		if got := r.Matches("Bash", line); got != want {
 			t.Errorf("%q = %v, want %v", line, got, want)

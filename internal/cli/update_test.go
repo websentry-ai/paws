@@ -37,7 +37,8 @@ func TestDetectInstall(t *testing.T) {
 		m := detectInstall(path)
 		got := m.kind
 		if m.kind == "brew" || m.kind == "npm" {
-			got = filepath.Base(m.cmd[0]) + " " + strings.ReplaceAll(strings.Join(m.cmd[1:], " "), `\`, "/")
+			// npm.cmd on Windows
+			got = strings.TrimSuffix(filepath.Base(m.cmd[0]), ".cmd") + " " + strings.ReplaceAll(strings.Join(m.cmd[1:], " "), `\`, "/")
 		}
 		if got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
@@ -487,6 +488,7 @@ func TestUpdateFinishReportsUnreadableSettingsAndCodexTrust(t *testing.T) {
 
 // A hook folder paws can't look into fails the refresh too: its hook file may be there.
 func TestUpdateFinishReportsAnUnreadableHookFolder(t *testing.T) {
+	skipWithoutModes(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root reads any folder")
 	}

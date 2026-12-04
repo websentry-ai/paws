@@ -11,7 +11,10 @@ import (
 // within double quotes), then through any mix of ( subshells and shells that run a script (bash -c "...",
 // sh -lc '...', /bin/zsh -ec "...": c anywhere in the combined short flags), as in bash -c '(git push)'. Echoed
 // text and commit messages can't trip it: a "(" or a "bash -c" inside a quoted argument doesn't start a command.
-const gitAnchor = `((^|[;&|\n])\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?)*\s*`
+// PowerShell's own ways to run a line count too: pwsh -Command "...", powershell -c '...' and iex /
+// Invoke-Expression, which the Bash parser can't see into.
+const gitAnchor = `((^|[;&|\n])\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
+	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?)*\s*`
 const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let

@@ -33,6 +33,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`"C:\Program Files\Git\cmd\git.exe" commit -m x`, true, false},        // Git Bash
 		{`& "C:\Program Files\Git\cmd\git.exe" push origin main`, false, true}, // PowerShell's call operator
 		{`echo "C:\Program Files\Git\cmd\git.exe" push`, false, false},
+		{`pwsh -NoProfile -Command "git push origin main"`, false, true}, // PowerShell's ways to run a line
+		{`powershell.exe -c 'git commit -m x'`, true, false},
+		{`iex 'git commit -m x'`, true, false},
+		{`Invoke-Expression "git push"`, false, true},
+		{`Write-Output "iex git push"`, false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

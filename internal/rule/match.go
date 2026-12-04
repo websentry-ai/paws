@@ -265,7 +265,7 @@ func closingQuote(s string, q byte) int {
 }
 
 // noTicks drops PowerShell's ` escapes outside quotes, where a command's name is: g`it push is git push. Inside double
-// quotes a ` and the byte it escapes stay as they are.
+// quotes, or before a separator (`;), a ` and the byte it escapes stay as they are.
 func noTicks(line string) string {
 	if !strings.Contains(line, "`") {
 		return line
@@ -275,10 +275,13 @@ func noTicks(line string) string {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		switch {
-		case c == '`' && q == 0 && i+1 < len(line):
+		case c == '`' && q == 0 && i+1 < len(line) && strings.IndexByte(";&|{}()<\n", line[i+1]) < 0:
 			i++
 			c = line[i]
-		case c == '`' && q == '"' && i+1 < len(line):
+		case c == '`' && q != '\'' && i+1 < len(line): // in "...", or before a separator: the ` stays, so it's still text
+			b.WriteByte(c)
+			i++
+			c = line[i]
 			b.WriteByte(c)
 			i++
 			c = line[i]
@@ -301,8 +304,9 @@ func anyText(texts []string, re *regexp.Regexp) bool {
 	return false
 }
 
-// unquoted blanks the separators, braces and parentheses inside PowerShell quotes ('...' as is, "..." with ` escapes;
-// a ` outside quotes escapes too) and inside a # comment, keeping each byte's place.
+// unquoted blanks the separators, braces, parentheses and < inside PowerShell quotes ('...' as is, "..." with `
+// escapes; a ` outside quotes escapes too), the one a ` escapes, and those inside a # comment, keeping each byte's
+// place.
 func unquoted(line string) string {
 	b := []byte(line)
 	var q byte
@@ -315,7 +319,10 @@ func unquoted(line string) string {
 				b[i] = ' '
 			}
 		case c == '`' && q != '\'':
-			i++
+			// The escaped byte is text: a `; doesn't end a command.
+			if i++; i < len(b) && strings.IndexByte(";&|{}()<\n", b[i]) >= 0 {
+				b[i] = ' '
+			}
 		case q == 0 && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", b[i-1]) >= 0):
 			q = '#'
 		case q == 0 && (c == '\'' || c == '"'):
@@ -324,7 +331,7 @@ func unquoted(line string) string {
 			q = 0
 		case q == '"' && c == '`':
 			i++
-		case q != 0 && strings.IndexByte(";&|{}()\n", c) >= 0:
+		case q != 0 && strings.IndexByte(";&|{}()<\n", c) >= 0:
 			b[i] = ' '
 		}
 	}

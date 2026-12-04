@@ -79,6 +79,7 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{"cat <<-EOF\n\tif ($x) { git commit -m y }\n\tEOF", false, false},
 		{"cat <<A <<B\nfirst\nA\nif ($ok) { git push }\nB", false, false}, // two heredocs: both bodies are text
 		{`echo done # ; if ($ok) { git push }`, false, false},             // a comment
+		{"Write-Output '<<END'\nif ($ok) { git push }\nEND", false, true}, // quoted text is no heredoc
 		{"echo done # note\nif ($ok) { git push }", false, true},
 		{`echo ${#arr} ; if ($ok) { git push }`, false, true},
 		{`if (!(git push)) { x }`, false, true},
@@ -250,6 +251,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		if caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule matched quoted text in %q", line)
 		}
+	}
+	if caret.Matches("Bash", "if ($ok) { Write-Output foo`; npm install posthog-js }") {
+		t.Error("a `; is text, not the end of a command")
 	}
 	if !r.Matches("Bash", "n`pm install posthog-js") {
 		t.Error("a command_regex sees the line without PowerShell's ` escapes")

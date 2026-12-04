@@ -153,7 +153,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 			// Earlier counts too: tests run, or files listed, before the blocked call still came first. Only the
 			// blocked agent's calls count: other agents' work is their own. The retry's own parallel batch ran
 			// alongside it, not first: only calls logged before that batch began count, and the retry.
-			pass = seen(earlier, e) || seen(beforeRetry(calls, scope, retry, b.Agent), e)
+			pass = seen(earlier, e) || seen(beforeRetry(calls, scope, retry, b), e)
 		case rule.ExpectRetry:
 			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
@@ -200,15 +200,22 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bo
 }
 
 // beforeRetry is the blocked agent's calls in scope logged before the retry's batch began, and the retry itself.
-func beforeRetry(calls, scope []Call, retry int, agent string) []Call {
-	began := batchBegan(calls, scope[retry])
+// A call in the blocked call's own batch logged after it ran alongside it too. A retry another agent made (a subagent
+// started after the block) is that agent's work: it doesn't count either.
+func beforeRetry(calls, scope []Call, retry int, blocked Call) []Call {
+	r := scope[retry]
+	began := batchBegan(calls, r)
 	var out []Call
 	for _, c := range scope[:retry] {
-		if c.Agent == agent && c.At.Before(began) {
+		inBlockedBatch := blocked.Batch != "" && c.Batch == blocked.Batch
+		if c.Agent == blocked.Agent && c.At.Before(began) && !inBlockedBatch {
 			out = append(out, c)
 		}
 	}
-	return append(out, scope[retry])
+	if r.Agent == blocked.Agent {
+		out = append(out, r)
+	}
+	return out
 }
 
 // batchBegan is when c's parallel batch began: the first call its agent logged in the same batch (c's own time when

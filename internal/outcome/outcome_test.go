@@ -2,6 +2,7 @@ package outcome
 
 import (
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,11 @@ func TestGradeScopesSubagents(t *testing.T) {
 	calls = append(calls, bash(2, "ls build", false, "late"), bash(3, "rm -rf build", false, "late"))
 	if got := Grade(r, nil, calls, 1, nil); got.Outcome != SameRetry || got.Retry == nil || got.Retry.Agent != "late" {
 		t.Errorf("a subagent started after the block: %s, want its same_retry", got.Outcome)
+	}
+	// Its retry is its own work too: a retry that would pass the before check doesn't, made by another agent.
+	lsFirst := parse(t, strings.Replace(ruleWithChecks, `call.tool == "Bash" && call.text matches "(^|&&\\s*)(ls|du|stat)\\b"`, `call.text matches "build"`, 1))
+	if got := Grade(lsFirst, nil, calls, 1, nil); got.Checks["listed-first"] {
+		t.Error("another agent's retry counted for the before check")
 	}
 	// Launched before the block (its log says so), but its first tool call came after: still a separate task.
 	quiet := []Call{bash(0, "rm -rf build", true, ""), bash(2, "ls build", false, "quiet"), bash(3, "rm -rf build", false, "quiet")}
@@ -395,6 +401,12 @@ func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	mate.Batch, blockedCall.Batch = "msg_1", "msg_1"
 	if g := Grade(r, nil, []Call{mate, blockedCall, bash(3, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
 		t.Error("a listing in the blocked call's own message counted")
+	}
+	// A batch-mate logged after the blocked call, past the deny, still ran alongside it.
+	lateMate := bash(1, "ls build", false, "")
+	lateMate.Batch = "msg_1"
+	if g := Grade(r, nil, []Call{blockedCall, lateMate, bash(3, "rm -rf build", false, "")}, 0, nil); g.Checks["listed-first"] {
+		t.Error("a listing in the blocked call's own message, logged after it, counted")
 	}
 	retryMate, retried := bash(2, "ls build", false, ""), bash(3, "rm -rf build", false, "")
 	retryMate.Batch, retried.Batch = "msg_2", "msg_2"

@@ -136,8 +136,7 @@ function newer(a, b) {
 // one, and a local build (`paws dev`) is left alone. Same rename-into-place as init. It reports false
 // when it left an older copy for a later run (root, an elevated shell).
 function refreshHookCopy(bin) {
-  const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
-  const copy = path.join(home, "bin", EXE);
+  const copy = hookCopyPath();
   const windows = process.platform === "win32";
   // Only an unprivileged install by the copy's owner refreshes it: never root or an elevated Windows
   // shell (`sudo npm i -g` would run or write through a binary and folder the user controls), never
@@ -225,12 +224,21 @@ function useNativeLauncher(bin) {
   fs.renameSync(staged, launcher);
 }
 
-// SET_UP marks an install setUp finished: until it is there, bin/paws.js runs setUp again.
-const SET_UP = path.join(VENDOR, ".set-up");
+// hookCopyPath is the copy `paws init` makes for the hook: <paws home>/bin/paws(.exe).
+function hookCopyPath() {
+  const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
+  return path.join(home, "bin", EXE);
+}
+
+// setUpMarker marks setUp finished for this user's paws home (a shared install serves several): until it is there,
+// bin/paws.js runs setUp again.
+function setUpMarker() {
+  return path.join(VENDOR, `.set-up-${crypto.createHash("sha256").update(hookCopyPath()).digest("hex").slice(0, 16)}`);
+}
 
 // setUp does what installing the package does once its binary is in place: the hook copy refreshed, then the native
 // launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none) the Node
-// launcher stays and SET_UP is left unwritten, so bin/paws.js tries again on the next run (after an elevated shell,
+// launcher stays and the marker is left unwritten, so bin/paws.js tries again on the next run (after an elevated shell,
 // root, or an error).
 function setUp(bin) {
   let refreshed = false;
@@ -247,13 +255,13 @@ function setUp(bin) {
     console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
   }
   try {
-    fs.writeFileSync(SET_UP, "");
+    fs.writeFileSync(setUpMarker(), "");
   } catch {
     // A package folder this user can't write (a root install): set-up runs again next time, and finds the copy current.
   }
 }
 
-module.exports = { ensureBinary, setUp, BINARY, SET_UP };
+module.exports = { ensureBinary, setUp, setUpMarker, BINARY };
 
 if (require.main === module) {
   ensureBinary().then(

@@ -100,6 +100,9 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`function p { if ($true) { git push } }; & 'p'`, false, true}, // a quoted call
 		{`function p { if ($true) { git commit -m x } }; . "p"`, true, false},
 		{`$result = if ($ok) { git push }`, false, true},                                // control flow as a value
+		{`if ($ok) { Write-Output { git push } }`, false, false},                        // a script block passed as a value doesn't run
+		{`function p { if ($true) { git push } }; $result = p`, false, true},            // a call as a value
+		{`if (@{enabled = $true}) { git push }`, false, true},                           // a hashtable in a condition
 		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
 		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},
@@ -275,6 +278,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		if caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule matched quoted text in %q", line)
 		}
+	}
+	if caret.Matches("Bash", "if ($ok) { Write-Output { npm install posthog-js } }") {
+		t.Error("a script block passed as a value doesn't run")
 	}
 	if caret.Matches("Bash", "if ($ok) { Write-Output foo`; npm install posthog-js }") {
 		t.Error("a `; is text, not the end of a command")

@@ -54,6 +54,7 @@ func TestCommands(t *testing.T) {
 		"if ($ok) { Write-Output 'a; git push' }":  {"if ($ok) { Write-Output 'a; git push' }", "Write-Output 'a; git push'"},
 		"if ($ok) { Write-Output foo`; git push }": {"if ($ok) { Write-Output foo`; git push }", "Write-Output foo`; git push"},
 		"if ($x) { a`;":                            {"if ($x) { a`;", "a`;"},
+		"if ($ok) { Write-Output { git push } }":   {"if ($ok) { Write-Output { git push } }", "Write-Output { git push"},
 		"& git push":                               {"& git push", "git push"},
 		"g`it push -f":                             {"g`it push -f", "git push -f"},
 		"if ($ok) { g`it push -f }":                {"if ($ok) { g`it push -f }", "if ($ok) { git push -f }", "g`it push -f", "git push -f"},

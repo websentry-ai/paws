@@ -555,5 +555,5 @@ func parses(line string) bool {
 
 var (
 	roughSplit = regexp.MustCompile(`&&|\|\||[;|\n]`)
-	psSplit    = regexp.MustCompile(`&&|\|\||[;|\n{}]`)
+	psSplit    = regexp.MustCompile(`&&|\|\||[;|\n}]`) // not {: each block has its own text, and { git push } alone is a value
 )

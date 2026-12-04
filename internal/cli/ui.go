@@ -350,15 +350,27 @@ func httpHandler(plistJSON []byte) string {
 	return ""
 }
 
-// desktopFile is the path of the .desktop file named name in the first of dirs that has it, or "". A name with a
-// path separator is refused: xdg-settings prints a plain file name.
+// desktopFile is the path of the .desktop file whose desktop ID is name, in the first of dirs that has it, or "". The
+// ID of applications/kde4/konqbrowser.desktop is kde4-konqbrowser.desktop. A name with a path separator is refused:
+// xdg-settings prints an ID.
 func desktopFile(name string, dirs []string) string {
 	if !strings.HasSuffix(name, ".desktop") || strings.ContainsAny(name, `/\`) {
 		return ""
 	}
 	for _, d := range dirs {
-		if p := filepath.Join(d, name); fileExists(p) {
-			return p
+		found := ""
+		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return nil
+			}
+			if rel, err := filepath.Rel(d, p); err == nil && strings.ReplaceAll(filepath.ToSlash(rel), "/", "-") == name {
+				found = p
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if found != "" {
+			return found
 		}
 	}
 	return ""

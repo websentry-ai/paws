@@ -260,13 +260,16 @@ func TestDesktopFile(t *testing.T) {
 	os.WriteFile(filepath.Join(system, "firefox.desktop"), nil, 0o644)
 	os.WriteFile(filepath.Join(user, "firefox.desktop"), nil, 0o644)
 	os.WriteFile(filepath.Join(system, "chromium.desktop"), nil, 0o644)
+	os.MkdirAll(filepath.Join(system, "kde4"), 0o755)
+	os.WriteFile(filepath.Join(system, "kde4", "konqbrowser.desktop"), nil, 0o644)
 	dirs := []string{user, system}
 	for name, want := range map[string]string{
-		"firefox.desktop":    filepath.Join(user, "firefox.desktop"),
-		"chromium.desktop":   filepath.Join(system, "chromium.desktop"),
-		"missing.desktop":    "",
-		"../firefox.desktop": "",
-		"firefox":            "",
+		"firefox.desktop":          filepath.Join(user, "firefox.desktop"),
+		"chromium.desktop":         filepath.Join(system, "chromium.desktop"),
+		"kde4-konqbrowser.desktop": filepath.Join(system, "kde4", "konqbrowser.desktop"), // a desktop ID from a subfolder
+		"missing.desktop":          "",
+		"../firefox.desktop":       "",
+		"firefox":                  "",
 	} {
 		if got := desktopFile(name, dirs); got != want {
 			t.Errorf("desktopFile(%q) = %q, want %q", name, got, want)

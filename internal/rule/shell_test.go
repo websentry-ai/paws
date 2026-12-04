@@ -68,6 +68,12 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`f() { cd x && { git push; }; }`, false, false},
 		{`f() { cd x && { git push; }; }; f`, false, true},
 		{`function f { x }; if ($ok) { git push }`, false, true},
+		{`$result = (git push)`, false, true},
+		{`if (git push) { x }`, false, true},
+		{`while (git commit -m x) { }`, true, false},
+		{`Write-Output (git push)`, false, true},
+		{`echo "a (git push)"`, false, false},
+		{`f() { (git push); }`, false, false},
 		{`Start-Job -Name release -ScriptBlock { git push } | Wait-Job`, false, true},
 		{`Invoke-Command -ComputerName "build 1" -ScriptBlock { git commit -m x }`, true, false},
 		{`Start-Process git -ArgumentList push -Wait`, false, true},
@@ -323,6 +329,7 @@ func TestManyPowerShellBlocksStayFast(t *testing.T) {
 		strings.Repeat("if ($x) { ", 5000) + strings.Repeat("}", 5000),
 		strings.Repeat("$a | % { $_ } ", 7000),
 		strings.Repeat("function f { if ($x) { echo } }; ", 4000),
+		strings.Repeat("Write-Output (", 8000) + strings.Repeat(")", 8000),
 	} {
 		start := time.Now()
 		if r.Matches("Bash", line) {

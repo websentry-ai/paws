@@ -86,8 +86,28 @@ func psTexts(line string, depth int) []string {
 		}
 		out = append(out, strings.TrimLeft(t, " \t\r\n"))
 	}
+	// A ( that starts a group runs what is in it: a condition (if (git push) { }) or an argument
+	// (Write-Output (git push)). Not one after a word, $, @ or ] (gitStart has those), nor one in quotes.
+	var parens []int
+	for i := 0; i < len(u); i++ {
+		if u[i] == '(' && !inside(i, bodies) && (i == 0 || strings.IndexByte(" \t\n;&|{}(=,", u[i-1]) >= 0) {
+			parens = append(parens, i)
+		}
+	}
+	for _, p := range parens {
+		end := p + 1 // to the next ( or ), so the texts add up to the line
+		for end < len(u) && u[end] != '(' && u[end] != ')' {
+			end++
+		}
+		// Only a group that starts like a command: a name, & or . (a call), or a path; ($ok) is a value.
+		if t := strings.TrimLeft(line[p+1:end], " \t\r\n"); t != "" && (isLetter(t[0]) || strings.IndexByte("&./\\", t[0]) >= 0) {
+			out = append(out, t)
+		}
+	}
 	return out
 }
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
 // outside quotes: Write-Output 'a; npm install x' is one command.
@@ -212,7 +232,7 @@ func unquoted(line string) string {
 			q = 0
 		case q == '"' && c == '`':
 			i++
-		case q != 0 && strings.IndexByte(";&|{}\n", c) >= 0:
+		case q != 0 && strings.IndexByte(";&|{}()\n", c) >= 0:
 			b[i] = ' '
 		}
 	}

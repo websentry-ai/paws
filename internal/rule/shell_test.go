@@ -92,6 +92,10 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Start-Process -Wait -FilePath git -ArgumentList push`, false, true},
 		{`Start-Process -NoNewWindow -WorkingDirectory "C:\repo one" git.exe -ArgumentList 'commit','-m','x'`, true, false},
 		{`Start-Process -Wait -FilePath notepad -ArgumentList push`, false, false},
+		{`Start-Process git -ArgumentList 'commit','-m','push'`, true, false}, // the first argument is the subcommand
+		{`Start-Process git push`, false, true},
+		{`Start-Process git -Wait -ArgumentList "push origin"`, false, true},
+		{`Start-Process git -ArgumentList @('push', 'origin')`, false, true},
 		{`if ($ok) { Start-Process git -ArgumentList push }`, false, true},
 		{`pwsh -c "if ($ok) { git push }"`, false, true},
 		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},

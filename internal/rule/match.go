@@ -29,14 +29,18 @@ const gitEnd = `($|[^\w-])`
 // shell parser would remove, and its & call doesn't parse as Bash.
 const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
-// gitProc is git started by PowerShell's Start-Process, where a command starts, after any options, the subcommand
-// somewhere in its arguments (Start-Process -Wait -FilePath git -ArgumentList push).
-const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?\s+(-filepath\s+)?)` +
-	gitName + `[^;|\n]*[\s'",]`
+// gitProc is git started by PowerShell's Start-Process, where a command starts: options may come before the program
+// and before its arguments, and the subcommand is the first argument, given after -ArgumentList (or -Args) or
+// positionally (Start-Process -Wait -FilePath git -ArgumentList 'push','origin'; Start-Process git push).
+const psOpts = `(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?`
+const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+(-filepath\s+)?)` + gitName + psOpts +
+	`(?i:\s+-(argumentlist|args))?\s+(@\(\s*)?["']?`
 
 var (
-	gitCommitRe = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd + `|` + gitProc + `commit(-tree)?` + gitEnd)
-	gitPushRe   = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd + `|` + gitProc + `push` + gitEnd)
+	gitCommitRe     = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushRe       = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+push` + gitEnd)
+	gitCommitProcRe = regexp.MustCompile(gitProc + `commit(-tree)?` + gitEnd)
+	gitPushProcRe   = regexp.MustCompile(gitProc + `push` + gitEnd)
 )
 
 // psStart opens what PowerShell runs as commands of their own, which the Bash parser can't read:
@@ -368,14 +372,17 @@ func (r *Rule) Matches(tool, target string) bool {
 	}) {
 		return false
 	}
+	// Start-Process's regexes are slow on a long line, so they run only on a line that names it.
+	l := strings.ToLower(target)
+	proc := strings.Contains(l, "start-process") || strings.Contains(l, "saps")
 	switch r.Event {
 	case "pre-commit":
-		return anyText(texts, gitCommitRe) || anyCommand(cmds, func(c command) bool {
+		return anyText(texts, gitCommitRe) || proc && anyText(texts, gitCommitProcRe) || anyCommand(cmds, func(c command) bool {
 			sub := gitSubcommand(c.words)
 			return sub == "commit" || sub == "commit-tree"
 		})
 	case "pre-push":
-		return anyText(texts, gitPushRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
+		return anyText(texts, gitPushRe) || proc && anyText(texts, gitPushProcRe) || anyCommand(cmds, func(c command) bool { return gitSubcommand(c.words) == "push" })
 	}
 	return true
 }

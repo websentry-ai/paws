@@ -259,6 +259,7 @@ func CallOf(tool string, input map[string]any) outcome.Call {
 }
 
 func toCall(b turnBlock, at time.Time, agent, cwd string) outcome.Call {
+	b.Name = gate.ToolName(b.Name)
 	in := Input{HookEventName: "PreToolUse", ToolName: b.Name, ToolInput: b.Input}
 	c := outcome.Call{ID: b.ID, Tool: b.Name, Target: in.Command(), Input: b.Input, At: at, Agent: agent}
 	c.Text = mainText(b.Name, b.Input, c.Target)

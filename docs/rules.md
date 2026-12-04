@@ -34,7 +34,7 @@ Per tool, `pre-tool` matches against:
 
 | Tool | Target |
 |---|---|
-| Bash | `command` |
+| Bash (also Claude Code's PowerShell tool on Windows) | `command` |
 | Read, Write, Edit | `file_path` |
 | NotebookEdit | `notebook_path` |
 | Grep, Glob | `pattern` |

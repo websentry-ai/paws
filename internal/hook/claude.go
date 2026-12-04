@@ -28,6 +28,7 @@ func (Claude) Parse(stdin []byte) (*harness.Hook, error) {
 	if err := json.Unmarshal(stdin, &in); err != nil {
 		return nil, err
 	}
+	in.ToolName = gate.ToolName(in.ToolName)
 	if in.CWD == "" {
 		in.CWD, _ = os.Getwd()
 	}

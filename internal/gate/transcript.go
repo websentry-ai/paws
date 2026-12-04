@@ -237,6 +237,7 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 			continue
 		}
 		for _, b := range m.Message.Content {
+			b.Name = ToolName(b.Name)
 			key := "command"
 			if b.Name == "Read" {
 				key = "file_path"

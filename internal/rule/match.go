@@ -11,9 +11,10 @@ import (
 // within double quotes), then through any mix of ( subshells and shells that run a script (bash -c "...",
 // sh -lc '...', /bin/zsh -ec "...": c anywhere in the combined short flags), as in bash -c '(git push)'. Echoed
 // text and commit messages can't trip it: a "(" or a "bash -c" inside a quoted argument doesn't start a command.
-// PowerShell's own ways to run a line count too, which the Bash parser can't see into: a script block after (...) or
-// else/try/finally/do (if ($x) { git push }), pwsh -Command "...", powershell -c '...' and iex / Invoke-Expression.
-const gitAnchor = `((^|[;&|\n]|[^(]\)\s*\{|(?i:\b(else|try|finally|do)\s*\{))\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
+// PowerShell's own ways to run a line count too, which the Bash parser can't see into: the block of an if, foreach,
+// while, switch, else, try, finally or do that starts a command (if ($x) { git push }), pwsh -Command "...",
+// powershell -c '...' and iex / Invoke-Expression.
+const gitAnchor = `((^|[;&|\n])\s*|(^|[;&|\n}])\s*(?i:(if|elseif|foreach|for|while|switch)\s*\([^\n{]*\)|else|try|finally|do)\s*\{\s*|\$\()(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
 	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?)*\s*`
 const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
 
@@ -24,7 +25,7 @@ const gitEnd = `($|[^\w-])`
 // gitName is the git program, also by a path, quoted or not, and as Windows names it: C:\Git\cmd\git.exe or
 // & "C:\Program Files\Git\cmd\git.exe" (any case, as Windows ignores it). PowerShell keeps the backslashes the
 // shell parser would remove, and its & call doesn't parse as Bash.
-const gitName = `(["'][^"'\n]*[\\/](?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
+const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
 var (
 	gitCommitRe = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)

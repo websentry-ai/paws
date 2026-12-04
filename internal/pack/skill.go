@@ -391,24 +391,26 @@ func ReinstallBundledSkill(fsys fs.FS, skillsDir, name, source string) (string, 
 // UpstreamMismatch: the skill files paws got don't hash to the expected value.
 const UpstreamMismatch = "hash-mismatch"
 
-// SkillFiles returns a skill directory by its content hash. The CLI points it at the paws backend, which keeps every
-// catalog skill's files; nothing else is trusted, since the caller checks the hash. Tests replace it.
-var SkillFiles func(ctx context.Context, hash string) (fs.FS, error)
+// SkillFiles returns a skill directory by its content hash, with the catalog's signatures of it. The CLI points it at
+// the paws backend, which keeps every catalog skill's files; nothing else is trusted, since the caller checks the hash
+// and the signatures. Tests replace it.
+var SkillFiles func(ctx context.Context, hash string) (fs.FS, []Signature, error)
 
 // fetchSkill gets skill name's directory by hash; ok is false when what came back doesn't hash to want. Files that
 // do are then checked against the catalog's signatures (VerifySkill): a *SignatureError when they don't pass.
-func fetchSkill(ctx context.Context, name, want string) (fsys fs.FS, ok bool, err error) {
+func fetchSkill(ctx context.Context, name, want string) (fs.FS, bool, error) {
 	if SkillFiles == nil {
 		return nil, false, fmt.Errorf("no source for skill files")
 	}
-	if fsys, err = SkillFiles(ctx, want); err != nil {
+	fsys, sigs, err := SkillFiles(ctx, want)
+	if err != nil {
 		return nil, false, err
 	}
 	got, err := HashSkill(fsys)
 	if err != nil || got != want {
 		return nil, false, err
 	}
-	if err := VerifySkill(ctx, name, want, fsys); err != nil {
+	if err := VerifySkill(name, want, fsys, sigs); err != nil {
 		return nil, false, err
 	}
 	return fsys, true, nil

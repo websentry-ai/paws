@@ -38,14 +38,7 @@ func (b *fakeCatalogBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		reply(map[string]any{"files": files})
-	case strings.HasPrefix(p, "/paws/v1/skill-signatures/"):
-		hash := strings.TrimPrefix(p, "/paws/v1/skill-signatures/")
-		if b.files[hash] == nil {
-			http.NotFound(w, r)
-			return
-		}
-		reply(map[string]any{"content_hash": hash, "signatures": append([]pack.Signature{}, b.sigs[hash]...)})
+		reply(map[string]any{"files": files, "signatures": append([]pack.Signature{}, b.sigs[strings.TrimPrefix(p, "/paws/v1/skill-files/")]...)})
 	case p == "/paws/v1/catalog/source":
 		out := b.source(r.URL.Query().Get("name"))
 		if b.sourceHook != nil {
@@ -327,7 +320,7 @@ func TestAddRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
 			c, _ := captureStdout(t, func() int { return Add([]string{name}) })
 			return c
 		})
-		if want := "refusing to install " + skill + ": its files are not signed by Unbound's catalog key"; code != 1 || !strings.Contains(errOut, want) {
+		if want := "refusing to install " + skill + ": its files are not signed by Unbound's catalog signing workflow"; code != 1 || !strings.Contains(errOut, want) {
 			t.Errorf("add %s: exit %d, stderr %q", name, code, errOut)
 		}
 		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", skill)); !os.IsNotExist(err) {
@@ -395,19 +388,20 @@ func TestAddRefusesTwoVersionsOfOneSkillFolder(t *testing.T) {
 	}
 }
 
-func TestSkillSignaturesComeFromTheBackend(t *testing.T) {
+// The backend serves a version's signatures with its files; an older backend sends none.
+func TestSkillSignaturesComeWithTheFiles(t *testing.T) {
 	b, _ := catalogEnv(t)
 	hash := "sha256:" + strings.Repeat("a", 64)
 	b.files[hash] = []pushFile{{Path: "SKILL.md", Data: "eAo="}}
-	b.sigs = map[string][]pack.Signature{hash: {{KeyID: "0123456789abcdef", Manifest: "e30=", Signature: "MAA="}}}
-	get := skillSignaturesFrom(defaultCatalogAPI)
-	got, err := get(context.Background(), hash)
-	if err != nil || len(got) != 1 || got[0] != b.sigs[hash][0] {
-		t.Fatalf("signatures %+v, err %v", got, err)
+	sig := pack.Signature{Manifest: "e30=", Bundle: json.RawMessage(`{"mediaType":"x"}`)}
+	b.sigs = map[string][]pack.Signature{hash: {sig}}
+	files, sigs, err := skillFilesFrom(defaultCatalogAPI)(context.Background(), hash)
+	if err != nil || files == nil || len(sigs) != 1 || sigs[0].Manifest != sig.Manifest || string(sigs[0].Bundle) != string(sig.Bundle) {
+		t.Fatalf("files %v, signatures %+v, err %v", files, sigs, err)
 	}
-	// A backend from before catalog signing has no such route: that is no signatures, not an error.
-	if got, err := get(context.Background(), "sha256:"+strings.Repeat("b", 64)); err != nil || got != nil {
-		t.Errorf("404: signatures %+v, err %v", got, err)
+	b.sigs = nil
+	if _, sigs, err := skillFilesFrom(defaultCatalogAPI)(context.Background(), hash); err != nil || len(sigs) != 0 {
+		t.Errorf("unsigned: signatures %+v, err %v", sigs, err)
 	}
 }
 

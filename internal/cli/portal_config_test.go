@@ -22,18 +22,16 @@ const humanizerRef = "0123456789abcdef0123456789abcdef01234567"
 func serveSkills(t *testing.T, get func(ctx context.Context, hash string) (fs.FS, error)) *[]string {
 	t.Helper()
 	asked := &[]string{}
-	orig, origSigs := skillFilesFor, skillSignaturesFor
-	skillFilesFor = func(string) func(context.Context, string) (fs.FS, error) {
-		return func(ctx context.Context, hash string) (fs.FS, error) {
+	orig := skillFilesFor
+	// No signatures: the catalog's state until the signing workflow runs.
+	skillFilesFor = func(string) func(context.Context, string) (fs.FS, []pack.Signature, error) {
+		return func(ctx context.Context, hash string) (fs.FS, []pack.Signature, error) {
 			*asked = append(*asked, hash)
-			return get(ctx, hash)
+			files, err := get(ctx, hash)
+			return files, nil, err
 		}
 	}
-	// No signatures: the catalog's state until the signing workflow runs.
-	skillSignaturesFor = func(string) func(context.Context, string) ([]pack.Signature, error) {
-		return func(context.Context, string) ([]pack.Signature, error) { return nil, nil }
-	}
-	t.Cleanup(func() { skillFilesFor, skillSignaturesFor = orig, origSigs })
+	t.Cleanup(func() { skillFilesFor = orig })
 	return asked
 }
 
@@ -400,7 +398,7 @@ func TestSyncRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
 		code, _ := captureStdout(t, func() int { return Sync(nil) })
 		return code
 	})
-	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog key; not installed; keeping the installed version") {
+	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog signing workflow; not installed; keeping the installed version") {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 	skills := filepath.Join(os.Getenv("HOME"), ".claude", "skills")
@@ -415,7 +413,7 @@ func TestSyncRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
 	srv.configHash = "h3"
 	srv.config = configJSON(t, "h3", humanizerSkill(v2))
 	code, out := captureStdout(t, func() int { return Sync(nil) })
-	if code != 0 || !strings.Contains(out, "  skipped humanizer: its files are not signed by Unbound's catalog key; not installed") {
+	if code != 0 || !strings.Contains(out, "  skipped humanizer: its files are not signed by Unbound's catalog signing workflow; not installed") {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
 	if _, err := os.Stat(filepath.Join(skills, "humanizer")); !os.IsNotExist(err) {

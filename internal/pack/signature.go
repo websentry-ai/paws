@@ -1,39 +1,50 @@
 package pack
 
 import (
-	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"bytes"
 	"crypto/sha256"
-	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io/fs"
 	"os"
-	"strings"
+
+	"github.com/sigstore/sigstore-go/pkg/bundle"
+	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
 // Catalog signing (docs/catalog-signing.md). The content hash pins a skill's files, but whoever controls the paws
-// server or its database could change the files and the hash together. So each catalog skill version also carries
-// signatures over a manifest of its files, made outside the server with a key in AWS KMS that only Unbound's signing
-// workflow may use. paws checks them with the public keys below before it installs anything.
+// server or its database could change the files and the hash together. So each catalog skill version also carries a
+// Sigstore bundle over a manifest of its files, made outside the server by paws-backend's signing workflow: Fulcio
+// certifies the workflow's GitHub Actions identity, and Rekor logs the signature. paws checks the bundle offline,
+// against the Sigstore trusted root built into the binary, before it installs anything.
 
-// signingKeys are the catalog signing public keys this build trusts: PEM SubjectPublicKeyInfo, ECDSA P-256. To rotate,
-// add the new key, release, sign the catalog with it, and drop the old key in a later release.
-var signingKeys = []string{
-	// Unbound's catalog signing key (AWS KMS, alias/paws-catalog-signing) goes here once it exists.
-}
+// The one identity whose signatures paws accepts: paws-backend's signing workflow, run from main.
+const (
+	signerIssuer   = "https://token.actions.githubusercontent.com"
+	signerIdentity = "https://github.com/websentry-ai/paws-backend/.github/workflows/sign-catalog.yml@refs/heads/main"
+)
 
-// testSigningKeys adds keys to a test build only: base64 DER SubjectPublicKeyInfo, comma-separated, set with
-// -ldflags "-X github.com/websentry-ai/paws/internal/pack.testSigningKeys=...". Release builds leave it empty.
-var testSigningKeys string
+// embeddedTrustedRoot is Sigstore's public-good trusted root (Fulcio, Rekor and timestamp authority keys). Each release
+// refreshes it (docs/releases.md).
+//
+//go:embed sigstore_trusted_root.json
+var embeddedTrustedRoot []byte
+
+// TrustedRootOverride is a file that replaces the embedded trusted root when it exists: for an emergency, when
+// Sigstore rotates a key before a paws release carries it. The CLI points it at $PAWS_HOME/sigstore-trusted-root.json.
+var TrustedRootOverride string
+
+// testSigningIdentity adds a signing identity to a test build only (a workflow run on another branch), set with
+// -ldflags "-X github.com/websentry-ai/paws/internal/pack.testSigningIdentity=...". Release builds leave it empty.
+var testSigningIdentity string
 
 // requireSignatures says whether a catalog skill with no valid signature is refused. It is off while the catalog's
-// existing versions get signed: until then paws refuses only a signature by a key it trusts that doesn't check out.
-// A later release turns it on. PAWS_REQUIRE_SIGNED_SKILLS=1 turns it on early; nothing turns it off.
+// existing versions get signed: until then paws refuses only a signature that verifies but doesn't vouch for these
+// files. A later release turns it on. PAWS_REQUIRE_SIGNED_SKILLS=1 turns it on early; nothing turns it off.
 var requireSignatures = false
 
 const (
@@ -41,16 +52,11 @@ const (
 	manifestVersion = 1
 )
 
-// Signature is one signature of a skill version, as the backend serves it.
+// Signature is one signature of a skill version, as the backend serves it with the version's files.
 type Signature struct {
-	KeyID     string `json:"key_id"`
-	Manifest  string `json:"manifest"`  // base64 of the exact signed bytes: the version's manifest, JSON
-	Signature string `json:"signature"` // base64 of the ASN.1 DER ECDSA signature over sha256(manifest)
+	Manifest string          `json:"manifest"` // base64 of the exact signed bytes: the version's manifest, JSON
+	Bundle   json.RawMessage `json:"bundle"`   // the Sigstore bundle over those bytes
 }
-
-// SkillSignatures returns a skill version's signatures by content hash; none (and no error) when the backend has
-// none. The CLI points it at the paws backend; tests replace it. Nil means no source, which counts as unsigned.
-var SkillSignatures func(ctx context.Context, hash string) ([]Signature, error)
 
 // SignatureError is a catalog skill paws refused to install because of its signature.
 type SignatureError struct {
@@ -77,108 +83,96 @@ type manifestFile struct {
 	Exec   bool   `json:"exec"`
 }
 
-type trustedKey struct {
-	id  string
-	key *ecdsa.PublicKey
-}
-
-// trusted parses the built-in keys. A key that doesn't parse is a broken build, and every check reports it.
-func trusted() ([]trustedKey, error) {
-	var ders [][]byte
-	for _, p := range signingKeys {
-		block, _ := pem.Decode([]byte(p))
-		if block == nil {
-			return nil, fmt.Errorf("a built-in catalog signing key is not PEM")
-		}
-		ders = append(ders, block.Bytes)
-	}
-	for _, s := range strings.Split(testSigningKeys, ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			der, err := base64.StdEncoding.DecodeString(s)
-			if err != nil {
-				return nil, fmt.Errorf("a test catalog signing key is not base64: %w", err)
-			}
-			ders = append(ders, der)
-		}
-	}
-	var keys []trustedKey
-	for _, der := range ders {
-		k, err := x509.ParsePKIXPublicKey(der)
-		pub, ok := k.(*ecdsa.PublicKey)
-		if err != nil || !ok || pub.Curve != elliptic.P256() {
-			return nil, fmt.Errorf("a built-in catalog signing key is not an ECDSA P-256 public key")
-		}
-		sum := sha256.Sum256(der)
-		keys = append(keys, trustedKey{id: hex.EncodeToString(sum[:])[:16], key: pub})
-	}
-	return keys, nil
-}
-
 func signaturesRequired() bool {
 	return requireSignatures || os.Getenv("PAWS_REQUIRE_SIGNED_SKILLS") == "1"
 }
 
-// VerifySkill checks the catalog signatures of skill name's files fsys, which hash to hash (the caller checked that).
-// A signature by a trusted key must cover exactly these files: their paths, bytes and executable bits, under this
-// skill's name. One that doesn't is refused always, and so is a failed signature read once this build trusts a key;
-// a skill with no signature by a trusted key is refused only once signatures are required.
-func VerifySkill(ctx context.Context, name, hash string, fsys fs.FS) error {
-	keys, err := trusted()
+// trustedRoot is the override file when there is one, else the embedded root.
+func trustedRoot() (*root.TrustedRoot, error) {
+	data, source := embeddedTrustedRoot, "the built-in Sigstore trusted root"
+	if TrustedRootOverride != "" {
+		if b, err := os.ReadFile(TrustedRootOverride); err == nil {
+			data, source = b, TrustedRootOverride
+		}
+	}
+	tr, err := root.NewTrustedRootFromJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s doesn't load: %v", source, err)
+	}
+	return tr, nil
+}
+
+const tampered = "; the files may have been changed on the paws server"
+
+// VerifySkill checks the catalog's signatures sigs of skill name's files fsys, which hash to hash (the caller checked
+// that). A signature that verifies against the Sigstore trusted root must come from paws-backend's signing workflow
+// on main and cover exactly these files (paths, bytes and executable bits) under this skill's name; one that doesn't
+// is always refused. A skill with no signature that verifies is refused only once signatures are required.
+func VerifySkill(name, hash string, fsys fs.FS, sigs []Signature) error {
+	tr, err := trustedRoot()
 	if err != nil {
 		return &SignatureError{Skill: name, Reason: err.Error()}
 	}
-	var sigs []Signature
-	if SkillSignatures != nil {
-		if sigs, err = SkillSignatures(ctx, hash); err != nil {
-			// A backend from before signing answers 404, which the source reports as no signatures. Any other failure
-			// could be a server hiding a bad signature, so once this build trusts a key it refuses.
-			if signaturesRequired() || len(keys) > 0 {
-				return &SignatureError{Skill: name, Reason: "could not read its catalog signature: " + err.Error()}
-			}
-			sigs = nil
-		}
-	}
-	var known []Signature
+	unverified, refused := "", ""
 	for _, s := range sigs {
-		for _, k := range keys {
-			if s.KeyID == k.id {
-				known = append(known, s)
+		data, why, verified := checkBundle(tr, s)
+		switch {
+		case !verified:
+			unverified = why
+		case why != "":
+			refused = why
+		default:
+			if why = checkManifest(data, name, hash, fsys); why == "" {
+				return nil
 			}
+			refused = why
 		}
 	}
-	if len(known) == 0 {
-		if signaturesRequired() {
-			return &SignatureError{Skill: name, Reason: "its files are not signed by Unbound's catalog key"}
-		}
+	switch {
+	case refused != "":
+		return &SignatureError{Skill: name, Reason: refused}
+	case !signaturesRequired():
 		return nil
+	case unverified != "":
+		return &SignatureError{Skill: name, Reason: "its catalog signature doesn't verify: " + unverified}
 	}
-	var reason string
-	for _, s := range known {
-		if reason = checkSignature(keys, s, name, hash, fsys); reason == "" {
-			return nil
-		}
-	}
-	return &SignatureError{Skill: name, Reason: reason}
+	return &SignatureError{Skill: name, Reason: "its files are not signed by Unbound's catalog signing workflow"}
 }
 
-// checkSignature returns why s doesn't vouch for fsys as name's files with this hash, or "" when it does.
-func checkSignature(keys []trustedKey, s Signature, name, hash string, fsys fs.FS) string {
-	const tampered = "; the files may have been changed on the paws server"
-	data, err1 := base64.StdEncoding.DecodeString(s.Manifest)
-	sig, err2 := base64.StdEncoding.DecodeString(s.Signature)
-	if err1 != nil || err2 != nil {
-		return "its catalog signature is not valid base64" + tampered
+// checkBundle verifies s's bundle over its manifest against tr: (the manifest bytes, why it doesn't vouch for them, true)
+// once the signature verifies, else (nil, why, false). A bundle that doesn't verify could be a forgery or a trusted
+// root this build lacks, so it counts as no signature; one that verifies but names another signer is a refusal.
+func checkBundle(tr *root.TrustedRoot, s Signature) ([]byte, string, bool) {
+	data, err := base64.StdEncoding.DecodeString(s.Manifest)
+	if err != nil {
+		return nil, "its signed manifest is not base64", false
 	}
-	sum := sha256.Sum256(data)
-	ok := false
-	for _, k := range keys {
-		if k.id == s.KeyID && ecdsa.VerifyASN1(k.key, sum[:], sig) {
-			ok = true
-		}
+	var b bundle.Bundle
+	if err := b.UnmarshalJSON(s.Bundle); err != nil {
+		return nil, "not a Sigstore bundle: " + err.Error(), false
 	}
-	if !ok {
-		return "its catalog signature does not verify" + tampered
+	v, err := verify.NewVerifier(tr, verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1))
+	if err != nil {
+		return nil, err.Error(), false
 	}
+	res, err := v.Verify(&b, verify.NewPolicy(verify.WithArtifact(bytes.NewReader(data)), verify.WithoutIdentitiesUnsafe()))
+	if err != nil {
+		return nil, err.Error(), false
+	}
+	if res.Signature == nil || res.Signature.Certificate == nil {
+		return nil, "the bundle has no signing certificate", false
+	}
+	c := res.Signature.Certificate
+	if c.Extensions.Issuer != signerIssuer || (c.SubjectAlternativeName != signerIdentity &&
+		(testSigningIdentity == "" || c.SubjectAlternativeName != testSigningIdentity)) {
+		return data, fmt.Sprintf("its signature is by %s (%s), not paws-backend's signing workflow on main"+tampered,
+			c.SubjectAlternativeName, c.Extensions.Issuer), true
+	}
+	return data, "", true
+}
+
+// checkManifest returns why a signed manifest doesn't vouch for fsys as name's files with this hash, or "".
+func checkManifest(data []byte, name, hash string, fsys fs.FS) string {
 	var m manifest
 	if err := json.Unmarshal(data, &m); err != nil || m.V != manifestVersion || m.Type != manifestType {
 		return "its signed manifest is not a paws skill version manifest"

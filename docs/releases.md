@@ -2,7 +2,15 @@
 
 ## Prepare a release
 
-1. Set a newer version in `npm/package.json` and merge it to `main`.
+1. Set a newer version in `npm/package.json`, refresh the Sigstore trusted root that checks catalog signatures
+   ([catalog-signing.md](catalog-signing.md)), and merge both to `main`:
+
+   ```bash
+   gh attestation trusted-root | head -1 | python3 -m json.tool > internal/pack/sigstore_trusted_root.json
+   ```
+
+   `gh attestation trusted-root` fetches it through Sigstore's TUF repository and checks it; the first line is the
+   public-good instance (`fulcio.sigstore.dev`). A diff there means Sigstore added or rotated a key.
 2. Run **CI and release** from the Actions page with branch `main`, or run:
 
    ```bash

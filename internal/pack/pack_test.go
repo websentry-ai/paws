@@ -66,18 +66,18 @@ func fakeFetch(t *testing.T, repos map[string]string) {
 		}
 		return copyTree(src, dest)
 	}
-	SkillFiles = func(_ context.Context, hash string) (fs.FS, error) {
+	SkillFiles = func(_ context.Context, hash string) (fs.FS, []Signature, error) {
 		var last fs.FS
 		for _, src := range repos {
 			last = os.DirFS(src)
 			if h, err := HashSkill(last); err == nil && h == hash {
-				return last, nil
+				return last, nil, nil
 			}
 		}
 		if last == nil || len(repos) > 1 {
-			return nil, os.ErrNotExist
+			return nil, nil, os.ErrNotExist
 		}
-		return last, nil
+		return last, nil, nil
 	}
 	t.Cleanup(func() { Fetch, SkillFiles = orig, origFiles })
 }

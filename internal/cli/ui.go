@@ -303,7 +303,7 @@ func openBrowser(url string) {
 	// handles .html (an editor, once one registers). A web address (login's) opens as before, and so does the file
 	// when that browser isn't found or won't start.
 	if !strings.Contains(url, "://") {
-		if cmd := browserFor(url); cmd != nil && cmd.Start() == nil {
+		if cmd := browserFor(url); cmd != nil && launched(cmd) {
 			return
 		}
 	}
@@ -319,6 +319,15 @@ func openBrowser(url string) {
 	if err := cmd.Start(); err != nil && !strings.Contains(err.Error(), "not found") {
 		fmt.Fprintf(os.Stderr, "paws: open the page yourself: %v\n", err)
 	}
+}
+
+// launched runs a browserFor command. macOS's open and Linux's gio exit once the browser has the file, non-zero when
+// it can't be opened, so they are waited for. On Windows the command is the browser itself, which keeps running.
+func launched(cmd *exec.Cmd) bool {
+	if runtime.GOOS == "windows" {
+		return cmd.Start() == nil
+	}
+	return cmd.Run() == nil
 }
 
 // httpHandler is the bundle id of the app macOS opens http links with, from LaunchServices' handler list (its plist

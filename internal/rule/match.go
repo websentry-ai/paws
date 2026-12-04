@@ -18,9 +18,12 @@ const gitFlags = `(\s+-C\s+\S+|\s+--?[\w-]+(=\S+)?)*`
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
 const gitEnd = `($|[^\w-])`
 
+// gitName is the git program, also as Windows names it: git.exe (any case, as Windows ignores it).
+const gitName = `git(?i:\.exe)?`
+
 var (
-	gitCommitRe = regexp.MustCompile(gitAnchor + `git` + gitFlags + `\s+commit(-tree)?` + gitEnd)
-	gitPushRe   = regexp.MustCompile(gitAnchor + `git` + gitFlags + `\s+push` + gitEnd)
+	gitCommitRe = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)
+	gitPushRe   = regexp.MustCompile(gitAnchor + gitName + gitFlags + `\s+push` + gitEnd)
 )
 
 // fileTools carry a file path target (file_path, notebook_path), the only tools a file_glob can match.

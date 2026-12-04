@@ -404,9 +404,13 @@ func skipFlags(w []string, shortValue string, longValue ...string) []string {
 	return w
 }
 
-// gitSubcommand is the subcommand of a git command ("commit" for `git -C repo -c a=b commit -m x`), or "".
+// gitSubcommand is the subcommand of a git command ("commit" for `git -C repo -c a=b commit -m x`), or "". On Windows
+// git is git.exe, in any case, and its path may use backslashes.
 func gitSubcommand(words []string) string {
-	if len(words) == 0 || path.Base(words[0]) != "git" {
+	if len(words) == 0 {
+		return ""
+	}
+	if name := words[0][strings.LastIndexAny(words[0], `/\`)+1:]; name != "git" && !strings.EqualFold(name, "git.exe") {
 		return ""
 	}
 	for i := 1; i < len(words); i++ {

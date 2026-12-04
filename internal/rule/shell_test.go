@@ -19,6 +19,12 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		commit, push bool
 	}{
 		{`git commit -m x`, true, false},
+		{`git.exe commit -m x`, true, false}, // Windows
+		{`GIT.EXE push`, false, true},
+		{`'C:\Program Files\Git\cmd\git.exe' push`, false, true},
+		{`git.exe add -A; git.exe -C repo commit -m x`, true, false},
+		{`echo git.exe commit`, false, false},
+		{`git.exes commit`, false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

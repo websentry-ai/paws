@@ -267,7 +267,7 @@ func commandWords(seg []byte, words map[string]bool) {
 		case q != 0 && c == q:
 			q = 0
 			if p := prevByte(seg, from-1); p == '&' || p == '.' {
-				words[strings.ToLower(string(seg[from:i]))] = true
+				words[strings.ToLower(noScope(string(seg[from:i])))] = true
 			}
 			for k := from - 1; k <= i; k++ {
 				seg[k] = ' '
@@ -285,8 +285,19 @@ func commandWords(seg []byte, words map[string]bool) {
 		for j < len(seg) && isWordByte(seg[j]) {
 			j++
 		}
-		words[strings.ToLower(string(seg[i:j]))] = true
+		words[strings.ToLower(noScope(string(seg[i:j])))] = true
 	}
+}
+
+// noScope is a PowerShell name without its scope: global:p, script:p, local:p and private:p are p.
+func noScope(name string) string {
+	if i := strings.IndexByte(name, ':'); i >= 0 {
+		switch strings.ToLower(name[:i]) {
+		case "global", "script", "local", "private":
+			return name[i+1:]
+		}
+	}
+	return name
 }
 
 // prevByte is the last byte of b before i that isn't a space or a tab, or 0.
@@ -307,11 +318,14 @@ func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 
 // psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
 // outside quotes: Write-Output 'a; npm install x' is one command.
+// callOp is PowerShell's call operator and its whitespace at the start of a command.
+var callOp = regexp.MustCompile(`^&[ \t]+`)
+
 func psCommands(text string) []string {
 	parts := splitOutsideQuotes(text, psSplit)
 	for _, p := range parts {
-		if rest, ok := strings.CutPrefix(p, "& "); ok { // the call operator runs what follows it
-			parts = append(parts, strings.TrimSpace(rest))
+		if m := callOp.FindStringIndex(p); m != nil { // the call operator runs what follows it
+			parts = append(parts, strings.TrimSpace(p[m[1]:]))
 		}
 	}
 	return parts
@@ -371,6 +385,7 @@ func funcBodies(u string) (idle, called [][2]int) {
 		if i := strings.IndexByte(name, '('); i >= 0 { // function p($x), p()
 			name = name[:i]
 		}
+		name = noScope(name) // function global:p is called as p
 		defs = append(defs, def{name, m[0], end, [2]int{m[1] - 1, end}})
 		all = append(all, [2]int{m[1] - 1, end})
 	}
@@ -434,6 +449,8 @@ func closingQuote(s string, q byte) int {
 	for i := 0; i < len(s); i++ {
 		switch {
 		case q == '"' && s[i] == '`':
+			i++
+		case s[i] == q && i+1 < len(s) && s[i+1] == q: // '' (or "") is one quote inside the string
 			i++
 		case s[i] == q:
 			return i
@@ -577,6 +594,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	if t := noTicks(texts[len(texts)-1]); t != texts[len(texts)-1] {
 		texts = append(texts, t)
 	}
+	lines := len(texts) // the whole-line variants: as written, without comments, without ` escapes
 	for _, t := range texts {
 		for _, b := range psTexts(t, 0) {
 			texts = append(texts, b)
@@ -591,7 +609,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	// Start-Process's regexes are slow on a long line, so they run only on a line that names it (also as
 	// Start-Pro`cess, which noTicks reads as Start-Process).
 	proc := false
-	for _, t := range texts[:min(2, len(texts))] {
+	for _, t := range texts[:lines] {
 		l := strings.ToLower(t)
 		proc = proc || strings.Contains(l, "start-process") || strings.Contains(l, "saps")
 	}

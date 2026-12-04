@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Downloads the paws release binary for this platform into vendor/, verified against
-// the release's checksums.txt. Runs as postinstall; bin/paws.js calls it again only if
-// the binary is missing (e.g. npm was run with --ignore-scripts). No network after that.
+// the release's checksums.txt, then sets the install up (setUp). Runs as postinstall; when npm
+// skips lifecycle scripts (--ignore-scripts, or npm 11's allow-scripts), bin/paws.js does both on
+// its first run instead. No network after that.
 //
 // Asset names must match .goreleaser.yaml: paws_<version>_<os>_<arch>.tar.gz (.zip on Windows).
 "use strict";
@@ -195,7 +196,7 @@ function refreshHookCopy(bin) {
   } else {
     fs.renameSync(staged, copy);
   }
-  console.log(`updated the paws hook binary at ${copy}`);
+  console.error(`updated the paws hook binary at ${copy}`); // stderr: bin/paws.js may run this before a command's output
 }
 
 // elevated reports whether this Windows process runs elevated (high integrity), as `Run as
@@ -221,23 +222,29 @@ function useNativeLauncher(bin) {
   fs.renameSync(staged, launcher);
 }
 
-module.exports = { ensureBinary, BINARY };
+// setUp does what installing the package does once its binary is in place: the native launcher, and the hook
+// copy refreshed. Neither step fails the install or the command.
+function setUp(bin) {
+  try {
+    useNativeLauncher(bin);
+  } catch (err) {
+    // The Node launcher still works, just slower.
+    console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
+  }
+  try {
+    refreshHookCopy(bin);
+  } catch (err) {
+    console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
+  }
+}
+
+module.exports = { ensureBinary, setUp, BINARY };
 
 if (require.main === module) {
   ensureBinary().then(
     (bin) => {
       console.log(`paws ${pkg.version} installed at ${bin}`);
-      try {
-        useNativeLauncher(bin);
-      } catch (err) {
-        // The Node launcher still works, just slower.
-        console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
-      }
-      try {
-        refreshHookCopy(bin);
-      } catch (err) {
-        console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
-      }
+      setUp(bin);
     },
     (err) => {
       // Never fail the npm install: bin/paws.js retries on first run and reports the error there.

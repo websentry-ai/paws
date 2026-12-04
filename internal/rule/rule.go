@@ -90,8 +90,11 @@ type Rule struct {
 	Tags       []string   `yaml:"tags"`
 	Expect     []Expect   `yaml:"expect"` // checks of what should follow a block (see Expect); graded after the turn
 
-	ExpectErr  error          `yaml:"-"` // why an expect check was dropped (see Parse); the rule still loads
-	SourcePath string         `yaml:"-"`
+	ExpectErr  error  `yaml:"-"` // why an expect check was dropped (see Parse); the rule still loads
+	SourcePath string `yaml:"-"`
+	// PortalCopy, on a pack binding, is the portal rule for the same skill action (gate.Collect sets it): the gate
+	// uses that one instead whenever it can enforce.
+	PortalCopy *Rule          `yaml:"-"`
 	Body       string         `yaml:"-"` // the markdown after the frontmatter: the rule's README
 	re         *regexp.Regexp `yaml:"-"`
 	fileRe     *regexp.Regexp `yaml:"-"`

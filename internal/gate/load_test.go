@@ -3,8 +3,11 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/websentry-ai/paws/internal/rule"
 )
 
 func TestPawsDirsStopsAtRepoRoot(t *testing.T) {
@@ -204,5 +207,91 @@ func TestCollectSkipsASetAsidePortalFolder(t *testing.T) {
 	res := Collect(t.TempDir())
 	if len(res.Rules) != 1 || res.Rules[0].Name != "new" || len(res.Errs) != 0 {
 		t.Errorf("rules %+v, errors %v; want only the portal folder's rule", res.Rules, res.Errs)
+	}
+}
+
+// A pack binding the portal config also sets (the same skill, the binding's name as the action id, the same trigger)
+// gets the portal rule as its PortalCopy: both would deny the same call, and each would grade the one block. Other
+// bindings, a binding with a wider trigger, and the user's own rules get none.
+func TestCollectLinksAPackRuleToItsPortalCopy(t *testing.T) {
+	repo := trustEnv(t)
+	trust(t, repo)
+	user := UserDir()
+	mustMkdir(t, filepath.Join(user, "portal"))
+	mustWrite(t, filepath.Join(user, "portal", PortalRuleName("git", "git-commit", 0)+".md"), requireRule("git--git-commit", "git"))
+	mustMkdir(t, filepath.Join(user, "packs", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "commit.md"), requireRule("git-commit", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "push.md"), requireRule("git-push", "git"))          // no portal action
+	mustWrite(t, filepath.Join(user, "packs", "git", "other.md"), requireRule("git-commit", "humanizer")) // another skill
+	// A trusted repo's packs, and a single binding, the same.
+	mustMkdir(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git"))
+	mustWrite(t, filepath.Join(repo, ".paws", "packs", "_bindings", "source-control", "git", "commit.md"), requireRule("git-commit", "git"))
+	// A trusted repo's binding with that name but a wider trigger keeps gating the calls the portal's doesn't.
+	mustWrite(t, filepath.Join(repo, ".paws", "packs", "team", "commit.md"), strings.Replace(requireRule("git-commit", "git"), "event: pre-tool\n", "event: pre-tool\nmatcher:\n  command_regex: 'git (commit|push)'\n", 1))
+	// A rule outside packs with that name is the user's own.
+	mustWrite(t, filepath.Join(user, "own.md"), requireRule("git-commit", "git"))
+
+	var linked []string
+	for _, r := range Collect(filepath.Join(repo, "sub")).Rules {
+		if r.PortalCopy != nil {
+			rel, _ := filepath.Rel(RealPath(filepath.Dir(repo)), r.SourcePath)
+			if strings.HasPrefix(rel, "..") {
+				rel, _ = filepath.Rel(RealPath(user), r.SourcePath)
+			}
+			linked = append(linked, filepath.ToSlash(rel)+" -> "+r.PortalCopy.Name)
+		}
+	}
+	slices.Sort(linked)
+	want := []string{"packs/git/commit.md -> git--git-commit", "repo/.paws/packs/_bindings/source-control/git/commit.md -> git--git-commit"}
+	if !slices.Equal(linked, want) {
+		t.Errorf("linked:\n got %v\nwant %v", linked, want)
+	}
+}
+
+// The gate leaves a linked pack binding to its portal copy: one deny, by the portal rule. When the portal rule can't
+// enforce (its skill isn't installed, so it lets calls through), the binding gates as before.
+func TestDecideUsesThePortalCopy(t *testing.T) {
+	dryRun(t)
+	setHome(t, t.TempDir())
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "paws-home"))
+	user := UserDir()
+	mustWrite(t, filepath.Join(user, "portal", "git--git-commit.md"), requireRule("git--git-commit", "git"))
+	mustWrite(t, filepath.Join(user, "packs", "git", "commit.md"), requireRule("git-commit", "git"))
+	cwd := t.TempDir()
+	ev := Event{Kind: rule.KindTool, Tool: "Bash", Target: "git commit -m x", Cwd: cwd}
+	rules := Collect(cwd).Rules
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal skill missing: %v %q; want the pack binding to deny", d.Verdict, d.Reason)
+	}
+	mustWrite(t, filepath.Join(SkillTool.SkillDirs(cwd)[0], "git", "SKILL.md"), "---\nname: git\n---\n")
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git--git-commit)") {
+		t.Errorf("portal skill installed: %v %q; want one deny, by the portal rule", d.Verdict, d.Reason)
+	}
+	// The portal copy left out of the rules, or not applying to the call (a when that doesn't hold): the binding gates.
+	var packOnly []*rule.Rule
+	for _, r := range rules {
+		if r.PortalCopy != nil {
+			packOnly = append(packOnly, r)
+		}
+	}
+	if d := Decide(ev, packOnly); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal copy not in the rules: %v %q; want the binding to deny", d.Verdict, d.Reason)
+	}
+	packOnly[0].PortalCopy.When = []rule.Condition{{Kind: rule.WhenRepoMarker, Arg: "no-such-marker"}}
+	if d := Decide(ev, rules); d.Verdict != Deny || !strings.Contains(d.Reason, "(rule git-commit)") {
+		t.Errorf("portal copy's when doesn't hold: %v %q; want the binding to deny", d.Verdict, d.Reason)
+	}
+}
+
+// PortalRuleName keeps a plain id, numbers a missing one by position, and gives an id it had to cut a hash of the
+// original.
+func TestPortalRuleName(t *testing.T) {
+	for id, want := range map[any]string{"git-commit": "git--git-commit", float64(7): "git--7", nil: "git--3"} {
+		if got := PortalRuleName("git", id, 2); got != want {
+			t.Errorf("PortalRuleName(%v) = %q, want %q", id, got, want)
+		}
+	}
+	if got := PortalRuleName("git", "a b", 0); !strings.HasPrefix(got, "git--a-b-") || len(got) != len("git--a-b-")+8 {
+		t.Errorf(`PortalRuleName("a b") = %q, want git--a-b- and 8 hex digits`, got)
 	}
 }

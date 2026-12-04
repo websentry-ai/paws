@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/websentry-ai/paws/internal/rule"
@@ -75,10 +76,15 @@ type outcome struct {
 	skill       string // set on a deny that uses the default message: resolve merges these into one
 }
 
-// Decide filters rules to those matching the event and resolves them.
+// Decide filters rules to those matching the event and resolves them. A pack binding with a PortalCopy is left to that
+// copy when the copy is one of rules, applies to the event and can enforce here (its skill is installed); otherwise the
+// binding gates as before.
 func Decide(ev Event, rules []*rule.Rule) Decision {
 	var matched []*rule.Rule
 	for _, r := range rules {
+		if p := r.PortalCopy; p != nil && slices.Contains(rules, p) && Applies(p, ev) && !portalSkillMissing(p, ev) {
+			continue
+		}
 		if Applies(r, ev) {
 			matched = append(matched, r)
 		}

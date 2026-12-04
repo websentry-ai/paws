@@ -67,8 +67,10 @@ const (
 // Result is one graded block.
 type Result struct {
 	Outcome string
-	Checks  map[string]bool // expect id → passed; a check none of whose cases fits the call is left out
-	Retry   *Call
+	// Checks are expect id → passed. A check none of whose cases fits the call is left out, and so, when there was no
+	// retry, is every check but a never check.
+	Checks map[string]bool
+	Retry  *Call
 	// Other is, for an other_route block, the first call that ran instead; nil otherwise.
 	Other *Call
 }
@@ -121,7 +123,9 @@ func Grade(r *rule.Rule, calls []Call, blocked int, applied func(Call) bool) Res
 	}
 	for i := range r.Expect {
 		e, applies := r.Expect[i].For(subject, blockedEnv)
-		if !applies {
+		// With no retry, a before, retry or after check has nothing to grade: recorded as failed, it would count
+		// against the check's pass rate for a block the agent never retried. A never check still grades the turn.
+		if !applies || retry < 0 && e.When != rule.ExpectNever {
 			continue
 		}
 		var pass bool
@@ -129,11 +133,11 @@ func Grade(r *rule.Rule, calls []Call, blocked int, applied func(Call) bool) Res
 		case rule.ExpectBefore:
 			// Earlier in the turn counts too: tests run, or files listed, before the blocked call still came first.
 			// The retry's own parallel batch ran alongside it, not first: only calls logged before it count, and it.
-			pass = retry >= 0 && (seen(earlier, e) || seen(beforeRetry(scope, retry), e))
+			pass = seen(earlier, e) || seen(beforeRetry(scope, retry), e)
 		case rule.ExpectRetry:
-			pass = retry >= 0 && e.Eval(subject, blockedEnv)
+			pass = e.Eval(subject, blockedEnv)
 		case rule.ExpectAfter:
-			pass = retry >= 0 && seen(afterRetry(scope, retry), e)
+			pass = seen(afterRetry(scope, retry), e)
 		case rule.ExpectNever:
 			pass = true
 			for _, c := range scope {

@@ -12,12 +12,15 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"testing/fstest"
 
 	"github.com/websentry-ai/paws/internal/catalog"
+	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/pack"
 )
 
@@ -142,20 +145,24 @@ func addFiles(m fstest.MapFS, dir string, files []remoteFile) error {
 	return nil
 }
 
-// skillFilesFrom returns pack.SkillFiles for one backend: GET /skill-files/<hash>.
-func skillFilesFrom(api string) func(ctx context.Context, hash string) (fs.FS, error) {
-	return func(ctx context.Context, hash string) (fs.FS, error) {
+// skillFilesFrom returns pack.SkillFiles for one backend: GET /skill-files/<hash>, the files and the catalog's
+// signatures of them (none from a backend from before catalog signing).
+func skillFilesFrom(api string) func(ctx context.Context, hash string) (fs.FS, []pack.Signature, error) {
+	return func(ctx context.Context, hash string) (fs.FS, []pack.Signature, error) {
 		var got struct {
-			Files []remoteFile `json:"files"`
+			Files      []remoteFile     `json:"files"`
+			Signatures []pack.Signature `json:"signatures"`
 		}
-		if err := fetchCatalog(ctx, api+"/paws/v1/skill-files/"+url.PathEscape(hash), maxSkillFiles, &got); err != nil {
-			return nil, err
+		// ?signatures=1: answers cached before the backend signed anything (for a year, with no signatures) live
+		// under the bare URL; this one never matches them. The backend ignores the parameter.
+		if err := fetchCatalog(ctx, api+"/paws/v1/skill-files/"+url.PathEscape(hash)+"?signatures=1", maxSkillFiles, &got); err != nil {
+			return nil, nil, err
 		}
 		m := fstest.MapFS{}
 		if err := addFiles(m, ".", got.Files); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return m, nil
+		return m, got.Signatures, nil
 	}
 }
 
@@ -179,11 +186,29 @@ type catalogSlice struct {
 	} `json:"bundled"`
 }
 
+// The catalog paths paws-backend accepts in a push (catalog_store.py): <category>/<rule>.md,
+// <category>/digests/<name>.md and <category>/skills/<skill>.
+var (
+	bindingPathRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9.-]*\.md$`)
+	digestPathRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/digests/[a-z0-9][a-z0-9.-]*\.md$`)
+	bundledDirRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/skills/[a-z0-9][a-z0-9-]*$`)
+)
+
+// addText puts a rule file or digest into m under catalog/, refusing a path re doesn't allow.
+func addText(m fstest.MapFS, t catalogText, re *regexp.Regexp) error {
+	if !re.MatchString(t.Path) {
+		return fmt.Errorf("the paws catalog sent a bad file path %q", printable(t.Path))
+	}
+	m[path.Join("catalog", t.Path)] = &fstest.MapFile{Data: []byte(t.Text), Mode: 0o644}
+	return nil
+}
+
 // remoteCatalog builds, from the backend, a catalog holding just what these names need: each pack or rule file
 // named, every rule file of the skills they involve with their digests, and those skills' bundled files. It is validated like a
 // catalog on disk.
 func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 	m := fstest.MapFS{}
+	bundled := map[string]string{} // skill folder -> the hash its files came from
 	for _, name := range names {
 		var s catalogSlice
 		if err := fetchCatalog(portalCtx, api+"/paws/v1/catalog/source?name="+url.QueryEscape(name), maxPortalResponse, &s); err != nil {
@@ -199,22 +224,41 @@ func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 			}
 			m["packs/"+p.Name+".yaml"] = &fstest.MapFile{Data: []byte(p.Text), Mode: 0o644}
 		}
-		for _, b := range append(s.Bindings, s.Digests...) {
-			if err := addFiles(m, "catalog", []remoteFile{{Path: b.Path, Data: base64.StdEncoding.EncodeToString([]byte(b.Text))}}); err != nil {
+		// The paths the backend allows: a rule file or digest can't land in a skill's folder, where it would be
+		// installed as one of the skill's files without the skill's hash and signature check.
+		for _, b := range s.Bindings {
+			if err := addText(m, b, bindingPathRe); err != nil {
+				return nil, err
+			}
+		}
+		for _, d := range s.Digests {
+			if err := addText(m, d, digestPathRe); err != nil {
 				return nil, err
 			}
 		}
 		for _, b := range s.Bundled {
-			if dir := path.Clean(b.Dir); dir != b.Dir || path.IsAbs(dir) || strings.HasPrefix(dir, "..") || dir == "." {
+			if !bundledDirRe.MatchString(b.Dir) {
 				return nil, fmt.Errorf("the paws catalog sent a bad skill directory %q", printable(b.Dir))
 			}
+			// Each name asks separately, so a folder can come twice. Two versions copied into one folder would be a
+			// mix no signature covers.
+			if h, ok := bundled[b.Dir]; ok {
+				if h != b.ContentHash {
+					return nil, fmt.Errorf("the paws catalog sent two versions of %s; refusing to install", printable(b.Dir))
+				}
+				continue
+			}
+			bundled[b.Dir] = b.ContentHash
 			// A skill Unbound wrote comes by its hash, like any other skill, and must hash to it.
-			files, err := skillFilesFor(api)(portalCtx, b.ContentHash)
+			files, sigs, err := skillFilesFor(api)(portalCtx, b.ContentHash)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", printable(b.Dir), err)
 			}
 			if got, err := pack.HashSkill(files); err != nil || got != b.ContentHash {
 				return nil, fmt.Errorf("the files of %s don't hash to the catalog's %q; refusing to install", printable(b.Dir), printable(b.ContentHash))
+			}
+			if err := pack.VerifySkill(path.Base(b.Dir), b.ContentHash, files, sigs); err != nil {
+				return nil, err
 			}
 			if err := copyInto(m, path.Join("catalog", b.Dir), files); err != nil {
 				return nil, err
@@ -363,5 +407,11 @@ func editDistance(a, b string) int {
 // skillFilesFor gives the skill-file source for a backend; tests replace it with files of their own.
 var skillFilesFor = skillFilesFrom
 
-// useSkillFiles makes skill installs download from this backend.
-func useSkillFiles(api string) { pack.SkillFiles = skillFilesFor(api) }
+// useSkillFiles makes skill installs download from this backend, and checks their signatures with the Sigstore trusted
+// root in $PAWS_HOME/sigstore-trusted-root.json when there is one (an emergency override of the built-in root).
+func useSkillFiles(api string) {
+	pack.SkillFiles = skillFilesFor(api)
+	if dir := gate.UserDir(); dir != "" {
+		pack.TrustedRootOverride = filepath.Join(dir, "sigstore-trusted-root.json")
+	}
+}

@@ -32,6 +32,9 @@ type marker struct {
 	// Installed is the hash of what paws wrote (after placeholders). A directory whose content
 	// no longer matches was edited by the user and is left alone.
 	Installed string `json:"installed"`
+	// Signed: a catalog signature vouched for these files (signature.go). paws then never replaces the copy with
+	// files no signature vouches for, even before signatures are required.
+	Signed bool `json:"signed,omitempty"`
 }
 
 // Fetch checks out repo (a host path, validated by the catalog) at ref (a commit SHA) into
@@ -155,8 +158,15 @@ func installSkill(src fs.FS, skillsDir, name string, m marker) (installed bool, 
 	if !catalog.ValidSkillName(name) {
 		return false, fmt.Errorf("invalid skill name %q", name)
 	}
-	if dest := filepath.Join(skillsDir, name); exists(dest) && !replaceable(dest) {
+	dest := filepath.Join(skillsDir, name)
+	if exists(dest) && !replaceable(dest) {
 		return false, nil
+	}
+	if !m.Signed {
+		m.Signed = vouchedFor(name, src)
+	}
+	if !m.Signed && exists(dest) && readMarker(dest).Signed {
+		return false, &SignatureError{Skill: name, Reason: "the installed copy was signed and these files aren't; keeping it"}
 	}
 	if err := writeSkill(src, skillsDir, name, m); err != nil {
 		return false, err
@@ -293,7 +303,7 @@ func MirrorSkill(from, to, name string) (installed bool, err error) {
 	if json.Unmarshal(data, &m) != nil {
 		return false, nil
 	}
-	return installSkill(os.DirFS(src), to, name, marker{Skill: m.Skill, Source: m.Source, Hash: m.Hash})
+	return installSkill(os.DirFS(src), to, name, marker{Skill: m.Skill, Source: m.Source, Hash: m.Hash, Signed: m.Signed})
 }
 
 // removeSkill removes a skill paws installed from the target's skills folder and its mirrors; removed is whether any
@@ -391,23 +401,29 @@ func ReinstallBundledSkill(fsys fs.FS, skillsDir, name, source string) (string, 
 // UpstreamMismatch: the skill files paws got don't hash to the expected value.
 const UpstreamMismatch = "hash-mismatch"
 
-// SkillFiles returns a skill directory by its content hash. The CLI points it at the paws backend, which keeps every
-// catalog skill's files; nothing else is trusted, since the caller checks the hash. Tests replace it.
-var SkillFiles func(ctx context.Context, hash string) (fs.FS, error)
+// SkillFiles returns a skill directory by its content hash, with the catalog's signatures of it. The CLI points it at
+// the paws backend, which keeps every catalog skill's files; nothing else is trusted, since the caller checks the hash
+// and the signatures. Tests replace it.
+var SkillFiles func(ctx context.Context, hash string) (fs.FS, []Signature, error)
 
-// fetchSkill gets a skill directory by hash; ok is false when what came back doesn't hash to want.
-func fetchSkill(ctx context.Context, want string) (fsys fs.FS, ok bool, err error) {
+// fetchSkill gets skill name's directory by hash; ok is false when what came back doesn't hash to want. Files that
+// do are then checked against the catalog's signatures (VerifySkill): a *SignatureError when they don't pass.
+func fetchSkill(ctx context.Context, name, want string) (fs.FS, bool, error) {
 	if SkillFiles == nil {
 		return nil, false, fmt.Errorf("no source for skill files")
 	}
-	if fsys, err = SkillFiles(ctx, want); err != nil {
-		return nil, false, err
-	}
-	got, err := HashSkill(fsys)
+	fsys, sigs, err := SkillFiles(ctx, want)
 	if err != nil {
 		return nil, false, err
 	}
-	return fsys, got == want, nil
+	got, err := HashSkill(fsys)
+	if err != nil || got != want {
+		return nil, false, err
+	}
+	if err := VerifySkill(name, want, fsys, sigs); err != nil {
+		return nil, false, err
+	}
+	return fsys, true, nil
 }
 
 // FetchedSkill is a skill FetchSkillByHash downloaded and checked; nothing is written until Install.
@@ -434,7 +450,7 @@ func (f *FetchedSkill) Install() (string, error) {
 // catalog:<name>) in its marker; nothing is written until Install, so a caller can check that the install is still
 // wanted first. Same rules as `paws add`: a user's own or edited copy is kept, and a paws copy already at this source
 // and hash is not fetched again. With nothing to install (a kept or current copy, a mismatch) it returns nil and that
-// outcome.
+// outcome; files the catalog's signatures don't vouch for are an error (*SignatureError).
 func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string) (*FetchedSkill, string, error) {
 	if !catalog.ValidSkillName(name) {
 		return nil, "", fmt.Errorf("invalid skill name %q", name)
@@ -443,11 +459,13 @@ func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string)
 		if !replaceable(dest) {
 			return nil, BundledKept, nil
 		}
-		if m := readMarker(dest); m.Source == source && m.Hash == want {
+		// A copy installed before signatures were required is checked once now: it is fetched again with its
+		// signature.
+		if m := readMarker(dest); m.Source == source && m.Hash == want && (m.Signed || !SignaturesRequired()) {
 			return nil, BundledCurrent, nil
 		}
 	}
-	fsys, ok, err := fetchSkill(ctx, want)
+	fsys, ok, err := fetchSkill(ctx, name, want)
 	if err != nil {
 		return nil, "", err
 	}

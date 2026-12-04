@@ -24,10 +24,12 @@ func serveSkills(t *testing.T, get func(ctx context.Context, hash string) (fs.FS
 	t.Helper()
 	asked := &[]string{}
 	orig := skillFilesFor
-	skillFilesFor = func(string) func(context.Context, string) (fs.FS, error) {
-		return func(ctx context.Context, hash string) (fs.FS, error) {
+	// No signatures: the catalog's state until the signing workflow runs.
+	skillFilesFor = func(string) func(context.Context, string) (fs.FS, []pack.Signature, error) {
+		return func(ctx context.Context, hash string) (fs.FS, []pack.Signature, error) {
 			*asked = append(*asked, hash)
-			return get(ctx, hash)
+			files, err := get(ctx, hash)
+			return files, nil, err
 		}
 	}
 	t.Cleanup(func() { skillFilesFor = orig })
@@ -375,6 +377,77 @@ func TestSyncInstallsAnApprovedUpdate(t *testing.T) {
 	}
 	if st := loadPortalState(); st.AppliedHash != "h2" {
 		t.Errorf("applied hash %q, want h2", st.AppliedHash)
+	}
+}
+
+// Once signatures are required, a catalog skill with none is not installed: sync says why, and an installed
+// version keeps serving until a signed one comes.
+func TestSyncRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
+	home, srv := syncEnv(t)
+	v1 := fakeUpstream(t, "# humanizer v1\n")
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", humanizerSkill(v1))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("rollout: an unsigned skill still installs; exit %d, output %q", code, out)
+	}
+
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "1")
+	v2 := fakeUpstream(t, "# humanizer v2\n")
+	srv.configHash = "h2"
+	srv.config = configJSON(t, "h2", humanizerSkill(v2))
+	code, errOut := capture(t, &os.Stderr, func() int {
+		code, _ := captureStdout(t, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog signing workflow; not installed; keeping the installed version") {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	skills := filepath.Join(os.Getenv("HOME"), ".claude", "skills")
+	if data, _ := os.ReadFile(filepath.Join(skills, "humanizer", "SKILL.md")); string(data) != "# humanizer v1\n" {
+		t.Errorf("installed SKILL.md %q, want v1 kept", data)
+	}
+	if st := loadPortalState(); st.AppliedHash != "h1" {
+		t.Errorf("applied hash %q, want h1 until a signed version installs", st.AppliedHash)
+	}
+
+	os.RemoveAll(filepath.Join(skills, "humanizer"))
+	srv.configHash = "h3"
+	srv.config = configJSON(t, "h3", humanizerSkill(v2))
+	code, out := captureStdout(t, func() int { return Sync(nil) })
+	if code != 0 || !strings.Contains(out, "  skipped humanizer: its files are not signed by Unbound's catalog signing workflow; not installed") {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(skills, "humanizer")); !os.IsNotExist(err) {
+		t.Error("an unsigned skill was installed")
+	}
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[]" {
+		t.Errorf("portal files %s; no rule goes live without its skill", got)
+	}
+}
+
+// Turning signatures on re-applies a config applied before, though its hash hasn't changed: each catalog skill is
+// checked once, and an unsigned one is refused while its installed copy keeps serving.
+func TestRequiringSignaturesRechecksAnAppliedConfig(t *testing.T) {
+	_, srv := syncEnv(t)
+	v1 := fakeUpstream(t, "# humanizer v1\n")
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", humanizerSkill(v1))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("rollout: exit %d, output %q", code, out)
+	}
+	if code, _ := captureStdout(t, func() int { return Sync(nil) }); code != 0 || loadPortalState().AppliedHash != "h1" {
+		t.Fatalf("unchanged config: exit %d", code)
+	}
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "1")
+	code, errOut := capture(t, &os.Stderr, func() int {
+		code, _ := captureStdout(t, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog signing workflow; not installed; keeping the installed version") {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	if st := loadPortalState(); st.SignaturesChecked {
+		t.Error("a failed check must be retried")
 	}
 }
 

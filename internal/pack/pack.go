@@ -355,7 +355,7 @@ func (s *State) needs(skill string) bool {
 }
 
 // installBindingSkill installs the skill a require-skill binding names: an upstream skill from the paws backend by
-// its pinned content hash (checked here), or one from the catalog's own skills/ directory.
+// its pinned content hash and the catalog's signature (checked here), or one from the catalog's own skills/ directory.
 func installBindingSkill(c *catalog.Catalog, b *catalog.Binding, skillsDir string) (bool, error) {
 	if !catalog.ValidSkillName(b.Action.Skill) {
 		return false, fmt.Errorf("invalid skill name %q", b.Action.Skill)
@@ -371,7 +371,7 @@ func installBindingSkill(c *catalog.Catalog, b *catalog.Binding, skillsDir strin
 		}
 		return installSkill(src, skillsDir, b.Action.Skill, marker{Skill: b.Action.Skill, Source: "catalog:" + catalog.LocalSkillDir(b)})
 	}
-	fsys, ok, err := fetchSkill(context.Background(), u.ContentHash)
+	fsys, ok, err := fetchSkill(context.Background(), b.Action.Skill, u.ContentHash)
 	if err != nil {
 		return false, err
 	}

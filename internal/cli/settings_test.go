@@ -335,7 +335,7 @@ func TestGuardedCommandInSh(t *testing.T) {
 		}
 	}
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "unbound-paws"), []byte("#!/bin/sh\n/bin/cat\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, exe("unbound-paws")), []byte("#!/bin/sh\n/bin/cat\n"), 0o755)
 	if code, out, errOut := run(bin+":"+empty, "PreToolUse", `{"tool":"x"}`); code != 0 || out != `{"tool":"x"}` || errOut != "" {
 		t.Errorf("with paws: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -445,7 +445,7 @@ func TestWriteSettingsKeepsALink(t *testing.T) {
 	if !strings.Contains(string(data), pawsCmd[1:10]) || !strings.Contains(string(data), `"haiku"`) {
 		t.Errorf("the linked file should hold the hook and keep its settings: %s", data)
 	}
-	if st, _ := os.Stat(real); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(real); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want the file's own 0640", st.Mode().Perm())
 	}
 }

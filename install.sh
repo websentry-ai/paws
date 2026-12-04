@@ -18,6 +18,7 @@
 # PAWS_INSTALL_DIR  install somewhere else (PATH is then left to you)
 # PAWS_DOWNLOAD_BASE  a mirror holding the same release assets (needs a version argument)
 # PAWS_NO_MODIFY_PATH=1  never edit a shell rc file
+# PAWS_INSTALL_PS1_URL  in Git Bash on Windows: hand over to this install.ps1, not the release's (for testing)
 set -euo pipefail
 
 VERSION="${1:-}"
@@ -45,11 +46,13 @@ case "$(uname -s)" in
   *) fail "$(uname -s) isn't supported by this script" ;;
 esac
 
-# Git Bash, MSYS2 or Cygwin on Windows: hand over to the Windows installer, install.ps1 from the latest release (or
-# the mirror). It installs unbound-paws.exe and adds it to the user PATH that every Windows terminal reads.
+# Git Bash, MSYS2 or Cygwin on Windows: hand over to the Windows installer, install.ps1 from the latest release. It
+# installs unbound-paws.exe and adds it to the user PATH that every Windows terminal reads. The script always comes
+# from this repo's release, never from PAWS_DOWNLOAD_BASE: a mirror is trusted only for archives that checksums.txt
+# (and, with cosign, its signature) can check. PAWS_INSTALL_PS1_URL names another copy, for testing a branch.
 if [ "$os" = windows ]; then
   command -v curl >/dev/null 2>&1 || fail "needs curl"
-  ps1="${PAWS_DOWNLOAD_BASE:-https://github.com/$REPO/releases/latest/download}/install.ps1"
+  ps1="${PAWS_INSTALL_PS1_URL:-https://github.com/$REPO/releases/latest/download/install.ps1}"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL -o "$tmp/install.ps1" "$ps1" || fail "download failed: $ps1"

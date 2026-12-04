@@ -179,6 +179,8 @@ exit /b %ERRORLEVEL%
 
       $defaultDir = Join-Path $env:USERPROFILE '.local\bin'
       $dir = if ($env:PAWS_INSTALL_DIR) { $env:PAWS_INSTALL_DIR } else { $defaultDir }
+      # A relative folder is relative to this PowerShell location; .NET's file calls below would use the process's.
+      $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
       New-Item -ItemType Directory -Force -Path $dir | Out-Null
       $target = Join-Path $dir 'unbound-paws.exe'
       Install-Exe "$tmp\paws.exe" $target

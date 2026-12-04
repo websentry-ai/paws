@@ -92,6 +92,38 @@ func TestLogTelemetryIsCountOnly(t *testing.T) {
 	}
 }
 
+// A paws that holds the rotation lock rotates alone: another process past the size limit leaves the log for it, so
+// it can't rename the fresh log over audit.log.1. Once the holder lets go, the next call rotates.
+func TestAuditRotationLock(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	old := maxAuditBytes
+	maxAuditBytes = 100
+	defer func() { maxAuditBytes = old }()
+	log := filepath.Join(home, ".paws", "audit.log")
+	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, ok := rotateLock(log) // another paws, mid-rotation
+	if !ok {
+		t.Fatal("could not take the rotation lock")
+	}
+	if _, ok := rotateLock(log); ok {
+		t.Fatal("a second holder took the rotation lock")
+	}
+	for i := 0; i < 5; i++ {
+		LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	}
+	if _, err := os.Stat(log + ".1"); err == nil {
+		t.Fatal("rotated while another paws held the rotation lock")
+	}
+	unlock()
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	if _, err := os.Stat(log + ".1"); err != nil {
+		t.Fatalf("the log should rotate once the lock is free: %v", err)
+	}
+}
+
 func TestAuditRotates(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)

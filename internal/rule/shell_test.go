@@ -53,7 +53,19 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo "a; try { git push }"`, false, false}, // a block keyword inside quotes starts nothing
 		{`if ($a) { if ($b) { git push } }`, false, true},
 		{`try { if ($b) { git commit -m x } } catch { }`, true, false},
-		{`Write-Output { git push }`, false, false}, // a script block that isn't run
+		{`Write-Output { git push }`, false, false},                 // a script block that isn't run
+		{`$repos | ForEach-Object { git -C $_ push }`, false, true}, // script blocks PowerShell runs
+		{`1..3 | % { git commit -m x }`, true, false},
+		{`Invoke-Command -ScriptBlock { git push }`, false, true},
+		{`& { git push }`, false, true},
+		{`. { git commit -m x }`, true, false},
+		{`@(git push)`, false, true},
+		{`function p { git push }; p`, false, true},
+		{`echo "% { git push }"`, false, false},
+		{"g`it push", false, true}, // PowerShell's ` escape
+		{"git com`mit -m x", true, false},
+		{"Write-Output `\"; try { git push } # `\"", false, true},
+		{"echo '`git push'", false, false},
 		{`Write-Output 'x; if ($y) { git commit -m z }'`, false, false},
 		{`Write-Output "a"; try { git push } catch { }`, false, true},
 		{`if ($m -eq "a;b") { git push }`, false, true},
@@ -165,6 +177,7 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		`git commit -m "npm install posthog-js"`:         false,
 		`if ($ok) { npm install posthog-js }`:            true, // PowerShell blocks
 		`if ($a) { if ($b) { npm install posthog-js } }`: true,
+		"if ($ok) {\r\n  npm install posthog-js\r\n}":    true,
 		`Write-Output "try { npm install posthog-js }"`:  false,
 	} {
 		if got := r.Matches("Bash", line); got != want {
@@ -173,6 +186,10 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !sudo.Matches("Bash", `sudo npm install x`) {
 		t.Error("a rule about sudo itself still sees it")
+	}
+	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
+		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
 	}
 	// Each line starts with cd, so only a command the parser found can match these anchored regexes.
 	for line, rx := range map[string]string{

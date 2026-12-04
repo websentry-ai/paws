@@ -30,7 +30,7 @@ Loads humanizer before a PR body goes out.
 | `pre-push` | a Bash call that runs `git push` anywhere in it | the command |
 | `session-start` | a session starting | `startup`, `resume`, `clear` or `compact` |
 
-On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, an `if`/`try`/`catch` block, `pwsh -Command`, `iex`, `cmd /c` and `$out = git push`. They do not see git spelled with PowerShell escapes (``g`it``) or started by `Start-Process`. A `command_regex` also sees the command that starts a PowerShell block, so `^git push` matches `if ($ok) { git push }`.
+On Windows, `pre-commit` and `pre-push` also see git in PowerShell's forms: `& "git.exe"`, a block (`if`, `try`, `catch`, `% { }`, `ForEach-Object { }`, `& { }`), `pwsh -Command`, `iex`, `cmd /c`, `$out = git push` and ``g`it``. They do not see git started by `Start-Process`. A `command_regex` also sees the command that starts a PowerShell block, so `^git push` matches `if ($ok) { git push }`.
 
 Per tool, `pre-tool` matches against:
 

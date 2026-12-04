@@ -78,7 +78,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{"cat > a.md <<EOF\nStart-Process git -ArgumentList push\nEOF\nif ($ok) { git push }", false, true},
 		{"cat <<-EOF\n\tif ($x) { git commit -m y }\n\tEOF", false, false},
 		{"cat <<A <<B\nfirst\nA\nif ($ok) { git push }\nB", false, false}, // two heredocs: both bodies are text
-		{"bash <<'EOF'\ngit push\nEOF", false, true},                      // a heredoc a shell runs
+		{`echo done # ; if ($ok) { git push }`, false, false},             // a comment
+		{"echo done # note\nif ($ok) { git push }", false, true},
+		{`echo ${#arr} ; if ($ok) { git push }`, false, true},
+		{`if (!(git push)) { x }`, false, true},
+		{"bash <<'EOF'\ngit push\nEOF", false, true}, // a heredoc a shell runs
 		{`Start-Job -Name release -ScriptBlock { git push } | Wait-Job`, false, true},
 		{`Invoke-Command -ComputerName "build 1" -ScriptBlock { git commit -m x }`, true, false},
 		{`Start-Process git -ArgumentList push -Wait`, false, true},

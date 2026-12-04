@@ -103,7 +103,7 @@ func psTexts(line string, depth int) []string {
 	// (Write-Output (git push)). Not one after a word, $, @ or ] (gitStart has those), nor one in quotes.
 	var parens []int
 	for i := 0; i < len(u); i++ {
-		if u[i] == '(' && !inside(i, bodies) && (i == 0 || strings.IndexByte(" \t\n;&|{}(=,", u[i-1]) >= 0) {
+		if u[i] == '(' && !inside(i, bodies) && (i == 0 || strings.IndexByte(" \t\n;&|{}(=,!", u[i-1]) >= 0) {
 			parens = append(parens, i)
 		}
 	}
@@ -294,15 +294,23 @@ func anyText(texts []string, re *regexp.Regexp) bool {
 	return false
 }
 
-// unquoted blanks the separators and braces inside PowerShell quotes ('...' as is, "..." with ` escapes; a ` outside
-// quotes escapes too), keeping each byte's place.
+// unquoted blanks the separators, braces and parentheses inside PowerShell quotes ('...' as is, "..." with ` escapes;
+// a ` outside quotes escapes too) and inside a # comment, keeping each byte's place.
 func unquoted(line string) string {
 	b := []byte(line)
 	var q byte
 	for i := 0; i < len(b); i++ {
 		switch c := b[i]; {
+		case q == '#': // a comment, to the end of its line
+			if c == '\n' {
+				q = 0
+			} else if strings.IndexByte(";&|{}()", c) >= 0 {
+				b[i] = ' '
+			}
 		case c == '`' && q != '\'':
 			i++
+		case q == 0 && c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", b[i-1]) >= 0):
+			q = '#'
 		case q == 0 && (c == '\'' || c == '"'):
 			q = c
 		case q == c:

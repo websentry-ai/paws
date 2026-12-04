@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +43,52 @@ func TurnCalls(transcriptPath string, until time.Time) ([]outcome.Call, time.Tim
 	}
 	sort.SliceStable(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
 	return calls, start, nil
+}
+
+// EarlierCalls reads the main conversation's calls in the last n turns before until, none before since, oldest
+// first. Subagents' logs aren't read: a before check counts the main conversation's own work. The log is read to the
+// end, so a call refused after until still reads as refused; a log that can't be read through is an error.
+func EarlierCalls(transcriptPath string, since, until time.Time, n int) ([]outcome.Call, error) {
+	calls, _, err := readTurnLog(transcriptPath, "", since, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	prompts, err := promptTimes(transcriptPath, since, until)
+	if err != nil {
+		return nil, err
+	}
+	cutoff := since // fewer than n prompts in the window: the turn it began in is one of the n
+	if len(prompts) >= n {
+		cutoff = prompts[len(prompts)-n]
+	}
+	return slices.DeleteFunc(calls, func(c outcome.Call) bool { return c.At.Before(cutoff) || !c.At.Before(until) }), nil
+}
+
+// promptTimes are when the prompts logged from since up to, not at, until were sent, oldest first: each begins a turn.
+func promptTimes(path string, since, until time.Time) ([]time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []time.Time
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 && bytes.Contains(line, []byte(`"type":"user"`)) && gate.IsUserPromptLine(line) {
+			var rec struct {
+				Timestamp time.Time `json:"timestamp"`
+			}
+			if json.Unmarshal(line, &rec) == nil && !rec.Timestamp.Before(since) && rec.Timestamp.Before(until) {
+				out = append(out, rec.Timestamp)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // lastTail is how much of a log's end LastRecordAt and StopRecordAt read: the turn's last records sit in it.
@@ -152,6 +200,7 @@ type turnLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Cwd       string    `json:"cwd"` // where the session ran: a relative SKILL.md path is read from it
 	Message   struct {
+		ID      string          `json:"id"` // an assistant message's: the calls it holds are one parallel batch
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -168,7 +217,8 @@ type turnBlock struct {
 }
 
 // readTurnLog reads one log's calls. With a zero since, the turn starts at the log's last prompt (a user record
-// that isn't a tool result or a meta message); a subagent log takes the main conversation's start instead.
+// that isn't a tool result or a meta message); otherwise every call from since on counts, across prompts (a subagent
+// log takes the main conversation's start).
 func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, time.Time, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -202,7 +252,9 @@ func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, ti
 					for _, b := range blocks {
 						if b.Type == "tool_use" && b.Name != "" {
 							byID[b.ID] = len(calls)
-							calls = append(calls, toCall(b, rec.Timestamp, agent, rec.Cwd))
+							c := toCall(b, rec.Timestamp, agent, rec.Cwd)
+							c.Batch = rec.Message.ID
+							calls = append(calls, c)
 						}
 					}
 				case rec.Type == "user":
@@ -214,8 +266,10 @@ func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, ti
 				}
 			}
 		}
-		if err != nil {
+		if errors.Is(err, io.EOF) {
 			break
+		} else if err != nil {
+			return nil, start, err // a log read in part would grade what it missed as never done
 		}
 	}
 	for i := range calls {

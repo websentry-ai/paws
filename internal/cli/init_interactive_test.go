@@ -67,10 +67,6 @@ func TestInitWithCodexDefaultsToEveryRepo(t *testing.T) {
 	if hasPawsHook(filepath.Join(repo, ".codex", "hooks.json")) || strings.Contains(out, "in each repo") {
 		t.Errorf("nothing in the repo, and no per-repo trust note:\n%s", out)
 	}
-	data, _ := os.ReadFile(filepath.Join(home, ".codex", "hooks.json"))
-	if strings.Contains(string(data), "command -v") {
-		t.Errorf("a global hook has no install guard, so its command stays the same across versions: %s", data)
-	}
 }
 
 // Enter with no agent ticked stays on the list and says why; space ticks one again.

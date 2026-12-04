@@ -1,10 +1,12 @@
 package codex
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -434,6 +436,69 @@ func (t turns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, error) {
 	}
 	sortCalls(calls)
 	return calls, start, nil
+}
+
+// EarlierCalls are the main thread's calls in the last n turns before until, none before since, oldest first. The
+// ledger is read whole, a line at a time (see ledgerSince), so a busy session's window is complete; a ledger that is
+// there but can't be read is an error.
+func (t turns) EarlierCalls(since, until time.Time, n int) ([]outcome.Call, error) {
+	recs, err := ledgerSince(ledgerPath(t.session, ""), since)
+	if err != nil {
+		return nil, err
+	}
+	began := map[string]time.Time{} // each turn's first record in the window
+	for _, r := range recs {
+		if r.Turn != "" && r.At.Before(until) && (began[r.Turn].IsZero() || r.At.Before(began[r.Turn])) {
+			began[r.Turn] = r.At
+		}
+	}
+	var order []string
+	for turn := range began {
+		order = append(order, turn)
+	}
+	sort.Slice(order, func(i, j int) bool { return began[order[i]].Before(began[order[j]]) })
+	keep := map[string]bool{}
+	for _, turn := range order[max(len(order)-n, 0):] {
+		keep[turn] = true
+	}
+	ran := ranCalls(recs)
+	var calls []outcome.Call
+	for _, r := range recs {
+		if r.Kind == "call" && keep[r.Turn] && r.At.Before(until) {
+			calls = append(calls, toCall(r, ran))
+		}
+	}
+	sortCalls(calls)
+	return calls, nil
+}
+
+// ledgerSince is the records of the ledger at path from since on, read whole a line at a time, so only those are held;
+// a missing ledger has none.
+func ledgerSince(path string, since time.Time) ([]record, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var recs []record
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		var r record
+		if len(line) > 0 && json.Unmarshal(line, &r) == nil && !r.At.Before(since) {
+			recs = append(recs, r)
+		}
+		if errors.Is(err, io.EOF) {
+			return recs, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // ranCalls are the ids of a ledger's calls whose PostToolUse came back: Codex ran them.

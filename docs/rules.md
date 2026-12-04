@@ -121,7 +121,8 @@ folder a harness loads skills from (`~/.claude/skills`, the project's
 `.claude/skills`, a Claude Code plugin's `skills/`): the Read tool on the
 file, or a Bash command
 that only prints it (`cat`, `sed -n '1,240p'`, `head`, `tail`, `nl`, `less`,
-`more`, `bat`, an `awk` print). A read chained with anything else
+`more`, `bat`, an `awk` print; in PowerShell, where Codex runs commands on
+Windows, `Get-Content`, `gc`, `cat` or `type`). A read chained with anything else
 (`cat SKILL.md && git push`) is not a read. A read is never gated, so a rule
 that matches every call can't block the call that clears it. The skill counts
 as loaded once the reads that succeeded print every line of the file
@@ -209,12 +210,14 @@ Quote an expression that holds `#` or `: ` in single quotes, as above: unquoted,
 
 `when` picks the calls the check looks at. All of them come from the same turn and the blocked agent; for a deny in
 the main conversation, subagents it starts after the deny count too, and one already running doesn't (a subagent
-can't start subagents of its own in Claude Code). A compaction summary or a task notification mid-turn doesn't end
-the turn; only a prompt you type does:
+can't start subagents of its own in Claude Code). `before` counts only the blocked agent's own calls, and for a deny in
+the main conversation also its calls in the last 3 turns, none older than 30 minutes before the turn began: tests run
+in the turn before still came first. A compaction summary or a task notification mid-turn doesn't end the turn; only a
+prompt you type does:
 
 | `when` | Passes when |
 |---|---|
-| `before` | a call earlier in the turn than the retry, the retry included, matches (before the deny counts) |
+| `before` | a call of the blocked agent before the retry, the retry included, matches (before the deny, and in the last 3 turns, counts; not one in the blocked call's or the retry's parallel batch) |
 | `retry` | the retry (the next call the rule matches that goes through) matches |
 | `after` | a call logged after the retry matches (not one in its own parallel batch) |
 | `never` | no call after the deny matches |
@@ -224,7 +227,8 @@ apply), so a check can be tried on calls that should pass and fail before it shi
 walks through writing checks.
 
 A rule whose checks all pass (the ones that apply; at least one) is graded `fixed`. With no retry (`other_route` or
-`stopped`), only `never` checks are graded: the others had nothing to grade, and are left out rather than failed. A check that doesn't compile is dropped with a warning (`unbound-paws
+`stopped`), only `never` checks are graded: the others had nothing to grade, and are left out rather than failed. A
+`before` check that fails on the turn alone and can't read the earlier turns (an unreadable log) is left out too. A check that doesn't compile is dropped with a warning (`unbound-paws
 explain` shows it): the rule keeps enforcing, since checks only measure. A retried Write or Edit counts as the same
 call only when both the path and the new text match. An `if` that fails to run on a call (a string compared as a
 number, say) is no match, except for `never`, where it fails the check: it can't show the call didn't happen. Guard

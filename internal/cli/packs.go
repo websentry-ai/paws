@@ -701,7 +701,8 @@ func Pin(args []string) int {
 		fmt.Fprintln(os.Stderr, "paws:", p)
 	}
 	hashes := map[string]string{} // repo@ref:path -> hash
-	failed, pinned := 0, 0
+	// A binding the catalog couldn't load is left unpinned: that's a failure, not "already pinned".
+	failed, pinned := len(probs), 0
 	for _, rel := range sortedKeys(c.Bindings) {
 		b := c.Bindings[rel]
 		u := b.Upstream

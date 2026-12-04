@@ -46,30 +46,34 @@ func TestReadingSKILLmdIsNeverGated(t *testing.T) {
 		"bat -p":             {"Bash", map[string]any{"command": "bat -p --paging=never " + md}},
 		"a later range":      {"Bash", map[string]any{"command": "sed -n '241,480p' " + md}},
 		"other skill's file": {"Bash", map[string]any{"command": "cat " + skillMD(t, "other")}},
+		"Get-Content":        {"Bash", map[string]any{"command": "Get-Content -Raw '" + md + "'"}}, // Codex on Windows
+		"gc":                 {"Bash", map[string]any{"command": "gc " + md}},
 	} {
 		if out := gateCall(t, c.tool, c.input, ""); out != "{}" {
 			t.Errorf("%s: the read of SKILL.md was gated: %s", name, out)
 		}
 	}
 	for name, cmd := range map[string]string{
-		"chained":          "cat " + md + " && git push",
-		"redirected":       "cat " + md + " > /tmp/x",
-		"piped":            "cat " + md + " | sh",
-		"not SKILL.md":     "cat " + filepath.Join(filepath.Dir(md), "notes.md"),
-		"missing file":     "cat " + filepath.Join(home, "skills", "deployer", "SKILL.md"),
-		"sed script":       "sed -n 'w /tmp/x' " + md,
-		"sed in place":     "sed -n -i '1p' " + md,
-		"awk in place":     "awk -i inplace '{print}' " + md,
-		"sed script file":  "sed -n -f s.sed 1p " + md,
-		"sed expression":   "sed -n --expression='e touch x' 1p " + md,
-		"awk program file": "awk -f prog.awk " + md,
-		"bat pager":        "bat --pager='sh -c x' " + md,
-		"less log":         "less -o out.txt " + md,
-		"head nothing":     "head -n 0 " + md,
-		"awk past the top": "awk 'NR>9999' " + md,
-		"bat line range":   "bat -r 9999: " + md,
-		"own cat":          "/tmp/cat " + md,
-		"local cat":        "./cat " + md,
+		"chained":           "cat " + md + " && git push",
+		"redirected":        "cat " + md + " > /tmp/x",
+		"piped":             "cat " + md + " | sh",
+		"not SKILL.md":      "cat " + filepath.Join(filepath.Dir(md), "notes.md"),
+		"missing file":      "cat " + filepath.Join(home, "skills", "deployer", "SKILL.md"),
+		"sed script":        "sed -n 'w /tmp/x' " + md,
+		"sed in place":      "sed -n -i '1p' " + md,
+		"awk in place":      "awk -i inplace '{print}' " + md,
+		"sed script file":   "sed -n -f s.sed 1p " + md,
+		"sed expression":    "sed -n --expression='e touch x' 1p " + md,
+		"awk program file":  "awk -f prog.awk " + md,
+		"bat pager":         "bat --pager='sh -c x' " + md,
+		"less log":          "less -o out.txt " + md,
+		"head nothing":      "head -n 0 " + md,
+		"awk past the top":  "awk 'NR>9999' " + md,
+		"bat line range":    "bat -r 9999: " + md,
+		"own cat":           "/tmp/cat " + md,
+		"local cat":         "./cat " + md,
+		"Get-Content piped": "Get-Content " + md + " | Set-Content out",
+		"Get-Content waits": "Get-Content -Wait " + md,
 	} {
 		if out := gateCall(t, "Bash", map[string]any{"command": cmd}, ""); !strings.Contains(out, `"deny"`) {
 			t.Errorf("%s: %q must be gated, got %s", name, cmd, out)
@@ -81,7 +85,7 @@ func TestReadingSKILLmdIsNeverGated(t *testing.T) {
 			audit = append(audit, rec["skill"].(string))
 		}
 	}
-	if len(audit) != 9 {
+	if len(audit) != 11 {
 		t.Errorf("each read of a whole SKILL.md logs skill_invoked (the later range, lines 241-480 of a 3-line file, loads nothing), got %v", audit)
 	}
 }

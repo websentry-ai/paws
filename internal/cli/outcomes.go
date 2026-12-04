@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -97,20 +99,37 @@ func gradeTurnIn(turns harness.TurnLog, ev gate.Event, cwd string, stoppedAt tim
 					mine = append(mine, d)
 				}
 			}
-			gradeCalls(cwd, ev, prev, mine, allows, graded)
+			gradeCalls(cwd, ev, prev, priorCalls(turns, prevStart), mine, allows, graded)
 		}
 	}
 	if len(denies) == 0 {
 		return
 	}
-	if !gradeCalls(cwd, ev, calls, denies, allows, graded) {
+	if !gradeCalls(cwd, ev, calls, priorCalls(turns, start), denies, allows, graded) {
 		settle = false
 	}
 }
 
-// gradeCalls grades each deny against the calls of its turn and appends the outcome records. It reports false when a
-// deny's call isn't in the calls (another agent's turn, or the log isn't flushed): that deny is left ungraded.
-func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows []auditRecord, graded map[string]int) bool {
+// priorCalls reads the main conversation's calls in the outcome.LookbackTurns turns before its turn began at start
+// (none older than outcome.Lookback), once, the first time a before check that failed on the turn alone asks: most
+// blocks have none, and then the log isn't read at all. An error is a log that is there but can't be read.
+func priorCalls(turns harness.TurnLog, start time.Time) func() ([]outcome.Call, error) {
+	var calls []outcome.Call
+	var err error
+	read := start.IsZero()
+	return func() ([]outcome.Call, error) {
+		if !read {
+			read = true
+			calls, err = turns.EarlierCalls(start.Add(-outcome.Lookback), start, outcome.LookbackTurns)
+		}
+		return calls, err
+	}
+}
+
+// gradeCalls grades each deny against the calls of its turn and appends the outcome records; prior reads the calls
+// before the turn, for before checks. It reports false when a deny's call isn't in the calls (another agent's turn, or
+// the log isn't flushed): that deny is left ungraded.
+func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([]outcome.Call, error), denies, allows []auditRecord, graded map[string]int) bool {
 	complete := true
 	rules := map[string]*rule.Rule{}
 	for _, r := range gate.Collect(cwd).Rules {
@@ -155,7 +174,26 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}
-		res := outcome.Grade(r, calls, i, applied)
+		res := outcome.Grade(r, nil, calls, i, applied)
+		if failed := failedBefore(r, res.Checks); len(failed) > 0 && calls[i].Agent == "" {
+			// Only a main-conversation block's before check that failed on the turn alone reads the turns before: most
+			// blocks never read them.
+			before, perr := prior()
+			switch {
+			case perr != nil:
+				// The calls before the turn can't be read: those checks are unknown, not failed, so they are left out
+				// of the record. With them out, a changed retry whose other checks all pass has no verdict: unchecked,
+				// never fixed.
+				for _, id := range failed {
+					delete(res.Checks, id)
+				}
+				if res.Outcome == outcome.ChangedFailed && !slices.Contains(slices.Collect(maps.Values(res.Checks)), false) {
+					res.Outcome = outcome.ChangedUnchecked
+				}
+			case len(before) > 0:
+				res = outcome.Grade(r, before, calls, i, applied)
+			}
+		}
 		rec := map[string]any{"session": ev.Session, "agent": ev.Agent, "rule": d.Rule, "skill": r.Action.Skill,
 			"source": d.Source, "tool": d.Tool, "outcome": res.Outcome, "checks": res.Checks, "blocked_at": d.TS}
 		if len(res.Checks) > 0 {
@@ -180,6 +218,17 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, denies, allows 
 		gate.LogOutcome(rec)
 	}
 	return complete
+}
+
+// failedBefore is the ids of r's before checks that were graded and failed: only those read the calls before the turn.
+func failedBefore(r *rule.Rule, checks map[string]bool) []string {
+	var ids []string
+	for _, e := range r.Expect {
+		if pass, graded := checks[e.ID]; e.When == rule.ExpectBefore && graded && !pass {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids
 }
 
 // checkDef is one graded expect check as the rule that graded it defined it; its id is the key it goes under. The

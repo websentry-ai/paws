@@ -112,7 +112,9 @@ func TestIsPawsCommand(t *testing.T) {
 		`PAWS_MANAGED=1 '/Users/me/.paws/bin/paws' gate`, // written by 0.3.0 and earlier
 		`'/opt/O'\''Brien/paws/bin/paws' gate`,           // shellQuote of a path with an apostrophe
 		`PAWS_MANAGED=1 '/home/o'\''neil/.paws/bin/paws' gate`,
-		`PAWS_MANAGED=1 '/Users/me/.paws/bin/paws-dev' gate`, // 0.3.0 kept a source build's name
+		`PAWS_MANAGED=1 '/Users/me/.paws/bin/paws-dev' gate`,    // 0.3.0 kept a source build's name
+		`& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`, // Codex on Windows runs hooks in PowerShell
+		`& 'C:\Users\O''Brien\.paws\bin\paws.exe' gate --agent codex`,
 	} {
 		if !isPawsCommand(c) {
 			t.Errorf("isPawsCommand(%q) = false, want true", c)
@@ -132,6 +134,9 @@ func TestIsPawsCommand(t *testing.T) {
 		`'/a'b'/paws' gate`,
 		`'/Users/me/.paws/bin/paws-dev' gate`,          // unmarked: only the name paws counts
 		`PAWS_MANAGED=1 '/x/scan'; '/x/paws-dev' gate`, // marked, but not one quoted path
+		`& 'C:\a'b'\paws.exe' gate --agent codex`,      // not one PowerShell-quoted path
+		`& 'C:\x\scan.exe'; & 'C:\x\paws.exe' gate`,
+		`& "C:\x\paws.exe" gate`, // double quotes expand $ in PowerShell; init never writes them
 	} {
 		if isPawsCommand(c) {
 			t.Errorf("isPawsCommand(%q) = true, want false", c)

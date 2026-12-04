@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -678,7 +679,17 @@ func (a Adapter) HookFiles(root string) []string {
 	return []string{a.HookFile(false, root), a.HookFile(true, "")}
 }
 
-func (Adapter) HookCommand(gate string) string { return gate + " --agent " + Name }
+func (Adapter) HookCommand(gate string) string { return hookCommand(runtime.GOOS, gate) }
+
+// hookCommand is the hooks.json command that runs gate for Codex on goos. On Windows Codex runs a hook through
+// PowerShell, where a quoted path is only a string until & calls it, and a quote inside single quotes is written
+// twice instead of sh's close, escape and reopen.
+func hookCommand(goos, gate string) string {
+	if goos == "windows" && strings.HasPrefix(gate, "'") {
+		gate = "& " + strings.ReplaceAll(gate, `'\''`, "''")
+	}
+	return gate + " --agent " + Name
+}
 
 // Events are the hooks paws registers in Codex: Claude Code's five, plus PostCompact for the ledger.
 func (Adapter) Events() []string {

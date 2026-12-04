@@ -55,8 +55,10 @@ unbound-paws init --agent codex            # this repo's .codex/hooks.json: trus
 unbound-paws init --agent claude,codex     # both, without the questions
 ```
 
-Codex runs a new hook only after you trust it: start Codex, run `/hooks` and trust the paws hook. The same rules
-apply. Codex has no Skill tool, so a deny names the skill's `SKILL.md` and Codex reads it; that read is the load.
+Codex runs a new hook only after you trust it: start Codex, run `/hooks` and trust the paws hook. On Windows, Codex
+runs hooks through PowerShell, so the command starts with `&`: `& 'C:\Users\you\.paws\bin\paws.exe' gate --agent codex`.
+The same rules apply. Codex has no Skill tool, so a deny names the skill's `SKILL.md` and Codex reads it; that read is
+the load.
 `apply_patch` counts as a `Write` (new file) or `Edit` of each file it touches. Skills paws installs (`add`, the
 portal, `unbound-paws skill`) are copied into `.agents/skills` too once the Codex hook is in place.
 `unbound-paws scan` reads Claude Code sessions only.

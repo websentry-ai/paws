@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -94,7 +93,7 @@ func TestLogTelemetryIsCountOnly(t *testing.T) {
 }
 
 // A paws that holds the rotation lock rotates alone: another process past the size limit leaves the log for it, so
-// it can't rename the fresh log over audit.log.1. A lock a minute old is stale and cleared.
+// it can't rename the fresh log over audit.log.1. Once the holder lets go, the next call rotates.
 func TestAuditRotationLock(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
@@ -105,8 +104,12 @@ func TestAuditRotationLock(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(log+".rotating", nil, 0o600); err != nil {
-		t.Fatal(err)
+	unlock, ok := rotateLock(log) // another paws, mid-rotation
+	if !ok {
+		t.Fatal("could not take the rotation lock")
+	}
+	if _, ok := rotateLock(log); ok {
+		t.Fatal("a second holder took the rotation lock")
 	}
 	for i := 0; i < 5; i++ {
 		LogTelemetry("turn_end", Event{Session: "s"}, nil)
@@ -114,17 +117,10 @@ func TestAuditRotationLock(t *testing.T) {
 	if _, err := os.Stat(log + ".1"); err == nil {
 		t.Fatal("rotated while another paws held the rotation lock")
 	}
-	stale := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(log+".rotating", stale, stale); err != nil {
-		t.Fatal(err)
-	}
-	LogTelemetry("turn_end", Event{Session: "s"}, nil) // clears the stale lock
-	LogTelemetry("turn_end", Event{Session: "s"}, nil) // rotates
+	unlock()
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
 	if _, err := os.Stat(log + ".1"); err != nil {
-		t.Fatalf("a stale lock should be cleared and the log rotated: %v", err)
-	}
-	if _, err := os.Stat(log + ".rotating"); err == nil {
-		t.Error("the rotation lock was left behind")
+		t.Fatalf("the log should rotate once the lock is free: %v", err)
 	}
 }
 

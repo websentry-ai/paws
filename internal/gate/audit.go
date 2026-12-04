@@ -147,19 +147,22 @@ func appendAudit(path string, rec map[string]any) {
 	f.Write(append(line, '\n'))
 }
 
-// rotateLock takes the rotation lock beside path by creating it, which only one process can do; ok is false while
-// another paws holds it. A lock a minute old was left by a paws that died mid-rotation: it is cleared for the next call.
+// rotateLock takes the kernel lock on the lock file beside path (flock on unix, LockFileEx on Windows) without
+// waiting; ok is false while another paws holds it. The kernel drops the lock of a paws that dies, so no lock goes
+// stale and nobody removes the file: one paws can never delete a lock another holds.
 func rotateLock(path string) (unlock func(), ok bool) {
-	lock := path + ".rotating"
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		if st, serr := os.Stat(lock); serr == nil && time.Since(st.ModTime()) > time.Minute {
-			os.Remove(lock)
-		}
 		return nil, false
 	}
-	f.Close()
-	return func() { os.Remove(lock) }, true
+	if !tryLockFile(f) {
+		f.Close()
+		return nil, false
+	}
+	return func() {
+		unlockFile(f)
+		f.Close()
+	}, true
 }
 
 // AuditTarget is a call's target as a rule record keeps it: secrets masked, cut to maxTarget.

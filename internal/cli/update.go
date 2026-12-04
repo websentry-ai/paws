@@ -18,10 +18,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -568,6 +570,15 @@ func updateFinish() int {
 	for _, a := range adapters {
 		root := projectRoot(cwd)
 		files := []string{a.HookFile(true, ""), a.HookFile(false, root)}
+		if a.Name() == codex.Name {
+			// Codex's hook is set up repo by repo, and 0.5.1's command can't run on Windows: refresh the hook of each
+			// repo the user set paws up and trusted in (trusted.json), not only this one.
+			for _, r := range gate.LoadTrusted().Repos {
+				if f := a.HookFile(false, r); !slices.Contains(files, f) {
+					files = append(files, f)
+				}
+			}
+		}
 		if local := filepath.Join(root, ".claude", "settings.local.json"); a == defaultAdapter() && inside(local, root) {
 			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook. A
 			// link from it out of the repo (a checkout may hold any link) is left alone.

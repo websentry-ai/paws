@@ -129,11 +129,12 @@ func appendAudit(path string, rec map[string]any) {
 	if st, err := f.Stat(); err == nil && st.Size() > maxAuditBytes {
 		// Parallel tool calls run several paws at once. Only the process whose open file is
 		// still the one at path rotates it; the others see a new file (or none) and just reopen,
-		// so a second rename can never clobber audit.log.1.
+		// so a second rename can never clobber audit.log.1. The file is closed first: Windows won't rename a
+		// file this process still has open, and the log would grow forever.
+		f.Close()
 		if cur, err := os.Stat(path); err == nil && os.SameFile(st, cur) {
 			os.Rename(path, path+".1")
 		}
-		f.Close()
 		if f, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 			return
 		}

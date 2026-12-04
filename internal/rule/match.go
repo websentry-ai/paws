@@ -15,7 +15,7 @@ import (
 // powershell -c '...', iex / Invoke-Expression, cmd /c and an assignment ($out = git push).
 const gitStart = `((^|[;&|\n])\s*|[$@\]]\()`
 const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
-	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
+	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
 const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
@@ -46,10 +46,10 @@ var (
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\([^{]*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
-	`([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?(\s+-\w+)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
+	`([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
-// ; & | or a newline, or after another block's { or }), as in if ($a) { if ($b) { git push } }, each up to the next
+// ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
 // one, so the texts add up to the line, not more. A command at the start of one starts its text, where the regexes and
 // a rule's ^ anchor see it. A script is read again for its own blocks and scripts. A block in a quoted argument
 // (echo "a; try { git push }") isn't one.
@@ -61,7 +61,7 @@ func psTexts(line string, depth int) []string {
 	var starts [][]int
 	for _, m := range psStart.FindAllStringIndex(u, -1) {
 		before := strings.TrimRight(u[:m[0]], " \t")
-		if before == "" || strings.ContainsRune(";&|\n{}", rune(before[len(before)-1])) {
+		if before == "" || strings.ContainsRune(";&|\n{}(", rune(before[len(before)-1])) {
 			starts = append(starts, m)
 		}
 	}
@@ -81,6 +81,17 @@ func psTexts(line string, depth int) []string {
 			out = append(out, psTexts(t, depth+1)...)
 		}
 		out = append(out, strings.TrimLeft(t, " \t\r\n"))
+	}
+	return out
+}
+
+// psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces.
+func psCommands(text string) []string {
+	var out []string
+	for _, part := range psSplit.Split(text, -1) {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
 	}
 	return out
 }
@@ -190,7 +201,10 @@ func (r *Rule) Matches(tool, target string) bool {
 		texts = append(texts, t)
 	}
 	for _, t := range texts {
-		texts = append(texts, psTexts(t, 0)...)
+		for _, b := range psTexts(t, 0) {
+			texts = append(texts, b)
+			texts = append(texts, psCommands(b)...) // each command in it, for a rule's ^ anchor
+		}
 	}
 	if r.re != nil && !anyText(texts, r.re) && !anyCommand(cmds, func(c command) bool {
 		return anyText(c.texts, r.re)

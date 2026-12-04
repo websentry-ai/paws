@@ -51,6 +51,8 @@ func TestCommands(t *testing.T) {
 		`if ($ok) { git push -f }`:              {"if ($ok) { git push -f }", "git push -f"},
 		`pwsh -Command "npm test; git push -f"`: {"pwsh -Command npm test; git push -f", "npm test", "git push -f"},
 		`Write-Output "if ($ok) { git push }"`:  {"Write-Output if ($ok) { git push }"},
+		"g`it push -f":                          {"g`it push -f", "git push -f"},
+		"if ($ok) { g`it push -f }":             {"if ($ok) { g`it push -f }", "if ($ok) { git push -f }", "g`it push -f", "git push -f"},
 	}
 	for line, want := range cases {
 		if got := Commands(line); !slices.Equal(got, want) {

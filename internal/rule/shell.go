@@ -512,18 +512,29 @@ func Commands(line string) []string {
 			out = append(out, strings.Join(c.words, " "))
 		}
 	}
+	lines := []string{line}
 	if len(out) == 0 && !parses(line) {
-		for _, part := range roughSplit.Split(line, -1) {
-			if part = strings.TrimLeft(strings.TrimSpace(part), "( "); part != "" {
-				out = append(out, part)
+		// Not Bash, so maybe PowerShell, where ` escapes a character: g`it push runs git push.
+		if t := noTicks(line); t != line {
+			lines = append(lines, t)
+		}
+		for _, l := range lines {
+			for _, part := range roughSplit.Split(l, -1) {
+				if part = strings.TrimLeft(strings.TrimSpace(part), "( "); part != "" && !slices.Contains(out, part) {
+					out = append(out, part)
+				}
 			}
 		}
 	}
 	// PowerShell runs the commands of its blocks and scripts (if ($ok) { git push }, pwsh -Command "..."), which the
 	// Bash parser can't see into. A line that runs nothing (a function it never calls, a comment) still runs nothing.
-	for _, t := range psTexts(line, 0) {
-		for _, part := range psSplit.Split(t, -1) {
-			if part = strings.TrimSpace(part); part != "" && !slices.Contains(out, part) {
+	var texts []string
+	for _, l := range lines {
+		texts = append(texts, psTexts(l, 0)...)
+	}
+	for _, t := range texts {
+		for _, part := range psCommands(t) {
+			if !slices.Contains(out, part) {
 				out = append(out, part)
 			}
 		}

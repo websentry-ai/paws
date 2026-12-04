@@ -70,6 +70,9 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Start-Process -FilePath "git.exe" -ArgumentList 'commit','-m','x'`, true, false},
 		{`Start-Process notepad -ArgumentList push`, false, false},
 		{`pwsh -c "if ($ok) { git push }"`, false, true},
+		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},
+		{`pwsh -NoProfile -ExecutionPolicy Bypass -c "git commit -m x"`, true, false},
+		{`Write-Output $(if ($true) { git push })`, false, true},
 		{`echo "% { git push }"`, false, false},
 		{"g`it push", false, true}, // PowerShell's ` escape
 		{"git com`mit -m x", true, false},
@@ -206,7 +209,8 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
 	}
-	for _, line := range []string{`pwsh -Command "npm install posthog-js"`, `iex 'npm install posthog-js'`, `cmd /c "npm install posthog-js"`} {
+	for _, line := range []string{`pwsh -Command "npm install posthog-js"`, `iex 'npm install posthog-js'`, `cmd /c "npm install posthog-js"`,
+		`if ($true) { Write-Output ready; npm install posthog-js }`, `powershell -ExecutionPolicy Bypass -Command "npm install posthog-js"`} {
 		if !caret.Matches("Bash", line) {
 			t.Errorf("a ^ rule sees the script %q runs", line)
 		}

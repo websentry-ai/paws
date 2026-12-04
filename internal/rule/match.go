@@ -34,7 +34,9 @@ const gitName = `(["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.
 // positionally (Start-Process -Wait -FilePath git -ArgumentList 'push','origin'; Start-Process git push).
 const psOpts = `(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?`
 const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+(-filepath\s+)?)` + gitName + psOpts +
-	`(?i:\s+-(argumentlist|args))?\s+(@\(\s*)?["']?`
+	`(?i:\s+-(argumentlist|args))?\s+(@\(\s*)?` +
+	// git's own options before the subcommand, inside the quoted arguments: '-C repo push', '-C','repo','push'
+	`(["'](-[\w-]+(=[^\s,'"]+)?["']?[\s,]+["']?([^-\s,'"][^\s,'"]*["']?[\s,]+["']?)?)*)?`
 
 var (
 	gitCommitRe     = regexp.MustCompile(gitStart + gitWrap + gitName + gitFlags + `\s+commit(-tree)?` + gitEnd)

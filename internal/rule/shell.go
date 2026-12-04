@@ -526,6 +526,12 @@ func Commands(line string) []string {
 			}
 		}
 	}
+	// PowerShell's call operator runs what follows it: & git push runs git push.
+	for _, c := range out {
+		if rest, ok := strings.CutPrefix(c, "& "); ok && !slices.Contains(out, strings.TrimSpace(rest)) {
+			out = append(out, strings.TrimSpace(rest))
+		}
+	}
 	// PowerShell runs the commands of its blocks and scripts (if ($ok) { git push }, pwsh -Command "..."), which the
 	// Bash parser can't see into. A line that runs nothing (a function it never calls, a comment) still runs nothing.
 	var texts []string

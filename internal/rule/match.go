@@ -85,7 +85,7 @@ func psTexts(line string, depth int) []string {
 			continue // a function's body runs where it is called, not where it is defined
 		}
 		before := strings.TrimRight(u[:m[0]], " \t")
-		if before == "" || strings.ContainsRune(";&|\n{}(", rune(before[len(before)-1])) {
+		if before == "" || strings.ContainsRune(";&|\n{}(=", rune(before[len(before)-1])) {
 			starts = append(starts, m)
 		}
 	}
@@ -267,19 +267,24 @@ func funcBodies(u string) (idle, called [][2]int) {
 			rest[i] = ' '
 		}
 	}
+	words := map[string]bool{} // each word that starts a command, in lower case (PowerShell ignores case)
 	var q byte
+	from := 0
 	for i, c := range rest {
 		switch {
 		case q == 0 && (c == '\'' || c == '"'):
-			q, rest[i] = c, ' '
+			q, from, rest[i] = c, i+1, ' '
 		case q != 0:
 			if c == q {
 				q = 0
+				// & 'p' and . "p" call the function by a quoted name.
+				if before := strings.TrimRight(string(rest[:from-1]), " \t"); before != "" && strings.IndexByte("&.", before[len(before)-1]) >= 0 {
+					words[strings.ToLower(u[from:i])] = true
+				}
 			}
 			rest[i] = ' '
 		}
 	}
-	words := map[string]bool{} // each word that starts a command, in lower case (PowerShell ignores case)
 	for i := 0; i < len(rest); i++ {
 		if !isWordByte(rest[i]) || i > 0 && isWordByte(rest[i-1]) {
 			continue

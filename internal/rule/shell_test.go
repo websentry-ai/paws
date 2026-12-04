@@ -66,6 +66,12 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{"git com`mit -m x", true, false},
 		{"Write-Output `\"; try { git push } # `\"", false, true},
 		{"echo '`git push'", false, false},
+		{"if ($ok) { g`it push }", false, true},
+		{"if (\n  $ok\n) { git push }", false, true}, // a condition over several lines
+		{`[void](git push)`, false, true},
+		{`Start-Job { git push }`, false, true},
+		{`Start-ThreadJob -ScriptBlock { git commit -m x }`, true, false},
+		{`$sb = { git push }; & $sb`, false, true},
 		{`Write-Output 'x; if ($y) { git commit -m z }'`, false, false},
 		{`Write-Output "a"; try { git push } catch { }`, false, true},
 		{`if ($m -eq "a;b") { git push }`, false, true},
@@ -190,6 +196,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
+	}
+	if !r.Matches("Bash", "n`pm install posthog-js") {
+		t.Error("a command_regex sees the line without PowerShell's ` escapes")
 	}
 	// Each line starts with cd, so only a command the parser found can match these anchored regexes.
 	for line, rx := range map[string]string{

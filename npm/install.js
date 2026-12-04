@@ -245,7 +245,11 @@ function setUp(bin) {
     // The Node launcher still works, just slower.
     console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
   }
-  fs.writeFileSync(SET_UP, "");
+  try {
+    fs.writeFileSync(SET_UP, "");
+  } catch {
+    // A package folder this user can't write (a root install): set-up runs again next time, and finds the copy current.
+  }
 }
 
 module.exports = { ensureBinary, setUp, BINARY, SET_UP };

@@ -504,3 +504,28 @@ func TestInitFailedCodexGetsNoTrustNote(t *testing.T) {
 		t.Errorf("hooks.json changed: %q", data)
 	}
 }
+
+// Codex keeps the trust it recorded for a hook's old command and skips the changed hook without a word: init says so
+// loudly when it changes the command of a Codex hook that was there, and not when the command stays.
+func TestInitWarnsWhenItChangesACodexHookCommand(t *testing.T) {
+	home := initHome(t, func(home string) string { return filepath.Join(home, "repo") })
+	repo := filepath.Join(home, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(repo, ".codex"), 0o755)
+	old := `'/old/place/paws' gate --agent codex`
+	os.WriteFile(filepath.Join(repo, ".codex", "hooks.json"), []byte(`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"`+old+`","timeout":15}]}]}}`), 0o644)
+	initCodex := func() (int, string) {
+		return capture(t, &os.Stderr, func() int {
+			c, _ := captureStdout(t, func() int { return Init([]string{"--agent", "codex"}) })
+			return c
+		})
+	}
+	code, errOut := initCodex()
+	if code != 0 || !strings.Contains(errOut, "WARNING: the paws hook command in") || !strings.Contains(errOut, "was: "+old) ||
+		!strings.Contains(errOut, "run /hooks and trust the paws hook") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	if code, errOut := initCodex(); code != 0 || strings.Contains(errOut, "WARNING") {
+		t.Errorf("the command didn't change, yet: exit %d, stderr %q", code, errOut)
+	}
+}

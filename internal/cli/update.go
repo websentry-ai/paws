@@ -607,7 +607,9 @@ func updateFinish() int {
 				continue
 			}
 			fmt.Printf("%s: updated the paws hook entries in %s\n", a.Title(), shortPath(path))
-			if a != defaultAdapter() {
+			if written := guardOf(command).command(plain, "PreToolUse"); written != command {
+				warnRetrust(a, path, command, written)
+			} else if a != defaultAdapter() {
 				// Codex runs a new or changed hook only once the user trusts it.
 				fmt.Printf("%s runs a changed hook only once you trust it: start it, run /hooks and trust paws.\n", a.Title())
 			}

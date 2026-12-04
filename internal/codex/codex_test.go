@@ -873,3 +873,37 @@ func TestEntryAsyncWhereNothingWaits(t *testing.T) {
 		}
 	}
 }
+
+// EarlierCalls reads the main thread's ledger only: its last n turns before until, none before since. A missing
+// ledger is no history; one that can't be read is an error.
+func TestEarlierCallsReadsTheLastTurns(t *testing.T) {
+	ledgerEnv(t)
+	tl := turns{session: "s1"}
+	now := time.Now().UTC()
+	if calls, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err != nil || len(calls) != 0 {
+		t.Fatalf("no ledger: %v, %v; want no calls and no error", calls, err)
+	}
+	var b strings.Builder
+	for i, turn := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		at := now.Add(time.Duration(i-5) * time.Minute).Format(time.RFC3339Nano)
+		b.WriteString(`{"kind":"turn","at":"` + at + `","turn":"` + turn + `"}` + "\n")
+		b.WriteString(`{"kind":"call","at":"` + at + `","turn":"` + turn + `","id":"` + turn + `","tool":"Bash","target":"ls"}` + "\n")
+	}
+	mustWrite(t, ledgerPath("s1", ""), b.String())
+	mustWrite(t, ledgerPath("s1", "a1"), `{"kind":"call","at":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`","id":"sub","tool":"Bash","target":"ls"}`+"\n")
+	calls, err := tl.EarlierCalls(now.Add(-time.Hour), now.Add(-90*time.Second), 3) // t5 is the turn at until
+	var got []string
+	for _, c := range calls {
+		got = append(got, strings.SplitN(c.ID, "/", 2)[0])
+	}
+	if err != nil || strings.Join(got, " ") != "t2 t3 t4" {
+		t.Errorf("EarlierCalls = %v, %v; want t2 t3 t4 (the last 3 turns, main thread only)", got, err)
+	}
+	if err := os.Chmod(ledgerPath("s1", ""), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(ledgerPath("s1", ""), 0o600) })
+	if _, err := tl.EarlierCalls(now.Add(-time.Hour), now, 3); err == nil {
+		t.Error("an unreadable ledger read as no history")
+	}
+}

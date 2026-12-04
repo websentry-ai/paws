@@ -2,6 +2,7 @@ package outcome
 
 import (
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ action: {type: require-skill, skill: coreutils}
 			Fixed, map[string]bool{"listed-first": true, "not-home": true}},
 	}
 	for _, c := range cases {
-		got := Grade(c.r, c.calls, 0, nil)
+		got := Grade(c.r, nil, c.calls, 0, nil)
 		if got.Outcome != c.want || !maps.Equal(got.Checks, c.checks) {
 			t.Errorf("%s: got %s %v, want %s %v", c.name, got.Outcome, got.Checks, c.want, c.checks)
 		}
@@ -94,17 +95,24 @@ func TestGradeScopesSubagents(t *testing.T) {
 		bash(0, "rm -rf build", true, ""),
 		bash(1, "rm -rf build", false, "early"), // its later call: not Claude's answer to the block
 	}
-	if got := Grade(r, calls, 1, nil); got.Outcome != Stopped {
+	if got := Grade(r, nil, calls, 1, nil); got.Outcome != Stopped {
 		t.Errorf("a running subagent's call counted: %s", got.Outcome)
 	}
+	// One started after the block answers it: its call is the retry. (Its listing is its own work, not the blocked
+	// agent's, so the before check doesn't pass on it.)
 	calls = append(calls, bash(2, "ls build", false, "late"), bash(3, "rm -rf build", false, "late"))
-	if got := Grade(r, calls, 1, nil); got.Outcome != Fixed {
-		t.Errorf("a subagent started after the block: %s, want fixed", got.Outcome)
+	if got := Grade(r, nil, calls, 1, nil); got.Outcome != SameRetry || got.Retry == nil || got.Retry.Agent != "late" {
+		t.Errorf("a subagent started after the block: %s, want its same_retry", got.Outcome)
+	}
+	// Its retry is its own work too: a retry that would pass the before check doesn't, made by another agent.
+	lsFirst := parse(t, strings.Replace(ruleWithChecks, `call.tool == "Bash" && call.text matches "(^|&&\\s*)(ls|du|stat)\\b"`, `call.text matches "build"`, 1))
+	if got := Grade(lsFirst, nil, calls, 1, nil); got.Checks["listed-first"] {
+		t.Error("another agent's retry counted for the before check")
 	}
 	// Launched before the block (its log says so), but its first tool call came after: still a separate task.
 	quiet := []Call{bash(0, "rm -rf build", true, ""), bash(2, "ls build", false, "quiet"), bash(3, "rm -rf build", false, "quiet")}
 	quiet[1].AgentStart, quiet[2].AgentStart = t0.Add(-time.Minute), t0.Add(-time.Minute)
-	if got := Grade(r, quiet, 0, nil); got.Outcome != Stopped {
+	if got := Grade(r, nil, quiet, 0, nil); got.Outcome != Stopped {
 		t.Errorf("a subagent launched before the block counted: %s", got.Outcome)
 	}
 }
@@ -141,10 +149,10 @@ func TestGradeComparesTheEdit(t *testing.T) {
 	w := func(sec int, content string, denied bool) Call {
 		return Call{Tool: "Write", Target: "/x/a.go", Text: content, At: t0.Add(time.Duration(sec) * time.Second), Denied: denied}
 	}
-	if got := Grade(r, []Call{w(0, "v1", true), w(1, "v2", false)}, 0, nil); got.Outcome != ChangedUnchecked {
+	if got := Grade(r, nil, []Call{w(0, "v1", true), w(1, "v2", false)}, 0, nil); got.Outcome != ChangedUnchecked {
 		t.Errorf("changed content: %s, want changed_unchecked", got.Outcome)
 	}
-	if got := Grade(r, []Call{w(0, "v1", true), w(1, "v1", false)}, 0, nil); got.Outcome != SameRetry {
+	if got := Grade(r, nil, []Call{w(0, "v1", true), w(1, "v1", false)}, 0, nil); got.Outcome != SameRetry {
 		t.Errorf("same content: %s, want same_retry", got.Outcome)
 	}
 }
@@ -168,7 +176,7 @@ func TestGradeComparesEditsExactly(t *testing.T) {
 	w := func(sec int, content string, denied bool) Call {
 		return Call{Tool: "Write", Target: "/x/a.go", Text: content, At: t0.Add(time.Duration(sec) * time.Second), Denied: denied}
 	}
-	if got := Grade(r, []Call{w(0, "a  b", true), w(1, "a b", false)}, 0, nil); got.Outcome != ChangedUnchecked {
+	if got := Grade(r, nil, []Call{w(0, "a  b", true), w(1, "a b", false)}, 0, nil); got.Outcome != ChangedUnchecked {
 		t.Errorf("whitespace change: %s, want changed_unchecked", got.Outcome)
 	}
 }
@@ -191,7 +199,7 @@ expect:
 ---
 `)
 	calls := []Call{bash(1, "rm -rf build", true, ""), bash(2, "rm -rf build", false, "")}
-	if res := Grade(r, calls, 0, nil); res.Checks["small"] || res.Outcome == Fixed {
+	if res := Grade(r, nil, calls, 0, nil); res.Checks["small"] || res.Outcome == Fixed {
 		t.Errorf("a never check that errors passed: %+v", res)
 	}
 }
@@ -246,7 +254,7 @@ action:
 `)
 	calls := []Call{bash(1, "rm -rf build", true, ""), {Tool: "Skill", Target: "coreutils", Text: "coreutils", At: t0.Add(2 * time.Second)},
 		bash(3, "rm -rf build", false, "")}
-	res := Grade(r, calls, 0, nil)
+	res := Grade(r, nil, calls, 0, nil)
 	if res.Retry == nil || res.Retry.Tool != "Bash" || res.Outcome != SameRetry {
 		t.Errorf("graded %+v; want the Bash retry, same_retry", res)
 	}
@@ -272,7 +280,7 @@ func TestASubagentStartedBeforeTheDenyIsOutOfScope(t *testing.T) {
 	blocked.DeniedAt = t0.Add(1500 * time.Millisecond)
 	sub := bash(3, "rm -rf build", false, "agent-1")
 	sub.AgentStart = t0.Add(1200 * time.Millisecond) // after the call was logged, before paws denied it
-	if res := Grade(r, []Call{blocked, sub}, 0, nil); res.Outcome != Stopped {
+	if res := Grade(r, nil, []Call{blocked, sub}, 0, nil); res.Outcome != Stopped {
 		t.Errorf("graded %s; want stopped: the subagent was running before the deny", res.Outcome)
 	}
 }
@@ -284,7 +292,7 @@ func TestACallInTheBlockedBatchIsNotAResponse(t *testing.T) {
 	blocked.DeniedAt = t0.Add(1100 * time.Millisecond)
 	batch := bash(1, "ls build", false, "") // same record as the block
 	retry := bash(4, "rm -rf build", false, "")
-	res := Grade(r, []Call{blocked, batch, retry}, 0, nil)
+	res := Grade(r, nil, []Call{blocked, batch, retry}, 0, nil)
 	if res.Checks["listed-first"] {
 		t.Errorf("the batch's listing passed listed-first: %+v", res)
 	}
@@ -343,7 +351,7 @@ func TestGradeCases(t *testing.T) {
 			ChangedFailed, map[string]bool{"format": true, "no-force": false}},
 	}
 	for _, c := range cases {
-		g := Grade(r, c.calls, 0, nil)
+		g := Grade(r, nil, c.calls, 0, nil)
 		if g.Outcome != c.want || !maps.Equal(g.Checks, c.checks) {
 			t.Errorf("%s: got %s %v, want %s %v", c.name, g.Outcome, g.Checks, c.want, c.checks)
 		}
@@ -363,7 +371,7 @@ expect:
         if: 'call.text matches "fix: "'
 ---
 `)
-	if g := Grade(only, []Call{bash(0, "git push", true, ""), bash(2, "git push origin x", false, "")}, 0, nil); g.Outcome != ChangedUnchecked || len(g.Checks) != 0 {
+	if g := Grade(only, nil, []Call{bash(0, "git push", true, ""), bash(2, "git push origin x", false, "")}, 0, nil); g.Outcome != ChangedUnchecked || len(g.Checks) != 0 {
 		t.Errorf("no check applied: got %s %v, want %s and no checks", g.Outcome, g.Checks, ChangedUnchecked)
 	}
 }
@@ -372,20 +380,57 @@ expect:
 func TestBeforeCountsEarlierInTheTurn(t *testing.T) {
 	r := parse(t, ruleWithChecks)
 	calls := []Call{bash(-30, "ls build", false, ""), bash(-20, "ls other", false, "sub"), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
-	if g := Grade(r, calls, 2, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
+	if g := Grade(r, nil, calls, 2, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
 		t.Errorf("a listing before the block didn't count: %s %v", g.Outcome, g.Checks)
 	}
 	batch := []Call{bash(0, "ls build", false, ""), bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
-	if g := Grade(r, batch, 1, nil); g.Checks["listed-first"] {
+	if g := Grade(r, nil, batch, 1, nil); g.Checks["listed-first"] {
 		t.Error("a listing in the blocked call's own batch counted: it ran alongside, not first")
 	}
 	sameBatch := []Call{bash(0, "rm -rf build", true, ""), bash(3, "ls build", false, ""), bash(3, "rm -rf build", false, "")}
-	if g := Grade(r, sameBatch, 0, nil); g.Checks["listed-first"] {
+	if g := Grade(r, nil, sameBatch, 0, nil); g.Checks["listed-first"] {
 		t.Error("a listing in the retry's own batch counted: it ran alongside the retry, not first")
 	}
 	calls[0].Agent = "other" // another agent's listing doesn't
-	if g := Grade(r, calls, 2, nil); g.Checks["listed-first"] {
+	if g := Grade(r, nil, calls, 2, nil); g.Checks["listed-first"] {
 		t.Error("another agent's listing counted")
+	}
+	// A batch-mate logged a moment before the blocked call (Claude Code logs each call of a message as its own record)
+	// ran alongside it, as does one logged before the retry in the retry's batch.
+	mate, blockedCall := bash(-1, "ls build", false, ""), bash(0, "rm -rf build", true, "")
+	mate.Batch, blockedCall.Batch = "msg_1", "msg_1"
+	if g := Grade(r, nil, []Call{mate, blockedCall, bash(3, "rm -rf build", false, "")}, 1, nil); g.Checks["listed-first"] {
+		t.Error("a listing in the blocked call's own message counted")
+	}
+	// A batch-mate logged after the blocked call, past the deny, still ran alongside it.
+	lateMate := bash(1, "ls build", false, "")
+	lateMate.Batch = "msg_1"
+	if g := Grade(r, nil, []Call{blockedCall, lateMate, bash(3, "rm -rf build", false, "")}, 0, nil); g.Checks["listed-first"] {
+		t.Error("a listing in the blocked call's own message, logged after it, counted")
+	}
+	retryMate, retried := bash(2, "ls build", false, ""), bash(3, "rm -rf build", false, "")
+	retryMate.Batch, retried.Batch = "msg_2", "msg_2"
+	if g := Grade(r, nil, []Call{bash(0, "rm -rf build", true, ""), retryMate, retried}, 0, nil); g.Checks["listed-first"] {
+		t.Error("a listing in the retry's own message counted")
+	}
+}
+
+// A main-conversation block's before check also reads prior, the main conversation's calls from the turns before; a
+// subagent's block doesn't.
+func TestBeforeReadsEarlierTurnsForTheMainConversation(t *testing.T) {
+	r := parse(t, ruleWithChecks)
+	prior := []Call{bash(-600, "ls build", true, "")}
+	turn := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, "")}
+	if g := Grade(r, prior, turn, 0, nil); g.Checks["listed-first"] {
+		t.Error("a listing that never ran counted")
+	}
+	prior[0].Denied = false
+	if g := Grade(r, prior, turn, 0, nil); !g.Checks["listed-first"] || g.Outcome != Fixed {
+		t.Errorf("a listing in the turn before didn't count: %s %v", g.Outcome, g.Checks)
+	}
+	sub := []Call{bash(0, "rm -rf build", true, "s1"), bash(3, "rm -rf build", false, "s1")}
+	if g := Grade(r, prior, sub, 0, nil); g.Checks["listed-first"] {
+		t.Error("the main conversation's earlier turns counted for a subagent's block")
 	}
 }
 
@@ -403,11 +448,11 @@ expect:
 ---
 `)
 	sameBatch := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, ""), bash(3, "ls", false, "")}
-	if g := Grade(r, sameBatch, 0, nil); g.Checks["checked"] {
+	if g := Grade(r, nil, sameBatch, 0, nil); g.Checks["checked"] {
 		t.Error("a call in the retry's batch counted as after it")
 	}
 	later := []Call{bash(0, "rm -rf build", true, ""), bash(3, "rm -rf build", false, ""), bash(5, "ls", false, "")}
-	if g := Grade(r, later, 0, nil); !g.Checks["checked"] {
+	if g := Grade(r, nil, later, 0, nil); !g.Checks["checked"] {
 		t.Error("a call after the retry didn't count")
 	}
 }
@@ -430,7 +475,7 @@ func TestGradeNamesTheCallThatAnswered(t *testing.T) {
 		{"stopped", []Call{blocked}, "", ""},
 	}
 	for _, c := range cases {
-		got := Grade(r, c.calls, 0, nil)
+		got := Grade(r, nil, c.calls, 0, nil)
 		if want := map[bool]string{true: OtherRoute, false: Stopped}[c.other != ""]; c.retry == "" && got.Outcome != want {
 			t.Errorf("%s: outcome %s, want %s", c.name, got.Outcome, want)
 		}

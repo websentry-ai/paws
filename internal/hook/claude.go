@@ -71,6 +71,10 @@ func (t transcriptTurns) TurnCalls(until time.Time) ([]outcome.Call, time.Time, 
 	return TurnCalls(t.path, until)
 }
 
+func (t transcriptTurns) EarlierCalls(since, until time.Time, n int) ([]outcome.Call, error) {
+	return EarlierCalls(t.path, since, until, n)
+}
+
 func (Claude) History() (history.Source, string) {
 	dir := filepath.Join(ConfigDir(), "projects")
 	return Transcripts{Dir: dir}, dir

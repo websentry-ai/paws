@@ -9,6 +9,7 @@
 package catalog
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -118,6 +119,11 @@ func LoadFS(fsys fs.FS, display string) (*Catalog, []Problem) {
 		data, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			bad(p, err)
+			return nil
+		}
+		if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+			// paws pin rewrites a binding's text in place: the catalog keeps UTF-8, which a user's rule needn't.
+			bad(p, fmt.Errorf("saved as UTF-16: save the catalog binding as UTF-8"))
 			return nil
 		}
 		if err := rule.CheckKnownFields(data); err != nil {

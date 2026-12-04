@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
+	"github.com/websentry-ai/paws/internal/outcome"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
@@ -730,8 +732,9 @@ func TestTheNextTurnRightAfterAStopIsGradedAtItsOwnStop(t *testing.T) {
 	l.bash("rm -rf dist", true)
 	l.bash("rm -rf dist", false)
 	l.stop()
-	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "same_retry rm -rf dist" {
-		t.Errorf("after the second Stop: outcomes %v; want [fixed rm -rf build, same_retry rm -rf dist]", got)
+	// Fixed: the first turn's listing counts as listed first (see outcome.Lookback).
+	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "fixed rm -rf dist" {
+		t.Errorf("after the second Stop: outcomes %v; want [fixed rm -rf build, fixed rm -rf dist]", got)
 	}
 }
 
@@ -755,8 +758,8 @@ func TestAStopThatReadsAfterTheNextPromptGradesTheTurnBefore(t *testing.T) {
 	l.bash("rm -rf dist", true)
 	l.bash("rm -rf dist", false)
 	l.stop()
-	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "same_retry rm -rf dist" {
-		t.Errorf("after the next turn's Stop: outcomes %v; want [fixed rm -rf build, same_retry rm -rf dist]", got)
+	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "fixed rm -rf dist" { // the first turn listed first
+		t.Errorf("after the next turn's Stop: outcomes %v; want [fixed rm -rf build, fixed rm -rf dist]", got)
 	}
 }
 
@@ -783,8 +786,8 @@ func TestADelayedStopEndsAtTheMessageItNames(t *testing.T) {
 	}
 	l.bash("rm -rf dist", false)
 	l.stop()
-	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "same_retry rm -rf dist" {
-		t.Errorf("after the next turn's Stop: outcomes %v; want [fixed rm -rf build, same_retry rm -rf dist]", got)
+	if got := outcomesIn(t, home); len(got) != 2 || got[1] != "fixed rm -rf dist" { // the first turn listed first
+		t.Errorf("after the next turn's Stop: outcomes %v; want [fixed rm -rf build, fixed rm -rf dist]", got)
 	}
 }
 
@@ -1131,6 +1134,121 @@ func TestSyncBackgroundTurnRunsTheHookRound(t *testing.T) {
 // gradeTurn grades the turn a Claude Code Stop hook ended (see gradeTurnIn).
 func gradeTurn(in *hook.Input, ev gate.Event, stoppedAt time.Time) {
 	gradeTurnIn(hook.Claude{}.Turns(&harness.Hook{Native: in}), ev, in.CWD, stoppedAt)
+}
+
+// A before check reads the main conversation's calls from the last outcome.LookbackTurns turns before, none older than
+// outcome.Lookback: a listing in the turn before counts; one four turns back, 40 minutes back, or by a subagent doesn't.
+func TestBeforeChecksSeeTheLastFewTurns(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule)
+	now := time.Now()
+	ts := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339Nano) }
+	prompt := func(at time.Duration) string {
+		return `{"type":"user","timestamp":"` + ts(at) + `","message":{"role":"user","content":"next"}}`
+	}
+	call := func(at time.Duration, id, cmd string, sidechain bool, result string, isErr bool) string {
+		return fmt.Sprintf(`{"type":"assistant","isSidechain":%t,"timestamp":"%s","message":{"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":%s}}]}}`,
+			sidechain, ts(at), id, jsonString(cmd)) + "\n" +
+			fmt.Sprintf(`{"type":"user","isSidechain":%t,"timestamp":"%s","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%t,"content":%s}]}}`,
+				sidechain, ts(at+time.Second), id, isErr, jsonString(result))
+	}
+	// grade plays one session: a turn 40 minutes back that listed, the earlier turns earlier writes, then a turn whose rm
+	// is blocked and (when retry) retried. It returns the outcome record.
+	grade := func(session string, earlier []string, sub string, retry bool) map[string]any {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), session+".jsonl")
+		lines := append([]string{prompt(-40 * time.Minute), call(-40*time.Minute+time.Second, "toolu_old", "ls build", false, "a.o", false)}, earlier...)
+		lines = append(lines, prompt(-time.Minute),
+			call(-59*time.Second, "toolu_rm1", "rm -rf build", false, "PreToolUse:Bash hook error: paws: load coreutils", true))
+		if retry {
+			lines = append(lines, call(-55*time.Second, "toolu_rm2", "rm -rf build", false, "", false))
+		}
+		writeFile(t, path, strings.Join(lines, "\n")+"\n")
+		if sub != "" {
+			writeFile(t, filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-s1.jsonl"), sub+"\n")
+		}
+		before := len(auditLines(t, home))
+		runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "transcript_path": path, "cwd": cwd,
+			"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+		denyAt(t, home, now.Add(-59*time.Second+100*time.Millisecond))
+		runGate(t, map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": path, "cwd": cwd})
+		var got map[string]any
+		for _, rec := range auditLines(t, home)[before:] {
+			if rec["event"] == "outcome" {
+				if got != nil {
+					t.Fatalf("%s: two outcomes for one block", session)
+				}
+				got = rec
+			}
+		}
+		if got == nil {
+			t.Fatalf("%s: no outcome", session)
+		}
+		return got
+	}
+	listed := map[string]any{"listed-first": true}
+	notListed := map[string]any{"listed-first": false}
+	turnBefore := []string{prompt(-10 * time.Minute), call(-10*time.Minute+time.Second, "toolu_ls", "ls build", false, "a.o", false)}
+	if rec := grade("sess-prev", turnBefore, "", true); rec["outcome"] != "fixed" || !reflect.DeepEqual(rec["checks"], listed) {
+		t.Errorf("a listing in the turn before: %v %v, want fixed with listed-first passed", rec["outcome"], rec["checks"])
+	}
+	fourBack := append([]string{prompt(-20 * time.Minute), call(-20*time.Minute+time.Second, "toolu_ls", "ls build", false, "a.o", false)},
+		prompt(-15*time.Minute), prompt(-10*time.Minute), prompt(-5*time.Minute))
+	if rec := grade("sess-far", fourBack, "", true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
+		t.Errorf("a listing four turns back: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
+	}
+	if rec := grade("sess-old", nil, "", true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
+		t.Errorf("a listing 40 minutes before the turn: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
+	}
+	subagent := call(-9*time.Minute, "toolu_sub", "ls build", true, "a.o", false)
+	if rec := grade("sess-sub", []string{prompt(-10 * time.Minute)}, subagent, true); rec["outcome"] != "same_retry" || !reflect.DeepEqual(rec["checks"], notListed) {
+		t.Errorf("a subagent's listing in the turn before: %v %v, want same_retry with listed-first failed", rec["outcome"], rec["checks"])
+	}
+	// No retry: the before check has nothing to grade, so it isn't recorded as failed (and no definition goes up).
+	if rec := grade("sess-stop", turnBefore, "", false); rec["outcome"] != "stopped" || len(rec["checks"].(map[string]any)) != 0 || rec["check_defs"] != nil {
+		t.Errorf("a stopped block: %v %v %v, want stopped with no checks", rec["outcome"], rec["checks"], rec["check_defs"])
+	}
+}
+
+// noHistory is a Claude Code TurnLog whose calls before the turn can't be read.
+type noHistory struct{ harness.TurnLog }
+
+func (noHistory) EarlierCalls(time.Time, time.Time, int) ([]outcome.Call, error) {
+	return nil, errors.New("unreadable")
+}
+
+// A before check whose earlier calls can't be read is unknown, not failed: the block is graded at once without it. A
+// changed retry whose other checks pass is then unchecked, not fixed.
+func TestUnreadableHistoryLeavesTheBeforeCheckOut(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	cwd, _ := os.Getwd()
+	writeRule(t, filepath.Join(cwd, ".paws", "pre-tool", "rm-gate.md"), rmRule+`  - id: scoped
+    label: Deleted only the build folder
+    when: retry
+    if: call.text matches "build"
+`)
+	transcript := filepath.Join(t.TempDir(), "sess-nh.jsonl")
+	runGate(t, map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-nh", "transcript_path": transcript, "cwd": cwd,
+		"tool_name": "Bash", "tool_input": map[string]any{"command": "rm -rf build"}})
+	start := time.Now().Add(-20 * time.Second)
+	denyAt(t, home, start.Add(1100*time.Millisecond))
+	transcriptLines(t, transcript, start, []struct {
+		cmd    string
+		result string
+		isErr  bool
+	}{{"rm -rf build", "PreToolUse:Bash hook error: paws: load coreutils", true}, {"rm -r build", "", false}})
+	in := &hook.Input{SessionID: "sess-nh", TranscriptPath: transcript, CWD: cwd}
+	gradeTurnIn(noHistory{hook.Claude{}.Turns(&harness.Hook{Native: in})}, gate.Event{Session: "sess-nh", Cwd: cwd}, cwd, time.Now())
+	var got []map[string]any
+	for _, rec := range auditLines(t, home) {
+		if rec["event"] == "outcome" {
+			got = append(got, rec)
+		}
+	}
+	if len(got) != 1 || got[0]["outcome"] != "changed_unchecked" || !reflect.DeepEqual(got[0]["checks"], map[string]any{"scoped": true}) {
+		t.Errorf("outcomes %v; want changed_unchecked with scoped passed and listed-first left out", got)
+	}
 }
 
 // A skill action set both by the portal and by a pack paws installed is one rule, the portal's: one deny, and one

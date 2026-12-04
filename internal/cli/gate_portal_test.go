@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -572,5 +574,116 @@ func TestStopHookHasADeadline(t *testing.T) {
 	}
 	if got := portalFiles(t, home); len(got) != 0 {
 		t.Errorf("rules written for a skill that never installed: %v", got)
+	}
+}
+
+// A hook in both the user's and the repo's hook file runs twice for one call. The first copy decides and records;
+// the second allows and records nothing, and the harness applies the first copy's deny.
+func TestGateRunsOnceForTwoCopiesOfAHook(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	swap(t, &dedupeHookCalls, true)
+	writeRule(t, filepath.Join(home, "push.md"), "name: push\nevent: pre-tool\nmatcher:\n  tool: Bash\naction:\n  type: require-skill\n  skill: git\n")
+	call := func(id string) map[string]any {
+		return map[string]any{"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": os.Getenv("HOME"),
+			"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": "git push"}}
+	}
+	denies := func() (n int) {
+		for _, rec := range auditLines(t, home) {
+			if rec["verdict"] == "deny" {
+				n++
+			}
+		}
+		return n
+	}
+	if out := runGate(t, call("c1")); reasonOf(t, out) == "" {
+		t.Fatalf("the first copy should deny, got %s", out)
+	}
+	if out := runGate(t, call("c1")); out != "{}" {
+		t.Errorf("the second copy of the same call should leave it to the first, got %s", out)
+	}
+	if n := denies(); n != 1 {
+		t.Errorf("one call, %d deny records", n)
+	}
+	// Another call, even the same command, is gated on its own.
+	if out := runGate(t, call("c2")); reasonOf(t, out) == "" || denies() != 2 {
+		t.Errorf("a new call should be gated: %s, %d denies", out, denies())
+	}
+	// The same input three windows later is a call of its own, not a copy, and the old marks are swept.
+	later := time.Now().Add(3 * hookCallWindow)
+	swap(t, &hookCallNow, func() time.Time { return later })
+	if out := runGate(t, call("c1")); reasonOf(t, out) == "" {
+		t.Errorf("a stale mark should not swallow the call, got %s", out)
+	}
+	if marks, _ := os.ReadDir(filepath.Join(home, "calls")); len(marks) != 1 {
+		t.Errorf("stale marks should be swept, %d left", len(marks))
+	}
+}
+
+// A copy within the window yields; the same input after the window is a call of its own. A copy that can't get the
+// lock runs the gate rather than drop the call.
+func TestTakenAlreadyWindowAndLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PAWS_HOME", home)
+	swap(t, &dedupeHookCalls, true)
+	start := time.Now()
+	at := func(d time.Duration) { swap(t, &hookCallNow, func() time.Time { return start.Add(d) }) }
+	data := []byte(`{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_use_id":"c1"}`)
+	if takenAlready(data) {
+		t.Fatal("the first copy should run")
+	}
+	at(hookCallWindow - time.Millisecond)
+	if !takenAlready(data) {
+		t.Error("a copy within the window should yield")
+	}
+	at(hookCallWindow + time.Second)
+	if takenAlready(data) {
+		t.Error("an input more than a window after its mark is a call of its own")
+	}
+	unlock, ok := lockHookCalls(filepath.Join(home, "calls.lock"))
+	if !ok {
+		t.Fatal("lock")
+	}
+	defer unlock()
+	if takenAlready(data) {
+		t.Error("without the lock the gate must run")
+	}
+}
+
+// Copies of one hook call that start together: exactly one takes it.
+func TestTakenAlreadyHasOneWinner(t *testing.T) {
+	t.Setenv("PAWS_HOME", t.TempDir())
+	swap(t, &dedupeHookCalls, true)
+	data := []byte(`{"hook_event_name":"Stop","session_id":"s1","turn_id":"t1"}`)
+	var wg sync.WaitGroup
+	var won atomic.Int32
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if !takenAlready(data) {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Errorf("%d copies ran the gate, want 1", won.Load())
+	}
+	// Without a usable paws folder the gate still runs.
+	t.Setenv("PAWS_HOME", filepath.Join(t.TempDir(), "file"))
+	os.WriteFile(os.Getenv("PAWS_HOME"), nil, 0o600)
+	if takenAlready(data) || takenAlready(data) {
+		t.Error("a paws folder that can't hold marks must not drop calls")
+	}
+	// A tool call without its own id runs every time, even in one turn: the agent can run the same command again.
+	t.Setenv("PAWS_HOME", t.TempDir())
+	retry := []byte(`{"hook_event_name":"PreToolUse","session_id":"s1","turn_id":"t1","tool_name":"Bash","tool_input":{"command":"git push"}}`)
+	if takenAlready(retry) || takenAlready(retry) {
+		t.Error("a tool call without a tool_use_id must always run")
+	}
+	// Claude Code's Stop names no call: two turns in a row can send the same input, so it always runs.
+	stop := []byte(`{"hook_event_name":"Stop","session_id":"s1","last_assistant_message":"done"}`)
+	if takenAlready(stop) || takenAlready(stop) {
+		t.Error("a call without an id must always run")
 	}
 }

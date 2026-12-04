@@ -567,6 +567,7 @@ func updateFinish() int {
 		code = 1
 	}
 	cwd, _ := os.Getwd()
+	rewroteCodex := false // a Codex hook command this version writes another way (0.5.1's on Windows)
 	for _, a := range adapters {
 		root := projectRoot(cwd)
 		files := []string{a.HookFile(true, ""), a.HookFile(false, root)}
@@ -620,11 +621,16 @@ func updateFinish() int {
 			fmt.Printf("%s: updated the paws hook entries in %s\n", a.Title(), shortPath(path))
 			if written := guardOf(command).command(plain, "PreToolUse"); written != command {
 				warnRetrust(a, path, command, written)
+				rewroteCodex = rewroteCodex || a.Name() == codex.Name
 			} else if a != defaultAdapter() {
 				// Codex runs a new or changed hook only once the user trusts it.
 				fmt.Printf("%s runs a changed hook only once you trust it: start it, run /hooks and trust paws.\n", a.Title())
 			}
 		}
+	}
+	if rewroteCodex {
+		// paws knows the repos it was set up and trusted in; one set up by 0.5.1 without that left no trace.
+		fmt.Fprintf(os.Stderr, "paws: a repo's own Codex hook that paws has no record of keeps its old command. Run `%s init --agent codex` in that repo.\n", cliName)
 	}
 	return code
 }

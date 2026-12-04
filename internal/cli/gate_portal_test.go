@@ -619,25 +619,33 @@ func TestGateRunsOnceForTwoCopiesOfAHook(t *testing.T) {
 	}
 }
 
-// Two copies that land on either side of a window's end are still one call; an input a window or more later is not.
-func TestTakenAlreadyAcrossWindows(t *testing.T) {
-	t.Setenv("PAWS_HOME", t.TempDir())
+// A copy within the window yields; the same input after the window is a call of its own. A copy that can't get the
+// lock runs the gate rather than drop the call.
+func TestTakenAlreadyWindowAndLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PAWS_HOME", home)
 	swap(t, &dedupeHookCalls, true)
-	end := time.Now().Truncate(hookCallWindow).Add(hookCallWindow)
-	at := func(d time.Time) { swap(t, &hookCallNow, func() time.Time { return d }) }
+	start := time.Now()
+	at := func(d time.Duration) { swap(t, &hookCallNow, func() time.Time { return start.Add(d) }) }
 	data := []byte(`{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_use_id":"c1"}`)
-	at(end.Add(-time.Millisecond))
 	if takenAlready(data) {
 		t.Fatal("the first copy should run")
 	}
-	at(end.Add(time.Millisecond))
+	at(hookCallWindow - time.Millisecond)
 	if !takenAlready(data) {
-		t.Error("a copy just past the window's end should yield to the mark before it")
+		t.Error("a copy within the window should yield")
 	}
-	// In the window after that one, the mark before it exists but is more than a window old.
-	at(end.Add(hookCallWindow + hookCallWindow/2))
+	at(hookCallWindow + time.Second)
 	if takenAlready(data) {
 		t.Error("an input more than a window after its mark is a call of its own")
+	}
+	unlock, ok := lockHookCalls(filepath.Join(home, "calls.lock"))
+	if !ok {
+		t.Fatal("lock")
+	}
+	defer unlock()
+	if takenAlready(data) {
+		t.Error("without the lock the gate must run")
 	}
 }
 

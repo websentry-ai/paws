@@ -5,10 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,13 +169,13 @@ var hookCallNow = time.Now
 
 // takenAlready reports whether another paws process already took this exact hook call. A hook in both the user's and
 // the repo's hook file runs twice: Codex runs every copy, and Claude Code runs both when their commands differ (an
-// older init, a copied binary in one scope). Both copies get the same input at the same time. The first creates
-// ~/.paws/calls/<hash of the input>-<window number>, which only one process can do, and the gate runs once; the
-// second allows, and the harness still applies the first copy's deny.
+// older init, a copied binary in one scope). Both copies get the same input at the same time. The first writes
+// ~/.paws/calls/<hash of the input> and the gate runs once; the second finds that mark less than hookCallWindow old
+// and allows, and the harness still applies the first copy's deny.
 //
-// The window number is in the name, so a mark is never replaced: a later identical input gets a new name, and the
-// sweep only removes marks of windows that are over. A copy that lands in the next window also yields to a mark in
-// the window before it that is less than one window old. Any doubt (no folder, a failed write) runs the gate.
+// The check, the write and the sweep of old marks all happen under a kernel lock on ~/.paws/calls.lock, held for a
+// few file operations, so two copies can never both find the call free. Any doubt (no folder, no lock within
+// hookCallLockWait) runs the gate: a call decided twice is better than one not decided.
 //
 // Only a call that names itself counts: a session, and a tool call's id, or a Codex turn for an event that is not a
 // tool call (a turn has one prompt, but can run the same command twice). Claude Code's Stop, prompt and session start
@@ -196,28 +194,54 @@ func takenAlready(data []byte) bool {
 	if call.ID == "" && (call.ToolName != "" || call.Turn == "") {
 		return false
 	}
-	dir = filepath.Join(dir, "calls")
-	if os.MkdirAll(dir, 0o700) != nil {
+	calls := filepath.Join(dir, "calls")
+	if os.MkdirAll(calls, 0o700) != nil {
 		return false
 	}
+	unlock, ok := lockHookCalls(filepath.Join(dir, "calls.lock"))
+	if !ok {
+		return false
+	}
+	defer unlock()
 	now := hookCallNow()
-	old, _ := os.ReadDir(dir)
+	old, _ := os.ReadDir(calls)
 	for _, e := range old {
-		// Older than two windows: its own window and the one after it, where a late copy still checks it, are over.
-		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > 2*hookCallWindow {
-			os.Remove(filepath.Join(dir, e.Name()))
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > hookCallWindow {
+			os.Remove(filepath.Join(calls, e.Name()))
 		}
 	}
 	sum := sha256.Sum256(data)
-	window := now.UnixNano() / int64(hookCallWindow)
-	mark := func(w int64) string { return filepath.Join(dir, fmt.Sprintf("%s-%d", hex.EncodeToString(sum[:16]), w)) }
-	f, err := os.OpenFile(mark(window), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return errors.Is(err, fs.ErrExist)
+	path := filepath.Join(calls, hex.EncodeToString(sum[:16]))
+	if st, err := os.Stat(path); err == nil && now.Sub(st.ModTime()) <= hookCallWindow {
+		return true
 	}
-	f.Close()
-	st, err := os.Stat(mark(window - 1))
-	return err == nil && now.Sub(st.ModTime()) <= hookCallWindow
+	if os.WriteFile(path, nil, 0o600) == nil {
+		os.Chtimes(path, now, now)
+	}
+	return false
+}
+
+// hookCallLockWait bounds the wait for another copy's hold on calls.lock, which lasts a few file operations.
+const hookCallLockWait = 500 * time.Millisecond
+
+// lockHookCalls takes the kernel lock on path, trying again until hookCallLockWait. The lock goes with its process,
+// so a crashed copy never leaves it held.
+func lockHookCalls(path string) (unlock func(), ok bool) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	for start := time.Now(); ; time.Sleep(2 * time.Millisecond) {
+		if ok, err := tryLockFile(f); err == nil && ok {
+			return func() {
+				unlockFile(f)
+				f.Close()
+			}, true
+		} else if err != nil || time.Since(start) > hookCallLockWait {
+			f.Close()
+			return nil, false
+		}
+	}
 }
 
 func allow() int {

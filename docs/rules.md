@@ -119,7 +119,8 @@ folder a harness loads skills from (`~/.claude/skills`, the project's
 `.claude/skills`, a Claude Code plugin's `skills/`): the Read tool on the
 file, or a Bash command
 that only prints it (`cat`, `sed -n '1,240p'`, `head`, `tail`, `nl`, `less`,
-`more`, `bat`, an `awk` print). A read chained with anything else
+`more`, `bat`, an `awk` print; in PowerShell, where Codex runs commands on
+Windows, `Get-Content`, `gc`, `cat` or `type`). A read chained with anything else
 (`cat SKILL.md && git push`) is not a read. A read is never gated, so a rule
 that matches every call can't block the call that clears it. The skill counts
 as loaded once the reads that succeeded print every line of the file

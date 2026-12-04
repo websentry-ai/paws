@@ -377,6 +377,29 @@ func TestCodexUnreadablePatchFileIsGated(t *testing.T) {
 	}
 }
 
+// Codex runs commands in PowerShell on Windows: a Get-Content of the SKILL.md the deny names is the read that loads
+// the skill, as cat is in a POSIX shell.
+func TestCodexPowerShellReadOfSKILLmdLoads(t *testing.T) {
+	home := portalEnv(t, http.NotFoundHandler())
+	writeRule(t, filepath.Join(home, "push.md"), "name: push\nevent: pre-tool\nmatcher:\n  tool: Bash\naction:\n  type: require-skill\n  skill: git\n")
+	md := codexSkill(t, "git")
+	bash := func(id, cmd string) map[string]any {
+		return map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]any{"command": cmd}}
+	}
+	runGate(t, codexCall("UserPromptSubmit", "t1", nil))
+	if reasonOf(t, runGate(t, codexCall("PreToolUse", "t1", bash("c1", "git push")))) == "" {
+		t.Fatal("git push without the skill should be denied")
+	}
+	read := "Get-Content -Raw '" + md + "'"
+	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c2", read))); out != "{}" {
+		t.Fatalf("the Get-Content of SKILL.md was gated: %s", out)
+	}
+	runGate(t, codexCall("PostToolUse", "t1", map[string]any{"tool_name": "Bash", "tool_use_id": "c2", "tool_input": map[string]any{"command": read}, "tool_response": "---\nname: git\n---\n# git\n"}))
+	if out := runGate(t, codexCall("PreToolUse", "t1", bash("c3", "git push"))); out != "{}" {
+		t.Fatalf("the retry after the Get-Content should pass, got %s", out)
+	}
+}
+
 // Codex desktop reads several SKILL.md files in one cat: each one it prints whole is loaded.
 func TestCodexReadOfSeveralSKILLmdFilesLoadsEach(t *testing.T) {
 	home := portalEnv(t, http.NotFoundHandler())

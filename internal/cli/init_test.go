@@ -314,6 +314,90 @@ func TestInitKeepsProjectAndGlobalOnOneLine(t *testing.T) {
 	}
 }
 
+// With unbound-paws on PATH, init and init --global write the same guarded command for every event but PreToolUse,
+// for every agent: Claude Code runs a command both files name once, and the gate takes a tool call once. Only the
+// repo's PreToolUse guard blocks when the binary is gone. A global hook from an older paws, plain, differs: init
+// says so.
+func TestInitOnPathWritesOneCommandInBothScopes(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(bin, 0o755)
+	if err := os.Symlink(self, filepath.Join(bin, "unbound-paws")); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("PATH", bin)
+	repo := enterRepo(t, filepath.Join(home, "repo"))
+	for _, agent := range []string{"claude", "codex"} {
+		a := findAgent(agent)
+		project, user := a.HookFile(false, repo), a.HookFile(true, "")
+		Init([]string{"--agent", agent})
+		_, out := captureStdout(t, func() int { return Init([]string{"--agent", agent, "--global"}) })
+		plain := a.HookCommand("unbound-paws gate")
+		wantP, wantG := plain, plain
+		if hookGuard() {
+			wantP, wantG = guardRepo.command(plain, "PreToolUse"), guardUser.command(plain, "PreToolUse")
+		}
+		if p, g := pawsCommandIn(project), pawsCommandIn(user); p != wantP || g != wantG {
+			t.Errorf("%s: project %q and global %q, want %q and %q", agent, p, g, wantP, wantG)
+		}
+		if p, g := stopCommandIn(t, project), stopCommandIn(t, user); p == "" || p != g {
+			t.Errorf("%s: the Stop hooks differ: project %q, global %q", agent, p, g)
+		}
+		if strings.Contains(out, "different paws hook") {
+			t.Errorf("%s: the same command in both scopes is no different hook:\n%s", agent, out)
+		}
+		if !hookGuard() {
+			continue
+		}
+		// An older paws wrote the global hook plain: a different string, so Claude Code ran both.
+		doc := settingsDoc{}
+		ensureHooksFor(a, doc, a.HookCommand("unbound-paws gate"), unguarded)
+		writeSettings(user, doc)
+		os.Remove(project)
+		_, out = captureStdout(t, func() int { return Init([]string{"--agent", agent}) })
+		if !strings.Contains(out, "has a different paws hook. Run `unbound-paws init --global"+agentFlag(a)+"` too") {
+			t.Errorf("%s: project init should point at init --global for a plain global hook:\n%s", agent, out)
+		}
+		// Run again with the project hook already current: it still says so.
+		_, out = captureStdout(t, func() int { return Init([]string{"--agent", agent}) })
+		if !strings.Contains(out, "already registered") || !strings.Contains(out, "has a different paws hook") {
+			t.Errorf("%s: an up-to-date project hook should still point at the plain global one:\n%s", agent, out)
+		}
+	}
+}
+
+// stopCommandIn returns the paws command of the Stop hook in a hook file.
+func stopCommandIn(t *testing.T, path string) string {
+	t.Helper()
+	doc, err := readSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := hooksBlock(doc)
+	var list []struct {
+		Hooks []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	json.Unmarshal(hooks["Stop"], &list)
+	for _, e := range list {
+		for _, h := range e.Hooks {
+			if isPawsCommand(h.Command) {
+				return h.Command
+			}
+		}
+	}
+	return ""
+}
+
 // npx puts its own node_modules/.bin first on PATH; an installed unbound-paws further along still
 // counts, so a project init through npx reuses the global `unbound-paws gate`.
 func TestCliPathLooksPastNpxBin(t *testing.T) {

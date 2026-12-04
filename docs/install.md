@@ -26,21 +26,24 @@ doesn't touch Claude Code's settings. `bash -s 0.3.1` installs a given version.
 
 `npm i -g unbound-paws` (macOS, Linux, Windows) gives the same command: the package downloads and
 checks the same binary, and on macOS and Linux puts it in place of its Node
-launcher. Upgrade with `npm i -g unbound-paws@latest`. The Homebrew cask
+launcher. Upgrade with `npm i -g unbound-paws@latest`: it also updates the hook's copy in `~/.paws/bin`, on
+Windows too. The Homebrew cask
 (`brew install --cask websentry-ai/tap/unbound-paws`) installs the signed and
 notarized macOS binary; upgrade with `brew upgrade --cask unbound-paws`.
 
 Each hook runs `unbound-paws gate`: the native binary, a few milliseconds per
-tool call, no npm or network. A project and a `--global` registration are the
-same line, so Claude Code runs it once. When `init` runs from somewhere that
+tool call, no npm or network. A project and a `--global` registration write the
+same line for every event but `PreToolUse`, so Claude Code runs those once. Codex
+runs both copies, as does Claude Code for `PreToolUse` and for lines from an older
+paws; the gate still decides and logs each tool call once. When `init` runs from somewhere that
 won't last (npx, a source build), it copies the binary to `~/.paws/bin/paws`
 and registers `"$HOME/.paws/bin/paws" gate` instead. From source:
 `go build -o paws ./cmd/paws && ./paws init`.
 
 On macOS and Linux the registered `unbound-paws gate` starts with a check for the binary, so a teammate who opens a
 committed repo without paws gets "paws is not installed; install it with npm i -g unbound-paws (or see
-https://paws.getunbound.ai)" instead of a vague hook error. For `PreToolUse` the call is blocked (exit 2); the other
-events only show the message. The copied `"$HOME/.paws/bin/paws" gate` and Windows keep the plain command: the
+https://paws.getunbound.ai)" instead of a vague hook error. For `PreToolUse` in a repo's hook file the call is
+blocked (exit 2); the other events, and every event of the `--global` hook, only show the message. The copied `"$HOME/.paws/bin/paws" gate` and Windows keep the plain command: the
 install hint would not create that file, and the check needs `sh`.
 
 `$PAWS_HOME`, when set to an absolute path, replaces `~/.paws`. Claude Code

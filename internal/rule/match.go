@@ -163,6 +163,8 @@ func noComments(line string) string {
 	}
 	b := []byte(line)
 	var q byte
+	var outer []byte // as in unquoted: a $( ) inside "..." is code, comments included
+	var depth []int
 	for i := 0; i < len(b); i++ {
 		switch c := b[i]; {
 		case q == '#':
@@ -170,6 +172,14 @@ func noComments(line string) string {
 				q = 0
 			} else {
 				b[i] = ' '
+			}
+		case q == '"' && c == '$' && i+1 < len(b) && b[i+1] == '(':
+			outer, depth, q = append(outer, q), append(depth, 0), 0
+		case q == 0 && len(outer) > 0 && c == '(':
+			depth[len(depth)-1]++
+		case q == 0 && len(outer) > 0 && c == ')':
+			if depth[len(depth)-1]--; depth[len(depth)-1] == 0 {
+				q, outer, depth = outer[len(outer)-1], outer[:len(outer)-1], depth[:len(depth)-1]
 			}
 		case q == '<':
 			b[i] = ' '
@@ -188,6 +198,24 @@ func noComments(line string) string {
 			q = c
 		case q == c:
 			q = 0
+		}
+	}
+	return string(b)
+}
+
+// noIdleBodies is line with the bodies of the functions it defines and doesn't call blanked (see funcBodies).
+func noIdleBodies(line string) string {
+	if !strings.Contains(line, "{") || !strings.Contains(line, "()") && !strings.Contains(strings.ToLower(line), "function") {
+		return line // no function can be defined here
+	}
+	idle, _ := funcBodies(unquoted(line))
+	if len(idle) == 0 {
+		return line
+	}
+	b := []byte(line)
+	for _, r := range idle {
+		for i := r[0] + 1; i < r[1] && i < len(b); i++ {
+			b[i] = ' '
 		}
 	}
 	return string(b)
@@ -601,8 +629,10 @@ func (r *Rule) Matches(tool, target string) bool {
 	// and from the start of each block it runs (psTexts leaves out heredoc bodies, which are text a command reads).
 	cmds := parseLine(target)
 	texts := []string{target}
-	if t := noComments(target); t != target { // <# note #> git push
-		texts = append(texts, t)
+	// The line without its comments (<# note #> git push) and the bodies of functions it doesn't call: what runs.
+	base := noIdleBodies(noComments(target))
+	if base != target {
+		texts = append(texts, base)
 	}
 	if t := noTicks(texts[len(texts)-1]); t != texts[len(texts)-1] {
 		texts = append(texts, t)
@@ -613,7 +643,10 @@ func (r *Rule) Matches(tool, target string) bool {
 		}
 	}
 	lines := len(texts) // the whole-line variants: as written, without comments, without ` escapes or a leading &
-	for _, t := range texts {
+	for k, t := range texts {
+		if k == 0 && base != target {
+			continue // psTexts reads past comments and idle bodies itself: base gives the same texts
+		}
 		for _, b := range psTexts(t, 0) {
 			texts = append(texts, b)
 			texts = append(texts, psCommands(b)...) // each command in it, for a rule's ^ anchor
@@ -631,10 +664,10 @@ func (r *Rule) Matches(tool, target string) bool {
 		l := strings.ToLower(t)
 		proc = proc || strings.Contains(l, "start-process") || strings.Contains(l, "saps")
 	}
-	// The git events read the line without its comments (echo done # ; git push runs no git); a rule's own regex
-	// above sees it as written too.
+	// The git events read only what runs: not a comment (echo done # ; git push) nor the body of a function the line
+	// doesn't call (function f { x; git push }). A rule's own regex above sees the line as written too.
 	git := texts
-	if len(texts) > 1 && texts[1] == noComments(target) && texts[1] != target {
+	if base != target {
 		git = texts[1:]
 	}
 	switch r.Event {

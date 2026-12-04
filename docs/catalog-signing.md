@@ -57,7 +57,7 @@ has not signed, and trusts nothing else the backend says. For each version:
    or an open pull request by its sha too, so a fetchable commit proves nothing. A version with no commit (new files
    from a catalog push) is checked at the default branch's head instead.
 3. It fetches the folder at that commit with git and hashes it the way paws does. Only files that hash to the version's
-   content hash are signed. A mismatch fails the job, and GitHub emails about it.
+   content hash are signed. A mismatch on a version laptops install fails the job, and GitHub emails about it.
 4. It uploads `{content_hash, key_id, manifest, signature}`. The backend stores it only if the key is one it trusts,
    the signature verifies, and the manifest is exactly the one of the files it serves, so it never serves a
    signature laptops would refuse.
@@ -65,7 +65,8 @@ has not signed, and trusts nothing else the backend says. For each version:
 **The backend.** Stores one signature per version and key (`skill_signature`) and serves them at
 `GET /paws/v1/skill-signatures/<content_hash>`. Once it trusts a key, the daily job moves the catalog only to signed
 versions, so a new install never gets files the CLI would refuse: to the newest commit when it is signed, else to the
-newest version signed since. A new upstream commit reaches the catalog a day later than before. A catalog push
+folder's state one commit before it when that is signed, so a revert upstream is never skipped over. A new upstream
+commit reaches the catalog a day later than before. A catalog push
 publishes unsigned versions, and its result lists them: run the workflow after it.
 
 **The CLI.** `internal/pack/signature.go`. After a download hashes to its pin, paws fetches the signatures and keeps

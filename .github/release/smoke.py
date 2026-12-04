@@ -145,15 +145,16 @@ def main():
                 raise RuntimeError("Installed binary failed after clearing the npm cache")
             print("PASS: fresh npm install, init, hook registration, and cache-independent binary", flush=True)
 
-            # The installer refreshes the hook's copy only as its unprivileged owner, never on Windows.
-            if sys.platform != "win32" and os.geteuid() != 0:
+            # The installer refreshes the hook's copy only as its unprivileged owner (any user on Windows).
+            if sys.platform == "win32" or os.geteuid() != 0:
                 binary.write_bytes(b"stale")
                 run(version_command, project, env)  # the npm cache is empty again, so this install runs postinstall
                 if run([str(binary), "version"], project, env) != f"paws {version}":
                     raise RuntimeError("npm install did not refresh the hook's binary copy")
                 print("PASS: npm install refreshes the hook's binary copy", flush=True)
-
                 shutil.rmtree(scratch / "npm-cache")
+
+            if sys.platform != "win32" and os.geteuid() != 0:
                 binary.write_text("#!/bin/sh\necho 'paws 999.0.0'\n")
                 binary.chmod(0o755)
                 run(version_command, project, env)

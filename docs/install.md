@@ -26,7 +26,8 @@ doesn't touch Claude Code's settings. `bash -s 0.3.1` installs a given version.
 
 `npm i -g unbound-paws` (macOS, Linux, Windows) gives the same command: the package downloads and
 checks the same binary, and on macOS and Linux puts it in place of its Node
-launcher. Upgrade with `npm i -g unbound-paws@latest`. The Homebrew cask
+launcher. Upgrade with `npm i -g unbound-paws@latest`: it also updates the hook's copy in `~/.paws/bin`, on
+Windows too. The Homebrew cask
 (`brew install --cask websentry-ai/tap/unbound-paws`) installs the signed and
 notarized macOS binary; upgrade with `brew upgrade --cask unbound-paws`.
 

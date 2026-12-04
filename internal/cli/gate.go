@@ -2,9 +2,13 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +48,7 @@ func Gate(args []string) (code int) {
 	}()
 
 	data, err := io.ReadAll(os.Stdin)
-	if err != nil {
+	if err != nil || takenAlready(data) {
 		return allow()
 	}
 	a := harness.Pick(adapters, agentArg(args), data)
@@ -151,6 +155,93 @@ func agentArg(args []string) string {
 		}
 	}
 	return ""
+}
+
+// hookCallWindow is how long a hook call's mark holds. The harness starts every copy of a hook at the same time, so a
+// copy that comes later than this is a call of its own.
+const hookCallWindow = 10 * time.Second
+
+// dedupeHookCalls is off in tests that send the gate the same call again.
+var dedupeHookCalls = true
+
+// hookCallNow is the clock for the marks; tests move it.
+var hookCallNow = time.Now
+
+// takenAlready reports whether another paws process already took this exact hook call. A hook in both the user's and
+// the repo's hook file runs twice: Codex runs every copy, and Claude Code runs both when their commands differ (an
+// older init, a copied binary in one scope). Both copies get the same input at the same time. The first writes
+// ~/.paws/calls/<hash of the input> and the gate runs once; the second finds that mark less than hookCallWindow old
+// and allows, and the harness still applies the first copy's deny.
+//
+// The check, the write and the sweep of old marks all happen under a kernel lock on ~/.paws/calls.lock, held for a
+// few file operations, so two copies can never both find the call free. Any doubt (no folder, no lock within
+// hookCallLockWait) runs the gate: a call decided twice is better than one not decided.
+//
+// Only a call that names itself counts: a session, and a tool call's id, or a Codex turn for an event that is not a
+// tool call (a turn has one prompt, but can run the same command twice). Claude Code's Stop, prompt and session start
+// carry no id, and two turns in a row can send the same input, so those always run.
+func takenAlready(data []byte) bool {
+	dir := gate.UserDir()
+	var call struct {
+		Session  string `json:"session_id"`
+		ID       string `json:"tool_use_id"`
+		ToolName string `json:"tool_name"`
+		Turn     string `json:"turn_id"`
+	}
+	if !dedupeHookCalls || dir == "" || json.Unmarshal(data, &call) != nil || call.Session == "" {
+		return false
+	}
+	if call.ID == "" && (call.ToolName != "" || call.Turn == "") {
+		return false
+	}
+	calls := filepath.Join(dir, "calls")
+	if os.MkdirAll(calls, 0o700) != nil {
+		return false
+	}
+	unlock, ok := lockHookCalls(filepath.Join(dir, "calls.lock"))
+	if !ok {
+		return false
+	}
+	defer unlock()
+	now := hookCallNow()
+	old, _ := os.ReadDir(calls)
+	for _, e := range old {
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > hookCallWindow {
+			os.Remove(filepath.Join(calls, e.Name()))
+		}
+	}
+	sum := sha256.Sum256(data)
+	path := filepath.Join(calls, hex.EncodeToString(sum[:16]))
+	if st, err := os.Stat(path); err == nil && now.Sub(st.ModTime()) <= hookCallWindow {
+		return true
+	}
+	if os.WriteFile(path, nil, 0o600) == nil {
+		os.Chtimes(path, now, now)
+	}
+	return false
+}
+
+// hookCallLockWait bounds the wait for another copy's hold on calls.lock, which lasts a few file operations.
+const hookCallLockWait = 500 * time.Millisecond
+
+// lockHookCalls takes the kernel lock on path, trying again until hookCallLockWait. The lock goes with its process,
+// so a crashed copy never leaves it held.
+func lockHookCalls(path string) (unlock func(), ok bool) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	for start := time.Now(); ; time.Sleep(2 * time.Millisecond) {
+		if ok, err := tryLockFile(f); err == nil && ok {
+			return func() {
+				unlockFile(f)
+				f.Close()
+			}, true
+		} else if err != nil || time.Since(start) > hookCallLockWait {
+			f.Close()
+			return nil, false
+		}
+	}
 }
 
 func allow() int {

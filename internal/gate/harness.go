@@ -277,7 +277,17 @@ func ReadsOf(tool, target string, input map[string]any, cwd string, exists bool)
 		files = []string{target}
 	case "Bash":
 		files, lines, _ = rule.PlainReads(target)
+		if reads := readsOfFiles(files, lines, cwd, exists); reads != nil {
+			return reads
+		}
+		// Codex runs commands in PowerShell on Windows: Get-Content prints a file, and C:\Users\... keeps its backslashes.
+		files, lines, _ = rule.PowerShellReads(target)
 	}
+	return readsOfFiles(files, lines, cwd, exists)
+}
+
+// readsOfFiles is a read of each of files when every one is a skill's SKILL.md (see skillFile), else nil.
+func readsOfFiles(files []string, lines rule.Lines, cwd string, exists bool) []FileRead {
 	var reads []FileRead
 	for _, p := range files {
 		r, ok := skillFile(p, lines, cwd, exists)

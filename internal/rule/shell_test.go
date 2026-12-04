@@ -94,6 +94,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`function p { if ($true) { git push } }; p`, false, true}, // a function the line calls runs
 		{`function publish { if ($ok) { git push } }; Write-Output done`, false, false},
 		{`function p { git push }; p`, false, true},
+		{`function publish { if ($ok) { git push } }; Write-Output "publish"`, false, false}, // a word in quotes is no call
+		{`function publish { if ($ok) { git push } }; Write-Output publish`, false, false},   // nor an argument
+		{`function p { if ($ok) { git push } }; & p`, false, true},
+		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
+		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
 		{"if ($x) { a`;", false, false},
 		{"Write-Output `\n", false, false},
 		{"echo done # note\nif ($ok) { git push }", false, true},

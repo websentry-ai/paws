@@ -15,7 +15,7 @@ import (
 // powershell -c '...', iex / Invoke-Expression, cmd /c and an assignment ($out = git push).
 const gitStart = `((^|[;&|\n])\s*|[$@\]]\()`
 const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+)*\s+-\w*c\w*\s+["']?|` +
-	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
+	`(["']([^"'\n]*[\\/])?(?i:(pwsh|powershell)(\.exe)?)["']|(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?))(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
 const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
@@ -53,7 +53,7 @@ var (
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch)\s*\([^{]*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|where-object|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|[%?&.])\s*\{|` +
-	`([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
+	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["']?|\b(iex|invoke-expression)\s+["']?|([^\s;&|]*[\\/])?cmd(\.exe)?\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
 // ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
@@ -194,6 +194,10 @@ func hasScriptWord(u string) bool {
 	return false
 }
 
+func isWordByte(c byte) bool {
+	return isLetter(c) || c >= '0' && c <= '9' || c == '_' || c == '.' || c == ':' || c == '-'
+}
+
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // psCommands splits the text of a PowerShell block or script into its commands, at ; | && || newlines and braces
@@ -257,17 +261,38 @@ func funcBodies(u string) (idle, called [][2]int) {
 	if len(defs) == 0 {
 		return nil, nil
 	}
-	rest := []byte(u) // the line without its definitions: where a call would be
+	rest := []byte(u) // the line without its definitions or strings: where a call would be
 	for _, d := range defs {
 		for i := d.start; i < d.end && i < len(rest); i++ {
 			rest[i] = ' '
 		}
 	}
-	words := map[string]bool{} // each word outside the definitions, in lower case (PowerShell ignores case)
-	for _, w := range strings.FieldsFunc(string(rest), func(r rune) bool {
-		return !(r == '_' || r == '.' || r == ':' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	}) {
-		words[strings.ToLower(w)] = true
+	var q byte
+	for i, c := range rest {
+		switch {
+		case q == 0 && (c == '\'' || c == '"'):
+			q, rest[i] = c, ' '
+		case q != 0:
+			if c == q {
+				q = 0
+			}
+			rest[i] = ' '
+		}
+	}
+	words := map[string]bool{} // each word that starts a command, in lower case (PowerShell ignores case)
+	for i := 0; i < len(rest); i++ {
+		if !isWordByte(rest[i]) || i > 0 && isWordByte(rest[i-1]) {
+			continue
+		}
+		before := strings.TrimRight(string(rest[:i]), " \t")
+		if before != "" && strings.IndexByte(";&|\n{(.", before[len(before)-1]) < 0 {
+			continue // an argument, not a command
+		}
+		j := i
+		for j < len(rest) && isWordByte(rest[j]) {
+			j++
+		}
+		words[strings.ToLower(string(rest[i:j]))] = true
 	}
 	for _, d := range defs {
 		if words[strings.ToLower(d.name)] {

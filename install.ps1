@@ -21,8 +21,9 @@ exit /b %ERRORLEVEL%
 # It downloads the release zip for this CPU from GitHub, checks it against the release's checksums.txt (and, when
 # cosign is installed, that file's Sigstore signature), installs the binary as
 # %USERPROFILE%\.local\bin\unbound-paws.exe and, if that folder isn't on your PATH, adds it to your user PATH. It needs
-# no admin rights. It never touches Claude Code's settings: run `unbound-paws init` (this repo) or
-# `unbound-paws init --global` (every repo) yourself. Run it again to upgrade.
+# no admin rights, and refuses an administrator shell as install.sh refuses sudo. It never touches Claude Code's
+# settings: run `unbound-paws init` (this repo) or `unbound-paws init --global` (every repo) yourself. Run it again to
+# upgrade.
 #
 # PAWS_VERSION          the version to install (install.cmd's argument wins)
 # PAWS_INSTALL_DIR      install somewhere else (PATH is then left to you)
@@ -101,6 +102,13 @@ exit /b %ERRORLEVEL%
     }
     $version = $version -replace '^v', ''
 
+    # Everything goes in your user profile. An administrator shell would write there with rights the profile's own
+    # programs don't have, so (like install.sh under sudo) it is refused.
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin) {
+      Fail "this shell runs as administrator. paws installs into your user profile and needs no admin rights: open PowerShell or Command Prompt normally (not 'Run as administrator') and run the same line there."
+    }
+
     # The OS's CPU, not this process's: an x64 PowerShell emulated on ARM64 Windows still wants the arm64 build.
     $cpu = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue).PROCESSOR_ARCHITECTURE
     if (-not $cpu) { $cpu = $env:PROCESSOR_ARCHITECTURE }
@@ -136,12 +144,7 @@ exit /b %ERRORLEVEL%
     # The sha256 check below only proves the zip matches checksums.txt from the same place. With cosign installed,
     # also check that checksums.txt was signed by this repo's release workflow on main (docs/releases.md). Releases
     # after 0.5.2 ship the signature, so from GitHub it must be there; a mirror may not carry it.
-    # An elevated (administrator) shell runs nothing from a folder the user's own programs can write: not cosign from
-    # PATH, and not the binaries below.
-    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    if ($admin -and (Get-Command cosign -ErrorAction SilentlyContinue)) {
-      Write-Host 'Skipped the Sigstore check in an elevated shell, which must not run cosign from PATH; checking the sha256 only.'
-    } elseif (Get-Command cosign -ErrorAction SilentlyContinue) {
+    if (Get-Command cosign -ErrorAction SilentlyContinue) {
       $bundle = 'checksums.txt.sigstore.json'
       $bundleBytes = $null
       try { $bundleBytes = Get-Bytes "$base/$bundle" } catch {}
@@ -199,26 +202,19 @@ exit /b %ERRORLEVEL%
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $target = Join-Path $dir 'unbound-paws.exe'
     Install-Exe $exeBytes $target
-    # The version comes from the checked download, not from running the binary: an elevated installer must not run a
-    # file the user's own programs can replace.
     Write-Host "Installed paws $version at $target"
 
     # `unbound-paws init` run before the folder was on PATH copied the binary for the hook; keep that copy current
     # too. As the npm package does: only a newer release (or a copy that no longer runs) replaces it, never an older
-    # pinned one, a source build (a version with "dev" in it) is left alone, and so is everything in an elevated
-    # shell, which would run a binary the user's own programs can replace. PAWS_HOME counts only when absolute.
+    # pinned one, and a source build (a version with "dev" in it) is left alone. PAWS_HOME counts only when absolute.
     $pawsHome = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|[\\/]{2})') { $env:PAWS_HOME } else { Join-Path $env:USERPROFILE '.paws' }
     $copy = Join-Path $pawsHome 'bin\paws.exe'
     $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
     if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      if ($admin) {
-        Write-Host "Left the hook's copy at $copy alone in an elevated shell; run the installer again in a normal one."
-      } else {
-        $current = Get-Version $copy
-        if (-not $current -or ($current -notmatch 'dev' -and (Test-Newer $version $current))) {
-          Install-Exe $exeBytes $copy
-          Write-Host "Updated the hook's copy at $copy"
-        }
+      $current = Get-Version $copy
+      if (-not $current -or ($current -notmatch 'dev' -and (Test-Newer $version $current))) {
+        Install-Exe $exeBytes $copy
+        Write-Host "Updated the hook's copy at $copy"
       }
     }
 

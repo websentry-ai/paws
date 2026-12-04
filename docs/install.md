@@ -46,8 +46,9 @@ doesn't touch Claude Code's settings. `bash -s 0.3.1` installs a given version.
 On Windows, `install.ps1` does the same: it downloads the release zip for your CPU (x64 or arm64), checks it against
 `checksums.txt` (and its Sigstore signature when `cosign` is installed, as `install.sh` does), installs
 `%USERPROFILE%\.local\bin\unbound-paws.exe` and, if that folder isn't on your PATH, adds it to your user PATH. It needs
-no admin rights, and running it again upgrades in place, even while a hook runs the old `unbound-paws.exe`. Like the
-npm install, it also updates the hook's copy in `~/.paws/bin`, except from an elevated (administrator) shell.
+no admin rights and refuses an administrator shell, as `install.sh` refuses sudo. Running it again upgrades in place,
+even while a hook runs the old `unbound-paws.exe`. Like the npm install, it also updates the hook's copy in
+`~/.paws/bin`.
 `install.cmd` is the same file under the name CMD runs: its first lines hand the rest to Windows PowerShell. In Git
 Bash, the `install.sh` line hands over to `install.ps1`. A given version: `install.cmd 0.5.1` in CMD, or
 `$env:PAWS_VERSION = "0.5.1"` before the PowerShell line. The scripts read the same settings: `PAWS_INSTALL_DIR`

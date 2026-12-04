@@ -588,8 +588,7 @@ func updateFinish() int {
 			if command == "" {
 				continue
 			}
-			plain := unguard(command)
-			changed, err := ensureHooksFor(a, doc, plain, plain != command)
+			changed, err := ensureHooksFor(a, doc, unguard(command), guardOf(command))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "paws: %s: %v\n", path, err)
 				code = 1

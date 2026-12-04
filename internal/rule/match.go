@@ -18,7 +18,7 @@ const gitWrap = `(\(\s*|(sudo\s+)?(\S*[\\/])?(?i:(ba|z|da|k)?sh(\.exe)?)(\s+-\w+
 	`(\S*[\\/])?(?i:(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(?i:c|command)\s+["']?|(?i:iex|invoke-expression)\s+["']?|` +
 	`(\S*[\\/])?(?i:cmd(\.exe)?)\s+/[cCkK]\s+["']?|\$[\w:]+\s*=\s*)*\s*`
 
-const gitFlags = `(\s+-[Cc]\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
+const gitFlags = `(\s+(-[Cc]|--(git-dir|work-tree|namespace|super-prefix|config-env))\s+("[^"\n]*"|'[^'\n]*'|\S+)|\s+--?[\w-]+(=("[^"\n]*"|'[^'\n]*'|\S+))?)*`
 
 // gitEnd ends the subcommand word (space, ;, a redirect, a paren...); \b alone would let
 // `commit-graph` match. `commit-tree` makes a real commit, so pre-commit names it explicitly.
@@ -71,9 +71,9 @@ func psTexts(line string, depth int) []string {
 	// The regexes cost about a second per 20 MB, so they run only when they can match: a block needs an unquoted {,
 	// a script one of the words that run one.
 	brace := strings.IndexByte(u, '{') >= 0
-	var bodies [][2]int
+	var bodies, called [][2]int
 	if brace {
-		bodies = funcBodies(u)
+		bodies, called = funcBodies(u)
 	}
 	var found [][]int
 	if brace || hasScriptWord(u) {
@@ -90,6 +90,9 @@ func psTexts(line string, depth int) []string {
 		}
 	}
 	var out []string
+	for _, c := range called { // a body that runs where the line calls it
+		out = append(out, strings.TrimLeft(line[c[0]+1:c[1]], " \t\r\n"))
+	}
 	for i, m := range starts {
 		end := len(line)
 		if i+1 < len(starts) {
@@ -219,11 +222,18 @@ func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
 var funcStart = regexp.MustCompile(`(?i:\bfunction\s+[\w:.-]+(\s*\([^)\n]*\))?|[\w.:-]+\s*\(\s*\))\s*\{`)
 
 // funcBodies are the [open, close] byte ranges of the function bodies on u (a line with its quoted braces blanked),
-// from each body's { to the } that closes it, or to the end of the line.
-func funcBodies(u string) [][2]int {
-	var out [][2]int
-	for _, m := range funcStart.FindAllStringIndex(u, -1) {
-		if inside(m[0], out) {
+// from each body's { to the } that closes it, or to the end of the line: idle, the bodies of functions the line
+// doesn't call, and called, those it does (function p { git push }; p), whose bodies run.
+func funcBodies(u string) (idle, called [][2]int) {
+	type def struct {
+		name       string
+		start, end int // the definition, from its first byte to the body's }
+		body       [2]int
+	}
+	var defs []def
+	var all [][2]int
+	for _, m := range funcStart.FindAllStringSubmatchIndex(u, -1) {
+		if inside(m[0], all) {
 			continue // a function defined inside another one's body
 		}
 		end, depth := len(u), 0
@@ -237,9 +247,36 @@ func funcBodies(u string) [][2]int {
 				}
 			}
 		}
-		out = append(out, [2]int{m[1] - 1, end})
+		name := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(u[m[0]:m[1]-1]), "()"))
+		if f := strings.Fields(name); len(f) > 1 { // function name, function name (...)
+			name = strings.TrimSuffix(f[1], "(")
+		}
+		defs = append(defs, def{name, m[0], end, [2]int{m[1] - 1, end}})
+		all = append(all, [2]int{m[1] - 1, end})
 	}
-	return out
+	if len(defs) == 0 {
+		return nil, nil
+	}
+	rest := []byte(u) // the line without its definitions: where a call would be
+	for _, d := range defs {
+		for i := d.start; i < d.end && i < len(rest); i++ {
+			rest[i] = ' '
+		}
+	}
+	words := map[string]bool{} // each word outside the definitions, in lower case (PowerShell ignores case)
+	for _, w := range strings.FieldsFunc(string(rest), func(r rune) bool {
+		return !(r == '_' || r == '.' || r == ':' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		words[strings.ToLower(w)] = true
+	}
+	for _, d := range defs {
+		if words[strings.ToLower(d.name)] {
+			called = append(called, d.body)
+		} else {
+			idle = append(idle, d.body)
+		}
+	}
+	return idle, called
 }
 
 func inside(i int, ranges [][2]int) bool {
@@ -275,6 +312,13 @@ func noTicks(line string) string {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		switch {
+		case c == '`' && q == 0 && (strings.HasPrefix(line[i+1:], "\n") || strings.HasPrefix(line[i+1:], "\r\n")):
+			// A line continuation: the command goes on.
+			if line[i+1] == '\r' {
+				i++
+			}
+			i++
+			c = ' '
 		case c == '`' && q == 0 && i+1 < len(line) && strings.IndexByte(";&|{}()<\n", line[i+1]) < 0:
 			i++
 			c = line[i]
@@ -303,7 +347,7 @@ func anyText(texts []string, re *regexp.Regexp) bool {
 
 // unquoted blanks the separators, braces, parentheses and < inside PowerShell quotes ('...' as is, "..." with `
 // escapes; a ` outside quotes escapes too), the one a ` escapes, and those inside a # comment, keeping each byte's
-// place. A $( ) inside "..." is code, as PowerShell runs it: it stays as it is.
+// place, also inside a <# ... #> comment. A $( ) inside "..." is code, as PowerShell runs it: it stays as it is.
 func unquoted(line string) string {
 	b := []byte(line)
 	var q byte
@@ -317,6 +361,17 @@ func unquoted(line string) string {
 			} else if strings.IndexByte(";&|{}()<", c) >= 0 {
 				b[i] = ' '
 			}
+		case q == '<': // a <# ... #> comment, blanked whole
+			b[i] = ' '
+			if c == '#' && i+1 < len(b) && b[i+1] == '>' {
+				q = 0
+				b[i+1] = ' '
+				i++
+			}
+		case q == 0 && c == '<' && i+1 < len(b) && b[i+1] == '#':
+			q = '<'
+			b[i], b[i+1] = ' ', ' '
+			i++
 		case q == '"' && c == '$' && i+1 < len(b) && b[i+1] == '(':
 			// $( ) runs even inside "...": read it as code until its ) closes.
 			outer, depth, q = append(outer, q), append(depth, 0), 0

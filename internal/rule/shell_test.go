@@ -85,6 +85,15 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Write-Output "if ($true) { git push }"`, false, false},
 		{"Write-Output ok # <<END\nif ($true) { git push }\nEND", false, true}, // a commented << is no heredoc
 		{"Start-Pro`cess git -ArgumentList push", false, true},
+		{`& git --git-dir C:\repo\.git push`, false, true}, // a separate value for git's own options
+		{`& git --work-tree "C:\repo one" commit -m x`, true, false},
+		{"git `\n  push", false, true}, // a line continuation
+		{"git `\r\n  commit -m x", true, false},
+		{`<# note #> if ($true) { git push }`, false, true}, // a block comment ends at #>
+		{`<# if ($true) { git push } #>`, false, false},
+		{`function p { if ($true) { git push } }; p`, false, true}, // a function the line calls runs
+		{`function publish { if ($ok) { git push } }; Write-Output done`, false, false},
+		{`function p { git push }; p`, false, true},
 		{"if ($x) { a`;", false, false},
 		{"Write-Output `\n", false, false},
 		{"echo done # note\nif ($ok) { git push }", false, true},

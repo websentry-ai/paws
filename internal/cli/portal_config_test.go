@@ -22,14 +22,18 @@ const humanizerRef = "0123456789abcdef0123456789abcdef01234567"
 func serveSkills(t *testing.T, get func(ctx context.Context, hash string) (fs.FS, error)) *[]string {
 	t.Helper()
 	asked := &[]string{}
-	orig := skillFilesFor
+	orig, origSigs := skillFilesFor, skillSignaturesFor
 	skillFilesFor = func(string) func(context.Context, string) (fs.FS, error) {
 		return func(ctx context.Context, hash string) (fs.FS, error) {
 			*asked = append(*asked, hash)
 			return get(ctx, hash)
 		}
 	}
-	t.Cleanup(func() { skillFilesFor = orig })
+	// No signatures: the catalog's state until the signing workflow runs.
+	skillSignaturesFor = func(string) func(context.Context, string) ([]pack.Signature, error) {
+		return func(context.Context, string) ([]pack.Signature, error) { return nil, nil }
+	}
+	t.Cleanup(func() { skillFilesFor, skillSignaturesFor = orig, origSigs })
 	return asked
 }
 
@@ -374,6 +378,51 @@ func TestSyncInstallsAnApprovedUpdate(t *testing.T) {
 	}
 	if st := loadPortalState(); st.AppliedHash != "h2" {
 		t.Errorf("applied hash %q, want h2", st.AppliedHash)
+	}
+}
+
+// Once signatures are required, a catalog skill with none is not installed: sync says why, and an installed
+// version keeps serving until a signed one comes.
+func TestSyncRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
+	home, srv := syncEnv(t)
+	v1 := fakeUpstream(t, "# humanizer v1\n")
+	srv.configHash = "h1"
+	srv.config = configJSON(t, "h1", humanizerSkill(v1))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("rollout: an unsigned skill still installs; exit %d, output %q", code, out)
+	}
+
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "1")
+	v2 := fakeUpstream(t, "# humanizer v2\n")
+	srv.configHash = "h2"
+	srv.config = configJSON(t, "h2", humanizerSkill(v2))
+	code, errOut := capture(t, &os.Stderr, func() int {
+		code, _ := captureStdout(t, func() int { return Sync(nil) })
+		return code
+	})
+	if code != 1 || !strings.Contains(errOut, "its files are not signed by Unbound's catalog key; not installed; keeping the installed version") {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	skills := filepath.Join(os.Getenv("HOME"), ".claude", "skills")
+	if data, _ := os.ReadFile(filepath.Join(skills, "humanizer", "SKILL.md")); string(data) != "# humanizer v1\n" {
+		t.Errorf("installed SKILL.md %q, want v1 kept", data)
+	}
+	if st := loadPortalState(); st.AppliedHash != "h1" {
+		t.Errorf("applied hash %q, want h1 until a signed version installs", st.AppliedHash)
+	}
+
+	os.RemoveAll(filepath.Join(skills, "humanizer"))
+	srv.configHash = "h3"
+	srv.config = configJSON(t, "h3", humanizerSkill(v2))
+	code, out := captureStdout(t, func() int { return Sync(nil) })
+	if code != 0 || !strings.Contains(out, "  skipped humanizer: its files are not signed by Unbound's catalog key; not installed") {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(skills, "humanizer")); !os.IsNotExist(err) {
+		t.Error("an unsigned skill was installed")
+	}
+	if got := fmt.Sprint(portalFiles(t, home)); got != "[]" {
+		t.Errorf("portal files %s; no rule goes live without its skill", got)
 	}
 }
 

@@ -604,7 +604,13 @@ func prepareSkill(s portalSkill, stores []string, kept *[]string, got fetchResul
 		outcome, err = got.f.Install()
 	}
 	_, serr := os.Stat(filepath.Join(skillsDir, s.Name))
+	var unsigned *pack.SignatureError
 	switch {
+	case errors.As(err, &unsigned) && serr == nil:
+		// As with a hash mismatch: the installed version keeps serving, and the config isn't reported as applied.
+		return "", errors.New(unsigned.Reason + "; not installed; keeping the installed version")
+	case errors.As(err, &unsigned):
+		return unsigned.Reason + "; not installed", nil
 	case outcome == pack.UpstreamMismatch && serr == nil:
 		// An update that didn't check out: the installed version keeps serving, and the error
 		// keeps this config from being reported as applied.

@@ -159,6 +159,25 @@ func skillFilesFrom(api string) func(ctx context.Context, hash string) (fs.FS, e
 	}
 }
 
+// maxSkillSignatures bounds a signatures download: a manifest lists each file of a skill (up to 1000) with its sha256.
+const maxSkillSignatures = 4 << 20
+
+// skillSignaturesFrom returns pack.SkillSignatures for one backend: GET /skill-signatures/<hash>. A 404 (a backend from
+// before catalog signing) is no signatures.
+func skillSignaturesFrom(api string) func(ctx context.Context, hash string) ([]pack.Signature, error) {
+	return func(ctx context.Context, hash string) ([]pack.Signature, error) {
+		var got struct {
+			Signatures []pack.Signature `json:"signatures"`
+		}
+		err := fetchCatalog(ctx, api+"/paws/v1/skill-signatures/"+url.PathEscape(hash), maxSkillSignatures, &got)
+		var missing *catalogNotFound
+		if errors.As(err, &missing) {
+			return nil, nil
+		}
+		return got.Signatures, err
+	}
+}
+
 // catalogText is a rule file or digest: its path under catalog/ and its text.
 type catalogText struct {
 	Path string `json:"path"`
@@ -215,6 +234,9 @@ func remoteCatalog(api string, names []string) (*catalog.Catalog, error) {
 			}
 			if got, err := pack.HashSkill(files); err != nil || got != b.ContentHash {
 				return nil, fmt.Errorf("the files of %s don't hash to the catalog's %q; refusing to install", printable(b.Dir), printable(b.ContentHash))
+			}
+			if err := pack.VerifySkill(portalCtx, path.Base(b.Dir), b.ContentHash, files); err != nil {
+				return nil, err
 			}
 			if err := copyInto(m, path.Join("catalog", b.Dir), files); err != nil {
 				return nil, err
@@ -360,8 +382,14 @@ func editDistance(a, b string) int {
 	return prev[len(b)]
 }
 
-// skillFilesFor gives the skill-file source for a backend; tests replace it with files of their own.
-var skillFilesFor = skillFilesFrom
+// skillFilesFor and skillSignaturesFor give the skill-file and signature sources for a backend; tests replace them.
+var (
+	skillFilesFor      = skillFilesFrom
+	skillSignaturesFor = skillSignaturesFrom
+)
 
-// useSkillFiles makes skill installs download from this backend.
-func useSkillFiles(api string) { pack.SkillFiles = skillFilesFor(api) }
+// useSkillFiles makes skill installs download their files, and the catalog's signatures of them, from this backend.
+func useSkillFiles(api string) {
+	pack.SkillFiles = skillFilesFor(api)
+	pack.SkillSignatures = skillSignaturesFor(api)
+}

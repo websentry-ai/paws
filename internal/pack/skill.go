@@ -395,8 +395,9 @@ const UpstreamMismatch = "hash-mismatch"
 // catalog skill's files; nothing else is trusted, since the caller checks the hash. Tests replace it.
 var SkillFiles func(ctx context.Context, hash string) (fs.FS, error)
 
-// fetchSkill gets a skill directory by hash; ok is false when what came back doesn't hash to want.
-func fetchSkill(ctx context.Context, want string) (fsys fs.FS, ok bool, err error) {
+// fetchSkill gets skill name's directory by hash; ok is false when what came back doesn't hash to want. Files that
+// do are then checked against the catalog's signatures (VerifySkill): a *SignatureError when they don't pass.
+func fetchSkill(ctx context.Context, name, want string) (fsys fs.FS, ok bool, err error) {
 	if SkillFiles == nil {
 		return nil, false, fmt.Errorf("no source for skill files")
 	}
@@ -404,10 +405,13 @@ func fetchSkill(ctx context.Context, want string) (fsys fs.FS, ok bool, err erro
 		return nil, false, err
 	}
 	got, err := HashSkill(fsys)
-	if err != nil {
+	if err != nil || got != want {
 		return nil, false, err
 	}
-	return fsys, got == want, nil
+	if err := VerifySkill(ctx, name, want, fsys); err != nil {
+		return nil, false, err
+	}
+	return fsys, true, nil
 }
 
 // FetchedSkill is a skill FetchSkillByHash downloaded and checked; nothing is written until Install.
@@ -434,7 +438,7 @@ func (f *FetchedSkill) Install() (string, error) {
 // catalog:<name>) in its marker; nothing is written until Install, so a caller can check that the install is still
 // wanted first. Same rules as `paws add`: a user's own or edited copy is kept, and a paws copy already at this source
 // and hash is not fetched again. With nothing to install (a kept or current copy, a mismatch) it returns nil and that
-// outcome.
+// outcome; files the catalog's signatures don't vouch for are an error (*SignatureError).
 func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string) (*FetchedSkill, string, error) {
 	if !catalog.ValidSkillName(name) {
 		return nil, "", fmt.Errorf("invalid skill name %q", name)
@@ -447,7 +451,7 @@ func FetchSkillByHash(ctx context.Context, skillsDir, name, source, want string)
 			return nil, BundledCurrent, nil
 		}
 	}
-	fsys, ok, err := fetchSkill(ctx, want)
+	fsys, ok, err := fetchSkill(ctx, name, want)
 	if err != nil {
 		return nil, "", err
 	}

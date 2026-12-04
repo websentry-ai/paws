@@ -116,8 +116,9 @@ skills (`--catalog <dir>` reads one on disk instead), validates them like a
 catalog on disk, and:
 
 1. installs each required skill, downloaded from the backend and refused
-   unless the files hash to the pinned content hash (with `--catalog`, ours
-   come from `catalog/<category>/skills/<skill>/`). `{{NAME}}` placeholders
+   unless the files hash to the pinned content hash and pass the catalog's
+   signature check ([catalog-signing.md](catalog-signing.md)); with
+   `--catalog`, ours come from `catalog/<category>/skills/<skill>/`. `{{NAME}}` placeholders
    are filled from the skill's `config.yaml` (`placeholders: {NAME: default}`);
 2. copies the bindings (with their digests) to
    `<packs dir>/<pack>/<catalog-relative path>` (a single binding,

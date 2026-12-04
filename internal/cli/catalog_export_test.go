@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+
+	"github.com/websentry-ai/paws/internal/pack"
 )
 
 // fakeCatalogBackend holds a published catalog (what `paws index --portal` gives the backend) and answers what `add`
@@ -17,6 +20,7 @@ import (
 type fakeCatalogBackend struct {
 	mu      sync.Mutex
 	files   map[string][]pushFile // content hash -> files
+	sigs    map[string][]pack.Signature
 	catalog map[string]json.RawMessage
 }
 
@@ -33,6 +37,13 @@ func (b *fakeCatalogBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(map[string]any{"files": files})
+	case strings.HasPrefix(p, "/paws/v1/skill-signatures/"):
+		hash := strings.TrimPrefix(p, "/paws/v1/skill-signatures/")
+		if b.files[hash] == nil {
+			http.NotFound(w, r)
+			return
+		}
+		reply(map[string]any{"content_hash": hash, "signatures": append([]pack.Signature{}, b.sigs[hash]...)})
 	case p == "/paws/v1/catalog/source":
 		reply(b.source(r.URL.Query().Get("name")))
 	case p == "/paws/v1/catalog/skills":
@@ -296,6 +307,45 @@ func TestAddRefusesBundledFilesThatDontMatchTheirHash(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", "git")); !os.IsNotExist(err) {
 		t.Error("nothing may be installed from files that fail their hash")
+	}
+}
+
+// Once signatures are required, add refuses a catalog skill the backend has no signature for, an Unbound-written
+// (bundled) one and an upstream one alike, and installs nothing for it.
+func TestAddRefusesUnsignedSkillsOnceSignaturesAreRequired(t *testing.T) {
+	b, home := catalogEnv(t)
+	b.publish(t, writeTestCatalog(t))
+	t.Setenv("PAWS_REQUIRE_SIGNED_SKILLS", "1")
+	for name, skill := range map[string]string{"source-control/git": "git", "writing": "humanizer"} {
+		code, errOut := capture(t, &os.Stderr, func() int {
+			c, _ := captureStdout(t, func() int { return Add([]string{name}) })
+			return c
+		})
+		if want := "refusing to install " + skill + ": its files are not signed by Unbound's catalog key"; code != 1 || !strings.Contains(errOut, want) {
+			t.Errorf("add %s: exit %d, stderr %q", name, code, errOut)
+		}
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".claude", "skills", skill)); !os.IsNotExist(err) {
+			t.Errorf("add %s installed %s", name, skill)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "packs", "writing")); !os.IsNotExist(err) {
+		t.Error("no rule file goes live without its skill")
+	}
+}
+
+func TestSkillSignaturesComeFromTheBackend(t *testing.T) {
+	b, _ := catalogEnv(t)
+	hash := "sha256:" + strings.Repeat("a", 64)
+	b.files[hash] = []pushFile{{Path: "SKILL.md", Data: "eAo="}}
+	b.sigs = map[string][]pack.Signature{hash: {{KeyID: "0123456789abcdef", Manifest: "e30=", Signature: "MAA="}}}
+	get := skillSignaturesFrom(defaultCatalogAPI)
+	got, err := get(context.Background(), hash)
+	if err != nil || len(got) != 1 || got[0] != b.sigs[hash][0] {
+		t.Fatalf("signatures %+v, err %v", got, err)
+	}
+	// A backend from before catalog signing has no such route: that is no signatures, not an error.
+	if got, err := get(context.Background(), "sha256:"+strings.Repeat("b", 64)); err != nil || got != nil {
+		t.Errorf("404: signatures %+v, err %v", got, err)
 	}
 }
 

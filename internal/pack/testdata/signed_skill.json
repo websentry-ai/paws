@@ -1,0 +1,31 @@
+{
+  "about": "A skill version signed by the paws-backend manifest code (paws_portal/catalog_signing.py) with a throwaway test key. Both repos check it, so the manifest format cannot drift.",
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpGN4Wt4eoL1X1Vry6W0N3ahSOuuldfgPOf/YfNHstDt/1ym+HIWPjpJNmGADsmKVFCth8tzc3k2QQhOjwVJwtA==",
+  "key_id": "1508770c7673f825",
+  "skill": "tidy",
+  "content_hash": "sha256:539bc5aa2651da11fcfcbc662039e75b7d9cc94f86f6e541be0d0e7d50c1d81b",
+  "source": {
+    "repo": "github.com/acme/skills",
+    "dir": "skills/tidy",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "data": "LS0tCm5hbWU6IHRpZHkKZGVzY3JpcHRpb246IFRpZHkgcHJvc2UuCi0tLQpTaG9ydCBzZW50ZW5jZXMuCg==",
+      "exec": false
+    },
+    {
+      "path": "refs/caf\u00e9.md",
+      "data": "Q2Fmw6kgbm90ZXMuCg==",
+      "exec": false
+    },
+    {
+      "path": "scripts/run.sh",
+      "data": "IyEvYmluL3NoCmVjaG8gdGlkeQo=",
+      "exec": true
+    }
+  ],
+  "manifest": "eyJjb250ZW50X2hhc2giOiJzaGEyNTY6NTM5YmM1YWEyNjUxZGExMWZjZmNiYzY2MjAzOWU3NWI3ZDljYzk0Zjg2ZjZlNTQxYmUwZDBlN2Q1MGMxZDgxYiIsImZpbGVzIjpbeyJleGVjIjpmYWxzZSwicGF0aCI6IlNLSUxMLm1kIiwic2hhMjU2IjoiZTRjNmNlNWM5MDdmZTc5M2E5YWEyNjdkYTZmNDk3ODYyZGNmNmIxMWUwNmQ5ZTU4MTYxY2E3YmE3ZTZhNWQ0YSIsInNpemUiOjYxfSx7ImV4ZWMiOmZhbHNlLCJwYXRoIjoicmVmcy9jYWZcdTAwZTkubWQiLCJzaGEyNTYiOiIxY2I0OWEyYWFjMmU0Y2FmYTBhYTMyZmNhZmU5ODE5NGNlM2QxZjk4YjdlNWRjY2Y5Nzg4YmFjY2YwYjdiOGRkIiwic2l6ZSI6MTN9LHsiZXhlYyI6dHJ1ZSwicGF0aCI6InNjcmlwdHMvcnVuLnNoIiwic2hhMjU2IjoiNzBkYTkxODZjNjY3M2Q0YzA4ZjgzZTBkYTUyZTRjMzNiYzZlYWQzNDMyMzQxNGEyMWMwZmQxMmVjY2E3MDYxMyIsInNpemUiOjIwfV0sInNraWxsIjoidGlkeSIsInNvdXJjZSI6eyJjb21taXQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3IiwiZGlyIjoic2tpbGxzL3RpZHkiLCJyZXBvIjoiZ2l0aHViLmNvbS9hY21lL3NraWxscyJ9LCJ0eXBlIjoicGF3cy5za2lsbC12ZXJzaW9uIiwidiI6MX0=",
+  "signature": "MEQCIFH0TxhNm5UnqdoT3RhRcdSDZPs20VJSyWdzcezZ0fXzAiBjP7veF0tFBkwc6gRjPbf6wx4Jmswyon99Vg/HwDVtkQ=="
+}

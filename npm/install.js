@@ -159,7 +159,8 @@ function refreshHookCopy(bin) {
   }
   if (!windows) {
     const uid = process.getuid();
-    if (st.uid !== uid || dst.uid !== uid || (dst.mode & 0o022) !== 0) return true;
+    if (st.uid !== uid || dst.uid !== uid) return true; // another user's copy: never this install's to replace
+    if ((dst.mode & 0o022) !== 0) return false; // a folder others can write: left until its mode is fixed
   }
   let current = null;
   try {

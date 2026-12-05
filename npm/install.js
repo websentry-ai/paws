@@ -134,7 +134,7 @@ function newer(a, b) {
 // so `npm i -g unbound-paws@latest` is the whole upgrade. Every repo's hook runs that one copy, so it
 // is only replaced by a newer release (or when it no longer runs), never by an older pinned or npx'd
 // one, and a local build (`paws dev`) is left alone. Same rename-into-place as init. It reports false
-// when it left an older copy for a later run (root, an elevated shell).
+// when it left an older copy for a later run (an elevated Windows shell, a folder others can write).
 function refreshHookCopy(bin) {
   const copy = hookCopyPath();
   const windows = process.platform === "win32";
@@ -142,7 +142,7 @@ function refreshHookCopy(bin) {
   // shell (`sudo npm i -g` would run or write through a binary and folder the user controls), never
   // through a symlink. Windows has no uid: npm's global folder and the copy are both in the user's
   // profile, as with `paws init`.
-  if (!windows && process.getuid() === 0) return false;
+  if (!windows && process.getuid() === 0) return true; // root never replaces a user's copy, as before: nothing to wait for
   const dir = path.dirname(copy);
   let st, dst;
   try {
@@ -231,16 +231,24 @@ function hookCopyPath() {
   return path.join(home, "bin", EXE);
 }
 
-// setUpMarker marks setUp finished for this user's paws home (a shared install serves several): until it is there,
-// bin/paws.js runs setUp again.
-function setUpMarker() {
-  return path.join(VENDOR, `.set-up-${crypto.createHash("sha256").update(hookCopyPath()).digest("hex").slice(0, 16)}`);
+// setUpMarkers mark setUp finished for this user's paws home (a shared install serves several): one in the package,
+// keyed by the hook copy's path, or, when the package is another user's (sudo npm i -g), one beside the hook copy,
+// keyed by the package and its version. Until one is there, bin/paws.js runs setUp again.
+function setUpMarkers() {
+  const hash = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+  const copy = hookCopyPath();
+  return [path.join(VENDOR, `.set-up-${hash(copy)}`), path.join(path.dirname(copy), `.npm-set-up-${hash(`${VENDOR}\n${pkg.version}`)}`)];
+}
+
+function setUpDone() {
+  return setUpMarkers().some((m) => fs.existsSync(m));
 }
 
 // setUp does what installing the package does once its binary is in place: the hook copy refreshed, then the native
-// launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none) the Node
-// launcher stays and the marker is left unwritten, so bin/paws.js tries again on the next run (after an elevated shell,
-// root, or an error).
+// launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none, or it
+// is not this user's to replace) the Node launcher stays and no marker is written, so bin/paws.js tries again on the
+// next run (after an elevated Windows shell or an error). A launcher in a package this user can't write (sudo
+// npm i -g) stays the Node one, without a warning on every run.
 function setUp(bin) {
   let refreshed = false;
   try {
@@ -253,16 +261,19 @@ function setUp(bin) {
     useNativeLauncher(bin);
   } catch (err) {
     // The Node launcher still works, just slower.
-    console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
+    if (!["EACCES", "EPERM", "EROFS"].includes(err.code)) console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
   }
-  try {
-    fs.writeFileSync(setUpMarker(), "");
-  } catch {
-    // A package folder this user can't write (a root install): set-up runs again next time, and finds the copy current.
+  for (const m of setUpMarkers()) {
+    try {
+      fs.writeFileSync(m, "");
+      return;
+    } catch {
+      // Not this user's to write: the next place.
+    }
   }
 }
 
-module.exports = { ensureBinary, setUp, setUpMarker, BINARY };
+module.exports = { ensureBinary, setUp, setUpDone, BINARY };
 
 if (require.main === module) {
   ensureBinary().then(

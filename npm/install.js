@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Downloads the paws release binary for this platform into vendor/, verified against
-// the release's checksums.txt. Runs as postinstall; bin/paws.js calls it again only if
-// the binary is missing (e.g. npm was run with --ignore-scripts). No network after that.
+// the release's checksums.txt, then sets the install up (setUp). Runs as postinstall; when npm
+// skips lifecycle scripts (--ignore-scripts, or npm 11's allow-scripts), bin/paws.js does both on
+// its first run instead. No network after that.
 //
 // Asset names must match .goreleaser.yaml: paws_<version>_<os>_<arch>.tar.gz (.zip on Windows).
 "use strict";
@@ -132,32 +133,34 @@ function newer(a, b) {
 // refreshHookCopy upgrades the copy `paws init` made for the hook (<paws home>/bin), if there is one,
 // so `npm i -g unbound-paws@latest` is the whole upgrade. Every repo's hook runs that one copy, so it
 // is only replaced by a newer release (or when it no longer runs), never by an older pinned or npx'd
-// one, and a local build (`paws dev`) is left alone. Same rename-into-place as init.
+// one, and a local build (`paws dev`) is left alone. Same rename-into-place as init. It reports false
+// when it left an older copy for a later run (an elevated Windows shell, a folder others can write).
 function refreshHookCopy(bin) {
-  const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
-  const copy = path.join(home, "bin", EXE);
+  const copy = hookCopyPath();
   const windows = process.platform === "win32";
   // Only an unprivileged install by the copy's owner refreshes it: never root or an elevated Windows
   // shell (`sudo npm i -g` would run or write through a binary and folder the user controls), never
   // through a symlink. Windows has no uid: npm's global folder and the copy are both in the user's
   // profile, as with `paws init`.
-  if (!windows && process.getuid() === 0) return;
+  if (!windows && process.getuid() === 0) return true; // root never replaces a user's copy, as before: nothing to wait for
   const dir = path.dirname(copy);
   let st, dst;
   try {
     st = fs.lstatSync(copy);
     dst = fs.lstatSync(dir);
-  } catch {
-    return; // no copy yet
+  } catch (err) {
+    // No copy yet: nothing to refresh. Any other error (a folder it can't search) leaves it for a later run.
+    return err.code === "ENOENT";
   }
-  if (!st.isFile() || !dst.isDirectory()) return;
+  if (!st.isFile() || !dst.isDirectory()) return true;
   if (windows && elevated()) {
     console.warn(`unbound-paws: left the paws hook binary at ${copy} alone in an elevated shell; run \`npm i -g unbound-paws@latest\` again in a normal one`);
-    return;
+    return false;
   }
   if (!windows) {
     const uid = process.getuid();
-    if (st.uid !== uid || dst.uid !== uid || (dst.mode & 0o022) !== 0) return;
+    if (st.uid !== uid || dst.uid !== uid) return true; // another user's copy: never this install's to replace
+    if ((dst.mode & 0o022) !== 0) return false; // a folder others can write: left until its mode is fixed
   }
   let current = null;
   try {
@@ -168,7 +171,7 @@ function refreshHookCopy(bin) {
   if (current !== null) {
     const m = /^paws (\d+\.\d+\.\d+(-\S+)?)$/.exec(current.trim());
     // A source build (0.2.0-dev, dev) is someone's own; leave it.
-    if (!m || /dev/.test(m[1]) || !newer(pkg.version, m[1])) return;
+    if (!m || /dev/.test(m[1]) || !newer(pkg.version, m[1])) return true;
   }
   // Windows can't replace a running .exe but can rename it: the old one moves aside (a hook mid-run
   // keeps using it), after the previous leftover is cleared, as `paws init` does. A leftover that
@@ -195,7 +198,8 @@ function refreshHookCopy(bin) {
   } else {
     fs.renameSync(staged, copy);
   }
-  console.log(`updated the paws hook binary at ${copy}`);
+  console.error(`updated the paws hook binary at ${copy}`); // stderr: bin/paws.js may run this before a command's output
+  return true;
 }
 
 // elevated reports whether this Windows process runs elevated (high integrity), as `Run as
@@ -221,23 +225,61 @@ function useNativeLauncher(bin) {
   fs.renameSync(staged, launcher);
 }
 
-module.exports = { ensureBinary, BINARY };
+// hookCopyPath is the copy `paws init` makes for the hook: <paws home>/bin/paws(.exe).
+function hookCopyPath() {
+  const home = process.env.PAWS_HOME && path.isAbsolute(process.env.PAWS_HOME) ? process.env.PAWS_HOME : path.join(os.homedir(), ".paws");
+  return path.join(home, "bin", EXE);
+}
+
+// setUpMarkers mark setUp finished for this user's paws home (a shared install serves several): one in the package,
+// keyed by the hook copy's path, or, when the package is another user's (sudo npm i -g), one beside the hook copy,
+// keyed by the package and its version. Until one is there, bin/paws.js runs setUp again.
+function setUpMarkers() {
+  const hash = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
+  const copy = hookCopyPath();
+  return [path.join(VENDOR, `.set-up-${hash(copy)}`), path.join(path.dirname(copy), `.npm-set-up-${hash(`${VENDOR}\n${pkg.version}`)}`)];
+}
+
+function setUpDone() {
+  return setUpMarkers().some((m) => fs.existsSync(m));
+}
+
+// setUp does what installing the package does once its binary is in place: the hook copy refreshed, then the native
+// launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none, or it
+// is not this user's to replace) the Node launcher stays and no marker is written, so bin/paws.js tries again on the
+// next run (after an elevated Windows shell or an error). A launcher in a package this user can't write (sudo
+// npm i -g) stays the Node one, without a warning on every run.
+function setUp(bin) {
+  let refreshed = false;
+  try {
+    refreshed = refreshHookCopy(bin);
+  } catch (err) {
+    console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
+  }
+  if (!refreshed) return;
+  try {
+    useNativeLauncher(bin);
+  } catch (err) {
+    // The Node launcher still works, just slower.
+    if (!["EACCES", "EPERM", "EROFS"].includes(err.code)) console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
+  }
+  for (const m of setUpMarkers()) {
+    try {
+      fs.writeFileSync(m, "");
+      return;
+    } catch {
+      // Not this user's to write: the next place.
+    }
+  }
+}
+
+module.exports = { ensureBinary, setUp, setUpDone, BINARY };
 
 if (require.main === module) {
   ensureBinary().then(
     (bin) => {
       console.log(`paws ${pkg.version} installed at ${bin}`);
-      try {
-        useNativeLauncher(bin);
-      } catch (err) {
-        // The Node launcher still works, just slower.
-        console.warn(`unbound-paws: kept the Node launcher: ${err.message}`);
-      }
-      try {
-        refreshHookCopy(bin);
-      } catch (err) {
-        console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
-      }
+      setUp(bin);
     },
     (err) => {
       // Never fail the npm install: bin/paws.js retries on first run and reports the error there.

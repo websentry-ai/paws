@@ -110,6 +110,11 @@ changelog:
 release:
   prerelease: auto
   # paws.getunbound.ai/install.sh redirects to releases/latest/download/install.sh, so the
-  # script people pipe into bash is the one that shipped with the release, not main's.
+  # script people pipe into bash is the one that shipped with the release, not main's. The same
+  # goes for the Windows installs: install.ps1, and install.cmd, which is install.ps1 under the
+  # name cmd runs (its first lines are a batch script that hands the file to PowerShell).
   extra_files:
     - glob: ./install.sh
+    - glob: ./install.ps1
+    - glob: ./install.ps1
+      name_template: install.cmd

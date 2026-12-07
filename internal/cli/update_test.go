@@ -595,6 +595,22 @@ func TestUpdateFinishRewritesWindowsCodexHook(t *testing.T) {
 	}
 }
 
+// A trusted.json update --finish can't read fails the refresh, so the npm setup runs it again later.
+func TestUpdateFinishFailsOnUnreadableTrustFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	os.MkdirAll(filepath.Join(home, ".paws"), 0o700)
+	os.WriteFile(filepath.Join(home, ".paws", "trusted.json"), []byte("{not json"), 0o600)
+	t.Chdir(home)
+	code, errOut := capture(t, &os.Stderr, func() int { return Update([]string{"--finish"}) })
+	if code != 1 || !strings.Contains(errOut, "can't read the trusted repos") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
 func TestUpdateFinishRefreshesTrustedReposCodexHooks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

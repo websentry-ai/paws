@@ -583,7 +583,13 @@ func updateFinish() int {
 		if a.Name() == codex.Name {
 			// Codex's hook is set up repo by repo, and 0.5.1's command can't run on Windows: refresh the hook of each
 			// repo the user set paws up and trusted in (trusted.json), not only this one.
-			for _, r := range gate.LoadTrusted().Repos {
+			trusted, err := gate.ReadTrusted()
+			if err != nil {
+				// Its repos' hooks keep their old command: say so, so the npm setup tries again.
+				fmt.Fprintf(os.Stderr, "paws: can't read the trusted repos to refresh their Codex hooks: %v\n", err)
+				code = 1
+			}
+			for _, r := range trusted.Repos {
 				if f := a.HookFile(false, r); !slices.Contains(files, f) {
 					files = append(files, f)
 				}

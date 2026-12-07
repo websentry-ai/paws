@@ -19,6 +19,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		commit, push bool
 	}{
 		{`git commit -m x`, true, false},
+		{`() git push`, false, true}, // zsh runs an anonymous function where it stands; this panicked
+		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
 		{`bash -o pipefail -c 'git push origin main'`, false, true},

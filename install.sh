@@ -6,6 +6,9 @@
 # The site redirects to the copy attached to the latest GitHub release.
 #   curl -fsSL https://paws.getunbound.ai/install.sh | bash -s 0.3.1 # a given version
 #
+# On Windows, install.ps1 (PowerShell) and install.cmd (cmd) do the same; in Git Bash, this script hands over to
+# install.ps1.
+#
 # It downloads the release archive for this OS and CPU from GitHub, checks it against the
 # release's checksums.txt (and, when cosign is installed, that file's Sigstore signature), installs
 # the binary as ~/.local/bin/unbound-paws and, if that folder isn't on PATH, adds it in your shell's
@@ -15,6 +18,7 @@
 # PAWS_INSTALL_DIR  install somewhere else (PATH is then left to you)
 # PAWS_DOWNLOAD_BASE  a mirror holding the same release assets (needs a version argument)
 # PAWS_NO_MODIFY_PATH=1  never edit a shell rc file
+# PAWS_INSTALL_PS1_URL  in Git Bash on Windows: hand over to this install.ps1, not the release's (for testing)
 set -euo pipefail
 
 VERSION="${1:-}"
@@ -38,8 +42,27 @@ fi
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  *) fail "$(uname -s) isn't supported by this script; on Windows use: npm i -g unbound-paws" ;;
+  MINGW* | MSYS* | CYGWIN*) os=windows ;;
+  *) fail "$(uname -s) isn't supported by this script" ;;
 esac
+
+# Git Bash, MSYS2 or Cygwin on Windows: hand over to the Windows installer, install.ps1 from the latest release. It
+# installs unbound-paws.exe and adds it to the user PATH that every Windows terminal reads. The script always comes
+# from this repo's release, never from PAWS_DOWNLOAD_BASE: a mirror is trusted only for archives that checksums.txt
+# (and, with cosign, its signature) can check. PAWS_INSTALL_PS1_URL names another copy, for testing a branch.
+if [ "$os" = windows ]; then
+  command -v curl >/dev/null 2>&1 || fail "needs curl"
+  ps1="${PAWS_INSTALL_PS1_URL:-https://github.com/$REPO/releases/latest/download/install.ps1}"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL -o "$tmp/install.ps1" "$ps1" || fail "download failed: $ps1"
+  # The Windows installer reads Windows paths. A relative path stays as it is (a relative PAWS_HOME doesn't count).
+  for v in PAWS_INSTALL_DIR PAWS_HOME; do
+    case "${!v:-}" in /*) export "$v=$(cygpath -w "${!v}")" ;; esac
+  done
+  PAWS_INSTALL_EXIT=1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/install.ps1")" ${VERSION:+"$VERSION"}
+  exit 0
+fi
 case "$(uname -m)" in
   x86_64 | amd64) arch=amd64 ;;
   arm64 | aarch64) arch=arm64 ;;

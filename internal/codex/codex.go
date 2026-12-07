@@ -711,9 +711,14 @@ func (Adapter) Events() []string {
 // answer, and matcher * on tool events. PostToolUse and PostCompact are not async: the ledger must hold a call's
 // result, or a compaction, before the next call is gated.
 func (Adapter) Entry(event, command string) map[string]any {
+	return entry(runtime.GOOS, event, command)
+}
+
+// entry is Entry on goos. On Windows `codex exec` ends without waiting for an async hook, so an async Stop never
+// graded a turn there: Stop runs synchronously on Windows. It is quick, as the portal round runs detached.
+func entry(goos, event, command string) map[string]any {
 	h := map[string]any{"type": "command", "command": command, "timeout": harness.HookTimeout}
-	switch event {
-	case "UserPromptSubmit", "Stop":
+	if event == "UserPromptSubmit" || event == "Stop" && goos != "windows" {
 		h["async"] = true
 	}
 	if event == "PreToolUse" || event == "PostToolUse" {

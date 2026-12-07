@@ -28,9 +28,28 @@ check that decides each call never uses the network. It is free and Apache-2.0, 
 
 ## Install
 
+macOS and Linux:
+
+```bash
+curl -fsSL https://paws.getunbound.ai/install.sh | bash
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://paws.getunbound.ai/install.ps1 | iex
+```
+
+Windows CMD:
+
+```bat
+curl -fsSL https://paws.getunbound.ai/install.cmd -o install.cmd && install.cmd && del install.cmd
+```
+
+Or with a package manager:
+
 ```bash
 brew install --cask websentry-ai/tap/unbound-paws        # macOS
-curl -fsSL https://paws.getunbound.ai/install.sh | bash  # macOS and Linux
 npm i -g unbound-paws                                    # macOS, Linux and Windows
 ```
 

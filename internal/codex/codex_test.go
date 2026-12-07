@@ -873,12 +873,16 @@ func TestLedgerOnlyTheResolvedSkillsReadLoads(t *testing.T) {
 }
 
 // UserPromptSubmit and Stop are async in Codex: nobody waits on them. PreToolUse decides, and PostToolUse and
-// PostCompact feed the ledger before the next call is gated.
+// PostCompact feed the ledger before the next call is gated. On Windows Stop is not async: `codex exec` there ends
+// without running an async hook, so the turn was never graded (Codex 0.153.0 on Windows 11).
 func TestEntryAsyncWhereNothingWaits(t *testing.T) {
-	for _, ev := range (Adapter{}).Events() {
-		inner := Adapter{}.Entry(ev, "'/x/paws' gate --agent codex")["hooks"].([]any)[0].(map[string]any)
-		if got, _ := inner["async"].(bool); got != (ev == "UserPromptSubmit" || ev == "Stop") {
-			t.Errorf("%s hook async = %v", ev, inner["async"])
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		for _, ev := range (Adapter{}).Events() {
+			inner := entry(goos, ev, "'/x/paws' gate --agent codex")["hooks"].([]any)[0].(map[string]any)
+			want := ev == "UserPromptSubmit" || ev == "Stop" && goos != "windows"
+			if got, _ := inner["async"].(bool); got != want {
+				t.Errorf("%s: %s hook async = %v, want %v", goos, ev, inner["async"], want)
+			}
 		}
 	}
 }

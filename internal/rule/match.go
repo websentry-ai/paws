@@ -59,16 +59,20 @@ var (
 )
 
 // psStart opens what PowerShell runs as commands of their own, which the Bash parser can't read:
-//   - a block: the { of an if, elseif, foreach, for, while, switch, else, try, catch, finally or do, of a script block
-//     that ForEach-Object (%), Where-Object (?), Invoke-Command, Start-Job or Start-ThreadJob runs (parameters and
-//     their values may come first), a later script-block parameter of the same call (-Process { }), one run by & or .
-//     on its own, or one kept in a variable ($sb = { git push }).
+//   - a block: the { of an if, elseif, foreach, for, while, switch, else, try, catch, finally or do, of a script
+//     block's begin, process, end or clean, of a script block that ForEach-Object (%), Where-Object (?),
+//     Invoke-Command, Start-Job, Start-ThreadJob or Measure-Command runs (parameters and their values, also
+//     ("a" + "b") or @{...}, may come first), a later script-block parameter of the same call (-Process { }), one run
+//     by & or . on its own, or one kept in a variable ($sb = { git push }).
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs, or one made into a script block
 //     by [scriptblock]::Create('...'), which & or .Invoke() runs.
-var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
-	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|-\w+|[%?&.])\s*\{|` +
+var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do|begin|process|end|clean)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
+	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob|measure-command)(\s+-\w+(\s+("[^"]*"|'[^']*'|\([^(){}\n]*\)|@\{[^{}\n]*\}\S*|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|-\w+|[%?&.])\s*\{|` +
 	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|\[scriptblock\]::create\(\s*["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
+
+// pipedScript is a quoted string that starts a command and is piped to iex or Invoke-Expression, which runs it.
+var pipedScript = regexp.MustCompile(`(^|[;&|\n{}(])\s*("[^"\n]*"|'[^'\n]*')\s*\|\s*(?i:iex|invoke-expression)\b`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
 // ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
@@ -138,6 +142,17 @@ func psTexts(line string, depth int) []string {
 					out = append(out, strings.TrimLeft(t[i+1:i+1+j], " \t\r\n"))
 				}
 			}
+		}
+	}
+	// A string piped to iex is a script too: "git push" | iex.
+	if hasScriptWord(u) {
+		for _, m := range pipedScript.FindAllStringSubmatchIndex(u, -1) {
+			if rest := strings.TrimLeft(u[m[1]:], " \t\r"); rest != "" && strings.IndexByte(";&|\n})", rest[0]) < 0 {
+				continue // iex given a script of its own: the piped string isn't it
+			}
+			t := line[m[4]+1 : m[5]-1]
+			out = append(out, strings.TrimLeft(t, " \t\r\n"))
+			out = append(out, psTexts(t, depth+1)...)
 		}
 	}
 	// A ( that starts a group runs what is in it: a condition (if (git push) { }) or an argument
@@ -578,6 +593,26 @@ func closingQuote(s string, q byte) int {
 	return -1
 }
 
+// colonArg is a PowerShell parameter bound to its value with a colon (-Command:"git push", -FilePath:git).
+var colonArg = regexp.MustCompile(`(^|[\s;&|({])-[A-Za-z]\w*:\S`)
+
+// noColonArgs is line with a space for the colon of each parameter bound to its value outside quotes:
+// pwsh -Command:"git push" reads as pwsh -Command "git push".
+func noColonArgs(line string) string {
+	if !strings.Contains(line, ":") {
+		return line
+	}
+	ms := colonArg.FindAllStringIndex(unquoted(line), -1)
+	if ms == nil {
+		return line
+	}
+	b := []byte(line)
+	for _, m := range ms {
+		b[m[1]-2] = ' '
+	}
+	return string(b)
+}
+
 // noTicks drops PowerShell's ` escapes outside quotes, where a command's name is: g`it push is git push. Inside double
 // quotes, or before a separator (`;), a ` and the byte it escapes stay as they are.
 func noTicks(line string) string {
@@ -713,6 +748,9 @@ func (r *Rule) Matches(tool, target string) bool {
 		texts = append(texts, base)
 	}
 	if t := noTicks(texts[len(texts)-1]); t != texts[len(texts)-1] {
+		texts = append(texts, t)
+	}
+	if t := noColonArgs(texts[len(texts)-1]); t != texts[len(texts)-1] {
 		texts = append(texts, t)
 	}
 	for _, t := range texts { // & npm install runs npm install

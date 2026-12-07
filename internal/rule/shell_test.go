@@ -188,6 +188,22 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Write-Output "[scriptblock]::Create('git push')"`, false, false},
 		{`$r = & git push`, false, true},
 		{`if ($ok) { $r = & 'git' commit -m x }`, true, false},
+		{`"git push" | iex`, false, true}, // a string piped to iex is a script
+		{`'git commit -m x' | Invoke-Expression`, true, false},
+		{`"Write-Output a" | iex; "git push" | iex`, false, true},
+		{`Write-Output '"git push" | iex'`, false, false},
+		{`"git push" | iex 'Write-Output x'`, false, false},
+		{`Invoke-Expression -Command:"git push"`, false, true}, // a parameter bound with a colon
+		{`pwsh -Command:'git commit -m x'`, true, false},
+		{`Start-Process git -ArgumentList:push`, false, true},
+		{`Start-Process -FilePath:git -ArgumentList push`, false, true},
+		{`Write-Output -InputObject:"git push"`, false, false},
+		{`Measure-Command { git push }`, false, true},
+		{`echo "Measure-Command { git push }"`, false, false},
+		{`& { process { git push } }`, false, true}, // a script block's named blocks
+		{`Write-Output process { git push }`, false, false},
+		{`Start-Job -Name ("a" + "b") -ScriptBlock { git push }`, false, true}, // a grouped parameter value
+		{`Start-Job -Name @{a=1}.a -ScriptBlock { git commit -m x }`, true, false},
 		{`pwsh -c "if ($ok) { git push }"`, false, true},
 		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},
 		{`pwsh -NoProfile -ExecutionPolicy Bypass -c "git commit -m x"`, true, false},
@@ -346,6 +362,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !caret.Matches("Bash", "if ($ok) { $r = npm install posthog-js }") {
 		t.Error("a ^ rule sees an assigned command in a block")
+	}
+	if !caret.Matches("Bash", `"npm install posthog-js" | iex`) || !caret.Matches("Bash", "Measure-Command { npm install posthog-js }") {
+		t.Error("a ^ rule sees a string piped to iex and a block Measure-Command runs")
 	}
 	if !caret.Matches("Bash", "$result = & npm install posthog-js") || !caret.Matches("Bash", "if ($ok) { $r = & npm install posthog-js }") ||
 		!caret.Matches("Bash", "$a = $b = npm install posthog-js") {

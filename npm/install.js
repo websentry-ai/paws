@@ -12,7 +12,7 @@ const fs = require("fs");
 const https = require("https");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 
 const pkg = require("./package.json");
 const VENDOR = path.join(__dirname, "vendor");
@@ -213,6 +213,43 @@ function elevated() {
   }
 }
 
+// finishUpdate rewrites the registered paws hooks the way this version writes them, as `unbound-paws update`
+// does after its own npm install. On Windows that update can't run npm itself, so this is the only step that
+// moves Codex's hook from 0.5.1's command, which PowerShell can't run, to one it can. Not in an elevated shell,
+// as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
+// own hook there is rewritten too. npm shows a postinstall's output only when it fails, yet Codex skips a changed hook
+// with no message until the user trusts it again: that warning, or a refresh that failed, goes to the console as well.
+// It reports false when it did not run (an elevated shell), and throws when the rewrite failed: setUp then tries again.
+function finishUpdate(bin) {
+  if (process.platform !== "win32") return true;
+  if (elevated()) return false;
+  const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
+  // stderr only: bin/paws.js may run this before a command's own output. What it printed before a timeout counts too:
+  // a hook it rewrote by then asks to be trusted again only this once.
+  const out = (r.stdout || "") + (r.stderr || "");
+  process.stderr.write(out);
+  const failed = r.error || r.status !== 0;
+  // npm hides a postinstall's output unless the install fails: a request to trust the hook again, or a failed
+  // refresh, goes to the console too. Run from bin/paws.js (a hook's call included), stderr is enough.
+  if (process.env.npm_lifecycle_event === "postinstall" && !process.stderr.isTTY && (failed || /WARNING|trust/.test(out))) {
+    toConsole(out + (failed ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
+  }
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
+  return true;
+}
+
+// toConsole writes text to the Windows console this process runs in, past npm's pipes, if there is one.
+function toConsole(text) {
+  try {
+    const fd = fs.openSync("\\\\.\\CONOUT$", "w");
+    fs.writeSync(fd, text);
+    fs.closeSync(fd);
+  } catch {
+    // No console (a service, a scheduled task): the warning is in npm's log.
+  }
+}
+
 // useNativeLauncher replaces bin/paws.js, the launcher npm links as `unbound-paws`, with the binary
 // itself, so the command (and the Claude Code hook that runs it) doesn't start Node on every call.
 // Windows keeps the Node launcher: npm's .cmd shim there always runs node.
@@ -244,10 +281,11 @@ function setUpDone() {
   return setUpMarkers().some((m) => fs.existsSync(m));
 }
 
-// setUp does what installing the package does once its binary is in place: the hook copy refreshed, then the native
-// launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none, or it
-// is not this user's to replace) the Node launcher stays and no marker is written, so bin/paws.js tries again on the
-// next run (after an elevated Windows shell or an error). A launcher in a package this user can't write (sudo
+// setUp does what installing the package does once its binary is in place: the hook copy refreshed, the hooks rewritten
+// (finishUpdate, Windows only), then the native launcher. No step fails the install or the command. Until the hook copy
+// is current (or there is none, or it is not this user's to replace) and the hooks are rewritten, the Node launcher
+// stays and no marker is written, so bin/paws.js tries again on the next run (after an elevated Windows shell or an
+// error). A launcher in a package this user can't write (sudo
 // npm i -g) stays the Node one, without a warning on every run.
 function setUp(bin) {
   let refreshed = false;
@@ -257,6 +295,12 @@ function setUp(bin) {
     console.warn(`unbound-paws: could not update the paws hook binary: ${err.message} (run \`unbound-paws init\` again)`);
   }
   if (!refreshed) return;
+  try {
+    if (!finishUpdate(bin)) return; // an elevated shell: the next run in a normal one
+  } catch (err) {
+    console.warn(`unbound-paws: could not refresh the paws hooks: ${err.message} (run \`unbound-paws init\` again)`);
+    return;
+  }
   try {
     useNativeLauncher(bin);
   } catch (err) {

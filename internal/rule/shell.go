@@ -186,7 +186,7 @@ func (sp *splitter) runs(st *syntax.Stmt, words []string, depth int, funcs map[s
 	if len(words) == 0 {
 		return
 	}
-	switch name := path.Base(words[0]); {
+	switch name := progName(words[0]); {
 	case shells[name]:
 		script, isC, stdin := shellArgs(words[1:])
 		switch {
@@ -287,7 +287,7 @@ func shellWords(st *syntax.Stmt) []string {
 	if !ok {
 		return nil
 	}
-	if w := stripWrappers(callWords(call)); len(w) > 0 && shells[path.Base(w[0])] {
+	if w := stripWrappers(callWords(call)); len(w) > 0 && shells[progName(w[0])] {
 		return w
 	}
 	return nil
@@ -414,9 +414,20 @@ func skipFlags(w []string, shortValue string, longValue ...string) []string {
 	return w
 }
 
-// gitSubcommand is the subcommand of a git command ("commit" for `git -C repo -c a=b commit -m x`), or "".
+// progName is the program a command word runs, as the shell parser sees it: its base name, after a / or a Windows \,
+// in lower case and without Windows' .exe, so C:\Program Files\Git\bin\BASH.EXE is bash (Windows ignores case).
+func progName(w string) string {
+	w = strings.ToLower(w[strings.LastIndexAny(w, `/\`)+1:])
+	if len(w) > 4 && strings.EqualFold(w[len(w)-4:], ".exe") {
+		w = w[:len(w)-4]
+	}
+	return w
+}
+
+// gitSubcommand is the subcommand of a git command ("commit" for `git -C repo -c a=b commit -m x`), or "". On Windows
+// git is git.exe, in any case, and its path may use backslashes.
 func gitSubcommand(words []string) string {
-	if len(words) == 0 || path.Base(words[0]) != "git" {
+	if len(words) == 0 || progName(words[0]) != "git" {
 		return ""
 	}
 	for i := 1; i < len(words); i++ {
@@ -503,7 +514,7 @@ func source(n syntax.Node) string {
 // not a command: a heredoc into cat or python, a commit message, an echo's quoted argument. A script a shell runs is
 // (bash -c '...', a heredoc into sh, eval), and so is a function's body where the line calls it.
 // Each command is one the line may run: which side of && or || ran isn't known here. A line that doesn't
-// parse (one cut short mid-heredoc, say) is split at &&, ||, ;, | and newlines instead, as written.
+// parse (one cut short mid-heredoc, say) is split at &&, ||, ;, | and newlines outside quotes instead, as written.
 func Commands(line string) []string {
 	var out []string
 	for _, c := range parseLine(line) {
@@ -511,12 +522,38 @@ func Commands(line string) []string {
 			out = append(out, strings.Join(c.words, " "))
 		}
 	}
-	if len(out) > 0 || parses(line) {
-		return out // a line that runs nothing (a function it never calls, a comment) runs nothing
+	lines := []string{line}
+	if len(out) == 0 && !parses(line) {
+		// Not Bash, so maybe PowerShell, where ` escapes a character: g`it push runs git push.
+		if t := noTicks(line); t != line {
+			lines = append(lines, t)
+		}
+		for _, l := range lines {
+			for _, part := range splitOutsideQuotes(l, roughSplit) {
+				if part = strings.TrimLeft(part, "( "); part != "" && !slices.Contains(out, part) {
+					out = append(out, part)
+				}
+			}
+		}
 	}
-	for _, part := range roughSplit.Split(line, -1) {
-		if part = strings.TrimLeft(strings.TrimSpace(part), "( "); part != "" {
-			out = append(out, part)
+	// PowerShell's call operator runs what follows it (& git push runs git push), and so does an assignment
+	// ($out = git push -f).
+	for _, c := range out {
+		if u := unwrapped(c); u != "" && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	// PowerShell runs the commands of its blocks and scripts (if ($ok) { git push }, pwsh -Command "..."), which the
+	// Bash parser can't see into. A line that runs nothing (a function it never calls, a comment) still runs nothing.
+	var texts []string
+	for _, l := range lines {
+		texts = append(texts, psTexts(l, 0)...)
+	}
+	for _, t := range texts {
+		for _, part := range psCommands(t) {
+			if !slices.Contains(out, part) {
+				out = append(out, part)
+			}
 		}
 	}
 	return out
@@ -527,4 +564,7 @@ func parses(line string) bool {
 	return err == nil
 }
 
-var roughSplit = regexp.MustCompile(`&&|\|\||[;|\n]`)
+var (
+	roughSplit = regexp.MustCompile(`&&|\|\||[;|\n]`)
+	psSplit    = regexp.MustCompile(`&&|\|\||[;|\n}]`) // not {: each block has its own text, and { git push } alone is a value
+)

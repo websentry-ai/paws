@@ -118,6 +118,7 @@ func (s skillReads) Calls(since, until time.Time, fn func(history.Call)) (int, e
 		if r, ok := gate.ReadOf(c.Tool, c.Target, nil, c.Cwd, false); ok && !c.Partial && gate.Covered([]gate.FileRead{r}) {
 			c.Tool, c.Target = history.SkillTool, r.Skill
 		}
+		c.Tool = gate.ToolName(c.Tool) // Claude Code's PowerShell tool is Bash to rules and in the hook's records
 		fn(c)
 	})
 }

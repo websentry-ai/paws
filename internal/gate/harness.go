@@ -195,6 +195,16 @@ var SkillRoots = func(cwd string) (dirs, trees []string) {
 	return dirs, []string{filepath.Join(filepath.Dir(dirs[0]), "plugins")}
 }
 
+// ToolName is the name rules see for a harness's tool: Claude Code's PowerShell tool (on Windows) runs a command as
+// Bash does, so it is Bash, as Codex's shell already is when it runs PowerShell there. Its lines are not Bash, so a
+// SKILL.md read is still told by the tool's own name: a PowerShell call loads no skill (the Skill and Read tools do).
+func ToolName(name string) string {
+	if name == "PowerShell" {
+		return "Bash"
+	}
+	return name
+}
+
 // PastSkillRead names the skill a call already made loaded by reading its SKILL.md: the Read tool on
 // <dir>/skills/<skill>/SKILL.md, or a Bash line that does nothing but print that file (see rule.PlainReads). The file
 // must sit under one of the SkillRoots, so a SKILL.md the agent wrote somewhere else loads nothing; it may be gone

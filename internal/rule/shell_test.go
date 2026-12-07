@@ -2,8 +2,10 @@ package rule
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func gitRule(t *testing.T, event string) *Rule {
@@ -19,6 +21,217 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		commit, push bool
 	}{
 		{`git commit -m x`, true, false},
+		{`git.exe commit -m x`, true, false}, // Windows
+		{`GIT.EXE push`, false, true},
+		{`'C:\Program Files\Git\cmd\git.exe' push`, false, true},
+		{`git.exe add -A; git.exe -C repo commit -m x`, true, false},
+		{`echo git.exe commit`, false, false},
+		{`git.exes commit`, false, false},
+		{`C:\Git\cmd\git.exe push`, false, true}, // PowerShell: the backslashes stay
+		{`bash.exe -c "git.exe commit -m x"`, true, false},
+		{`'C:\Program Files\Git\bin\bash.exe' -c 'git push'`, false, true},
+		{`C:\Git\bin\BASH.EXE -lc "git push"`, false, true},
+		{`echo C:\Git\cmd\git.exe push`, false, false},
+		{`"C:\Program Files\Git\cmd\git.exe" commit -m x`, true, false},        // Git Bash
+		{`& "C:\Program Files\Git\cmd\git.exe" push origin main`, false, true}, // PowerShell's call operator
+		{`echo "C:\Program Files\Git\cmd\git.exe" push`, false, false},
+		{`pwsh -NoProfile -Command "git push origin main"`, false, true}, // PowerShell's ways to run a line
+		{`powershell.exe -c 'git commit -m x'`, true, false},
+		{`iex 'git commit -m x'`, true, false},
+		{`Invoke-Expression "git push"`, false, true},
+		{`Write-Output "iex git push"`, false, false},
+		{`if ($ok) { git commit -m x }`, true, false},
+		{`foreach ($r in $repos) { git -C $r push }`, false, true},
+		{`try { git push } catch { }`, false, true},
+		{`Write-Output "{ git push }"`, false, false},
+		{`echo "try { git push }"`, false, false},
+		{`try { Write-Output x } catch { git.exe push }`, false, true},
+		{`try { x } catch [System.Exception] { git push }`, false, true},
+		{`& "git.exe" -C "C:\Program Files\repo" push`, false, true},
+		{`& git -c user.name=x commit -m y`, true, false},
+		{`if ($ok) { npm test } else { git push }`, false, true},
+		{`& "git.exe" push`, false, true},
+		{`& 'git' commit -m x`, true, false},
+		{`echo "a; try { git push }"`, false, false}, // a block keyword inside quotes starts nothing
+		{`if ($a) { if ($b) { git push } }`, false, true},
+		{`try { if ($b) { git commit -m x } } catch { }`, true, false},
+		{`Write-Output { git push }`, false, false},                 // a script block that isn't run
+		{`$repos | ForEach-Object { git -C $_ push }`, false, true}, // script blocks PowerShell runs
+		{`1..3 | % { git commit -m x }`, true, false},
+		{`Invoke-Command -ScriptBlock { git push }`, false, true},
+		{`& { git push }`, false, true},
+		{`. { git commit -m x }`, true, false},
+		{`@(git push)`, false, true},
+		{`function p { git push; }; p`, false, true},
+		{`function publish { git push; }`, false, false}, // a body counts where it's called
+		{`function publish { if ($ok) { git push } }`, false, false},
+		{`f() { cd x && { git push; }; }`, false, false},
+		{`f() { cd x && { git push; }; }; f`, false, true},
+		{`function f { x }; if ($ok) { git push }`, false, true},
+		{`$result = (git push)`, false, true},
+		{`if (git push) { x }`, false, true},
+		{`while (git commit -m x) { }`, true, false},
+		{`Write-Output (git push)`, false, true},
+		{`echo "a (git push)"`, false, false},
+		{`f() { (git push); }`, false, false},
+		{"cat > example.txt <<'EOF'\nif ($ok) { git push }\nEOF", false, false}, // heredoc text is data
+		{"cat > a.md <<EOF\nStart-Process git -ArgumentList push\nEOF\nif ($ok) { git push }", false, true},
+		{"cat <<-EOF\n\tif ($x) { git commit -m y }\n\tEOF", false, false},
+		{"cat <<A <<B\nfirst\nA\nif ($ok) { git push }\nB", false, false}, // two heredocs: both bodies are text
+		{`echo done # ; if ($ok) { git push }`, false, false},             // a comment
+		{"Write-Output '<<END'\nif ($ok) { git push }\nEND", false, true}, // quoted text is no heredoc
+		{"git push; Write-Output done`;", false, true},                    // a ` before a separator at the end
+		{`Write-Output "$(if ($true) { git push })"`, false, true},        // $( ) runs inside "..."
+		{`Write-Output "if ($true) { git push }"`, false, false},
+		{"Write-Output ok # <<END\nif ($true) { git push }\nEND", false, true}, // a commented << is no heredoc
+		{"Start-Pro`cess git -ArgumentList push", false, true},
+		{`& git --git-dir C:\repo\.git push`, false, true}, // a separate value for git's own options
+		{`& git --work-tree "C:\repo one" commit -m x`, true, false},
+		{"git `\n  push", false, true}, // a line continuation
+		{"git `\r\n  commit -m x", true, false},
+		{`<# note #> if ($true) { git push }`, false, true}, // a block comment ends at #>
+		{`<# if ($true) { git push } #>`, false, false},
+		{`function p { if ($true) { git push } }; p`, false, true}, // a function the line calls runs
+		{`function publish { if ($ok) { git push } }; Write-Output done`, false, false},
+		{`function p { git push }; p`, false, true},
+		{`function publish { if ($ok) { git push } }; Write-Output "publish"`, false, false}, // a word in quotes is no call
+		{`function publish { if ($ok) { git push } }; Write-Output publish`, false, false},   // nor an argument
+		{`function p { if ($ok) { git push } }; & p`, false, true},
+		{`function p { if ($true) { git push } }; & 'p'`, false, true}, // a quoted call
+		{`function p { if ($true) { git commit -m x } }; . "p"`, true, false},
+		{`$result = if ($ok) { git push }`, false, true},                     // control flow as a value
+		{`if ($ok) { Write-Output { git push } }`, false, false},             // a script block passed as a value doesn't run
+		{`function p { if ($true) { git push } }; $result = p`, false, true}, // a call as a value
+		{`if (@{enabled = $true}) { git push }`, false, true},                // a hashtable in a condition
+		{`function p($x) { git push }; p 1`, false, true},                    // a function with parameters
+		{`& Invoke-Expression -Command 'git push'`, false, true},
+		{`& pwsh -Command { git push }`, false, true},
+		{`& Start-Process -ArgumentList 'push' -FilePath git`, false, true}, // arguments before the program
+		{`Start-Process -ArgumentList 'commit','-m','push' -FilePath git.exe -Wait`, true, false},
+		{`Start-Process -ArgumentList 'push' -FilePath notepad`, false, false},
+		{`switch (1) { 1 { git push } }`, false, true}, // a switch arm
+		{`switch ($x) { "a" { Write-Output a } default { git commit -m x } }`, true, false},
+		{`function outer($x) { inner $x }; function inner($x) { git push }; outer 1`, false, true}, // a call from a called function
+		{`function a { b }; function b { if ($x) { git push } }`, false, false},                    // none of them called
+		{`<# note #> git push`, false, true},                                                       // a comment before git
+		{`git <# x #> push`, false, true},
+		{`Write-Output "<# x #> git push"`, false, false},
+		{"<# note #> Start-Pro`cess git -ArgumentList push", false, true}, // every whole-line variant
+		{"Start-Pro`cess <# note #> git -ArgumentList push", false, true},
+		{`function global:p { if ($x) { git push } }; & p`, false, true}, // a scoped name
+		{`function script:p { if ($x) { git commit -m x } }; script:p`, true, false},
+		{`& git --% push`, false, true}, // PowerShell's stop-parsing token
+		{`git --% commit -m x`, true, false},
+		{`function outer { function inner { git push }; inner }; outer`, false, true}, // a nested function a called one calls
+		{`function outer { function inner { git push } }; outer`, false, false},
+		{`& git 'push'`, false, true}, // a quoted subcommand
+		{`& git "commit" -m x`, true, false},
+		{`git log 'push'`, false, false},
+		{`1 | foreach { git push }`, false, true}, // the foreach alias
+		{`$a | where { git commit -m x }`, true, false},
+		{`switch -Exact (1) { 1 { git push } }`, false, true},          // switch options
+		{`& "C:\Windows\System32\cmd.exe" /c "git push"`, false, true}, // a quoted cmd path
+		{`echo done # ; git push`, false, false},                       // a comment, also for the whole-line regex
+		{`function publish { x; git push }`, false, false},             // an uncalled body, also for the whole-line regex
+		{`function publish { x; git push }; publish`, false, true},
+		{`Write-Output "$(git <# note #> push)"`, false, true}, // a comment inside $( ) in a string
+		{`& git '--no-pager' push`, false, true},               // a quoted git option
+		{`& git "--no-pager" "commit" -m x`, true, false},
+		{`function p($x) { Write-Output ready; git push }; Write-Output "$(p 1)"`, false, true}, // a call inside "$( )"
+		{`function p($x) { Write-Output ready; git push }; Write-Output "p 1"`, false, false},
+		{`& git -C"C:\repo one" push`, false, true}, // an attached quoted value
+		{`& git -C'C:\repo' commit -m x`, true, false},
+		{`1 | ForEach-Object -Begin { Write-Output ready } -Process { git push }`, false, true}, // a later script block
+		{`1 | % -Begin { x } -End { git commit -m x }`, true, false},
+		{`Write-Output -InputObject { git push }`, false, false}, // a script block as a value
+		{"Set-Content notes.md @'\ngit push\n'@", false, false},  // a here-string's line is text
+		{"$t = @\"\ngit commit -m x\n\"@", false, false},
+		{"Write-Output 'a'\ngit push", false, true},
+		{`& ('git') push`, false, true}, // a parenthesized program name
+		{`& ("git.exe") commit -m x`, true, false},
+		{`& "C:\Program Files\PowerShell\7\pwsh.exe" -Command "git push"`, false, true}, // a quoted shell path
+		{`& 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -c 'git commit -m x'`, true, false},
+		{"if ($x) { a`;", false, false},
+		{"Write-Output `\n", false, false},
+		{"echo done # note\nif ($ok) { git push }", false, true},
+		{`echo ${#arr} ; if ($ok) { git push }`, false, true},
+		{`if (!(git push)) { x }`, false, true},
+		{"bash <<'EOF'\ngit push\nEOF", false, true}, // a heredoc a shell runs
+		{`Start-Job -Name release -ScriptBlock { git push } | Wait-Job`, false, true},
+		{`Invoke-Command -ComputerName "build 1" -ScriptBlock { git commit -m x }`, true, false},
+		{`Start-Process git -ArgumentList push -Wait`, false, true},
+		{`Start-Process -FilePath "git.exe" -ArgumentList 'commit','-m','x'`, true, false},
+		{`Start-Process notepad -ArgumentList push`, false, false},
+		{`echo 'Start-Process git -ArgumentList push'`, false, false},
+		{`Start-Process -Wait -FilePath git -ArgumentList push`, false, true},
+		{`Start-Process -NoNewWindow -WorkingDirectory "C:\repo one" git.exe -ArgumentList 'commit','-m','x'`, true, false},
+		{`Start-Process -Wait -FilePath notepad -ArgumentList push`, false, false},
+		{`Start-Process git -ArgumentList 'commit','-m','push'`, true, false}, // the first argument is the subcommand
+		{`Start-Process git push`, false, true},
+		{`Start-Process git -Wait -ArgumentList "push origin"`, false, true},
+		{`Start-Process git -ArgumentList @('push', 'origin')`, false, true},
+		{`Start-Process git -ArgumentList '-C repo push'`, false, true},
+		{`Start-Process git -ArgumentList '-C','C:\repo','commit','-m','x'`, true, false},
+		{`Start-Process git -ArgumentList '--no-pager','-c','a=b','push'`, false, true},
+		{`if ($ok) { Start-Process git -ArgumentList push }`, false, true},
+		{`Start-Process -ArgumentList push -FilePath git`, false, true},    // no quote between the arguments and -FilePath
+		{`Start-Process -NoNewWindow -ArgumentList push git`, false, true}, // the program given positionally, last
+		{`Start-Process -ArgumentList 'commit','-m','x' -Wait git.exe`, true, false},
+		{`Start-Process -ArgumentList push, git -FilePath notepad`, false, false},
+		{`start git push`, false, true}, // start is Start-Process's alias, and cmd's
+		{`start -Wait git -ArgumentList 'commit','-m','x'`, true, false},
+		{`npm start git push`, false, false},
+		{`[scriptblock]::Create('git push').Invoke()`, false, true},
+		{`& ([scriptblock]::Create("git commit -m x"))`, true, false},
+		{`Start-Job -ScriptBlock ([ScriptBlock]::Create('git push'))`, false, true},
+		{`[scriptblock]::Create('Write-Output git push').Invoke()`, false, false},
+		{`Write-Output "[scriptblock]::Create('git push')"`, false, false},
+		{`$r = & git push`, false, true},
+		{`if ($ok) { $r = & 'git' commit -m x }`, true, false},
+		{`"git push" | iex`, false, true}, // a string piped to iex is a script
+		{`'git commit -m x' | Invoke-Expression`, true, false},
+		{`"Write-Output a" | iex; "git push" | iex`, false, true},
+		{`Write-Output '"git push" | iex'`, false, false},
+		{`"git push" | iex 'Write-Output x'`, false, false},
+		{`Invoke-Expression -Command:"git push"`, false, true}, // a parameter bound with a colon
+		{`pwsh -Command:'git commit -m x'`, true, false},
+		{`Start-Process git -ArgumentList:push`, false, true},
+		{`Start-Process -FilePath:git -ArgumentList push`, false, true},
+		{`Write-Output -InputObject:"git push"`, false, false},
+		{`Measure-Command { git push }`, false, true},
+		{`echo "Measure-Command { git push }"`, false, false},
+		{`& { process { git push } }`, false, true}, // a script block's named blocks
+		{`Write-Output process { git push }`, false, false},
+		{`Start-Job -Name ("a" + "b") -ScriptBlock { git push }`, false, true}, // a grouped parameter value
+		{`Start-Job -Name @{a=1}.a -ScriptBlock { git commit -m x }`, true, false},
+		{`pwsh -c "if ($ok) { git push }"`, false, true},
+		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},
+		{`pwsh -NoProfile -ExecutionPolicy Bypass -c "git commit -m x"`, true, false},
+		{`Write-Output $(if ($true) { git push })`, false, true},
+		{`echo "% { git push }"`, false, false},
+		{"g`it push", false, true}, // PowerShell's ` escape
+		{"git com`mit -m x", true, false},
+		{"Write-Output `\"; try { git push } # `\"", false, true},
+		{"echo '`git push'", false, false},
+		{"if ($ok) { g`it push }", false, true},
+		{"if (\n  $ok\n) { git push }", false, true}, // a condition over several lines
+		{`[void](git push)`, false, true},
+		{`Start-Job { git push }`, false, true},
+		{`Start-ThreadJob -ScriptBlock { git commit -m x }`, true, false},
+		{`$sb = { git push }; & $sb`, false, true},
+		{`Write-Output 'x; if ($y) { git commit -m z }'`, false, false},
+		{`Write-Output "a"; try { git push } catch { }`, false, true},
+		{`if ($m -eq "a;b") { git push }`, false, true},
+		{"Write-Output \"`\"; try { git push }\"", false, false},
+		{`$out = git push 2>&1`, false, true}, // PowerShell assignment
+		{`$r = git.exe commit -m x`, true, false},
+		{`$o = & "git.exe" commit -m x`, true, false},
+		{`echo '$o = git push'`, false, false},
+		{`cmd /c "git push"`, false, true}, // cmd
+		{`cmd.exe /C git commit -m x`, true, false},
+		{`echo cmd /c git push`, false, false},
+		{`try { x } catch [A], [B] { git push }`, false, true},
+		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
 		{`() git push`, false, true}, // zsh runs an anonymous function where it stands; this panicked
 		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
@@ -111,12 +324,16 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	r := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: (^|[;&|\\n])\\s*npm\\s+install\\s+posthog\naction:\n  type: require-skill\n  skill: s\n---\n")
 	sudo := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^sudo\\b\naction:\n  type: require-skill\n  skill: s\n---\n")
 	for line, want := range map[string]bool{
-		`npm install posthog-js`:                 true,
-		`cd web && npm install posthog-js`:       true,
-		`sudo npm install posthog-js`:            true,
-		`bash -c "npm install posthog-js"`:       true,
-		`echo "a; npm install posthog-js"`:       true, // the whole-line regex matched this before too
-		`git commit -m "npm install posthog-js"`: false,
+		`npm install posthog-js`:                         true,
+		`cd web && npm install posthog-js`:               true,
+		`sudo npm install posthog-js`:                    true,
+		`bash -c "npm install posthog-js"`:               true,
+		`echo "a; npm install posthog-js"`:               true, // the whole-line regex matched this before too
+		`git commit -m "npm install posthog-js"`:         false,
+		`if ($ok) { npm install posthog-js }`:            true, // PowerShell blocks
+		`if ($a) { if ($b) { npm install posthog-js } }`: true,
+		"if ($ok) {\r\n  npm install posthog-js\r\n}":    true,
+		`Write-Output "try { npm install posthog-js }"`:  false,
 	} {
 		if got := r.Matches("Bash", line); got != want {
 			t.Errorf("%q = %v, want %v", line, got, want)
@@ -124,6 +341,55 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !sudo.Matches("Bash", `sudo npm install x`) {
 		t.Error("a rule about sudo itself still sees it")
+	}
+	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
+		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
+	}
+	for _, line := range []string{`pwsh -Command "npm install posthog-js"`, `iex 'npm install posthog-js'`, `cmd /c "npm install posthog-js"`,
+		`if ($true) { Write-Output ready; npm install posthog-js }`, `powershell -ExecutionPolicy Bypass -Command "npm install posthog-js"`} {
+		if !caret.Matches("Bash", line) {
+			t.Errorf("a ^ rule sees the script %q runs", line)
+		}
+	}
+	for _, line := range []string{`if ($ok) { Write-Output 'example; npm install posthog-js' }`, `if ($ok) { Write-Output "a | npm install posthog-js" }`} {
+		if caret.Matches("Bash", line) {
+			t.Errorf("a ^ rule matched quoted text in %q", line)
+		}
+	}
+	if !caret.Matches("Bash", "$result = npm install posthog-js") {
+		t.Error("a ^ rule sees an assigned command")
+	}
+	if !caret.Matches("Bash", "if ($ok) { $r = npm install posthog-js }") {
+		t.Error("a ^ rule sees an assigned command in a block")
+	}
+	if !caret.Matches("Bash", `"npm install posthog-js" | iex`) || !caret.Matches("Bash", "Measure-Command { npm install posthog-js }") {
+		t.Error("a ^ rule sees a string piped to iex and a block Measure-Command runs")
+	}
+	if !caret.Matches("Bash", "$result = & npm install posthog-js") || !caret.Matches("Bash", "if ($ok) { $r = & npm install posthog-js }") ||
+		!caret.Matches("Bash", "$a = $b = npm install posthog-js") {
+		t.Error("a ^ rule sees what assignments and & run, in any order")
+	}
+	if !caret.Matches("Bash", "& npm install posthog-js") {
+		t.Error("a ^ rule sees what a leading & runs")
+	}
+	if !caret.Matches("Bash", "if ($true) { &\tnpm install posthog-js }") {
+		t.Error("& and a tab run what follows")
+	}
+	if !caret.Matches("Bash", "& iex 'Write-Output ''ready''; npm install posthog-js'") {
+		t.Error("'' is one quote inside a script string")
+	}
+	if !caret.Matches("Bash", "if ($ok) { & npm install posthog-js }") {
+		t.Error("a ^ rule sees what & runs in a block")
+	}
+	if caret.Matches("Bash", "if ($ok) { Write-Output { npm install posthog-js } }") {
+		t.Error("a script block passed as a value doesn't run")
+	}
+	if caret.Matches("Bash", "if ($ok) { Write-Output foo`; npm install posthog-js }") {
+		t.Error("a `; is text, not the end of a command")
+	}
+	if !r.Matches("Bash", "n`pm install posthog-js") {
+		t.Error("a command_regex sees the line without PowerShell's ` escapes")
 	}
 	// Each line starts with cd, so only a command the parser found can match these anchored regexes.
 	for line, rx := range map[string]string{
@@ -209,4 +475,24 @@ func TestMatchesFromSeveralGoroutines(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// Each PowerShell block's text ends where the next block starts, so a long line of blocks costs time in its length.
+func TestManyPowerShellBlocksStayFast(t *testing.T) {
+	r := gitRule(t, "pre-push")
+	for _, line := range []string{
+		strings.Repeat("if ($x) { echo hi }; ", 5000),
+		strings.Repeat("if ($x) { ", 5000) + strings.Repeat("}", 5000),
+		strings.Repeat("$a | % { $_ } ", 7000),
+		strings.Repeat("function f { if ($x) { echo } }; ", 4000),
+		strings.Repeat("Write-Output (", 8000) + strings.Repeat(")", 8000),
+	} {
+		start := time.Now()
+		if r.Matches("Bash", line) {
+			t.Error("no git push here")
+		}
+		if d := time.Since(start); d > 5*time.Second && !raceOn {
+			t.Errorf("%d bytes took %v", len(line), d)
+		}
+	}
 }

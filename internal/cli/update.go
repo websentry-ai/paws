@@ -616,7 +616,7 @@ func updateFinish() int {
 				continue
 			}
 			plain := unguard(command)
-			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok {
+			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok && ownGate(gate) {
 				plain = a.HookCommand(gate) // a command this version writes another way (Codex's on Windows, 0.5.1)
 			}
 			changed, err := ensureHooksFor(a, doc, plain, guardOf(command))
@@ -648,6 +648,28 @@ func updateFinish() int {
 		fmt.Fprintf(os.Stderr, "paws: a repo's own Codex hook that paws has no record of keeps its old command. Run `%s init --agent codex` in that repo.\n", cliName)
 	}
 	return code
+}
+
+// ownGate reports whether cmd, a hook command's program and " gate", runs this install's paws: the copy init made
+// (<user dir>/bin/paws or paws.exe) or the running binary, as init writes them. Only those are rewritten into a form the
+// shell runs. A repo's hooks.json may name a paws.exe of its own, which 0.5.1's command never ran on Windows.
+func ownGate(cmd string) bool {
+	if cmd == cliName+" gate" {
+		return true
+	}
+	var paths []string
+	if dir := gate.UserDir(); dir != "" {
+		paths = append(paths, filepath.Join(dir, "bin", "paws"), filepath.Join(dir, "bin", "paws.exe"))
+	}
+	if self, err := selfPath(); err == nil {
+		paths = append(paths, self, realPath(self))
+	}
+	for _, p := range paths {
+		if cmd == shellQuote(p)+" gate" {
+			return true
+		}
+	}
+	return false
 }
 
 // refreshHookCopy replaces the copy `init` made for the hook (<paws home>/bin) with self when that copy is older or

@@ -568,30 +568,40 @@ func TestUpdateFinishRewritesWindowsCodexHook(t *testing.T) {
 	repo := filepath.Join(home, "repo")
 	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
 	os.MkdirAll(filepath.Join(repo, ".codex"), 0o755)
-	bin := filepath.Join(home, "bin", "paws.exe")
-	old := "'" + bin + "' gate --agent codex" // what 0.5.1 wrote
 	hooks := filepath.Join(repo, ".codex", "hooks.json")
-	data, _ := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "*",
-		"hooks": []any{map[string]any{"type": "command", "command": old, "timeout": 15}}}}}})
-	os.WriteFile(hooks, data, 0o644)
 	t.Chdir(repo)
-	var out string
-	code, errOut := capture(t, &os.Stderr, func() int {
-		var c int
-		c, out = captureStdout(t, func() int { return Update([]string{"--finish"}) })
-		return c
-	})
-	want := "& '" + bin + "' gate --agent codex"
-	b, _ := os.ReadFile(hooks)
-	var doc struct {
-		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	// run writes a 0.5.1 command for bin into the repo's hooks.json, runs update --finish and returns the command after it.
+	run := func(bin string) (code int, errOut, after string) {
+		data, _ := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "*",
+			"hooks": []any{map[string]any{"type": "command", "command": "'" + bin + "' gate --agent codex", "timeout": 15}}}}}})
+		os.WriteFile(hooks, data, 0o644)
+		code, errOut = capture(t, &os.Stderr, func() int {
+			c, _ := captureStdout(t, func() int { return Update([]string{"--finish"}) })
+			return c
+		})
+		b, _ := os.ReadFile(hooks)
+		var doc struct {
+			Hooks map[string][]struct{ Hooks []struct{ Command string } }
+		}
+		json.Unmarshal(b, &doc)
+		if pre := doc.Hooks["PreToolUse"]; len(pre) == 1 && len(pre[0].Hooks) == 1 {
+			after = pre[0].Hooks[0].Command
+		}
+		return code, errOut, after
 	}
-	json.Unmarshal(b, &doc)
-	if pre := doc.Hooks["PreToolUse"]; code != 0 || len(pre) != 1 || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Command != want {
-		t.Errorf("exit %d, stdout %q, hooks.json %s", code, out, b)
+	copyPath := filepath.Join(home, ".paws", "bin", "paws.exe") // the copy init made, as 0.5.1 named it
+	code, errOut, after := run(copyPath)
+	want := "& '" + copyPath + "' gate --agent codex"
+	if code != 0 || after != want {
+		t.Errorf("exit %d, command %q, want %q", code, after, want)
 	}
 	if !strings.Contains(errOut, "WARNING: the paws hook command") || !strings.Contains(errOut, "now: "+want) {
 		t.Errorf("no re-trust warning: %q", errOut)
+	}
+	// A paws.exe the repo ships stays as it was: never made runnable, never offered for trust.
+	own := filepath.Join(repo, "tools", "paws.exe")
+	if _, errOut, after := run(own); after != "'"+own+"' gate --agent codex" || strings.Contains(errOut, "WARNING") {
+		t.Errorf("a repo's own paws.exe: command %q, stderr %q", after, errOut)
 	}
 }
 

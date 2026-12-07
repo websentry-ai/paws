@@ -219,20 +219,25 @@ function elevated() {
 // as with the hook binary. It runs in the folder npm was run from (npm's INIT_CWD), not the package's, so a project's
 // own hook there is rewritten too. npm shows a postinstall's output only when it fails, yet Codex skips a changed hook
 // with no message until the user trusts it again: that warning, or a refresh that failed, goes to the console as well.
+// It reports false when it did not run (an elevated shell), and throws when the rewrite failed: setUp then tries again.
 function finishUpdate(bin) {
-  if (process.platform !== "win32" || elevated()) return;
+  if (process.platform !== "win32") return true;
+  if (elevated()) return false;
   const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
   if (r.error) {
     if (!process.stderr.isTTY) toConsole(`unbound-paws: could not refresh the paws hooks: ${r.error.message} (run \`unbound-paws init\` again)\n`);
     throw r.error;
   }
   // stderr only: bin/paws.js may run this before a command's own output.
-  process.stderr.write((r.stdout || "") + (r.stderr || ""));
-  // npm hides this script's output unless the install fails: a warning or a failed refresh goes to the console too.
-  if (!process.stderr.isTTY && (r.status !== 0 || /WARNING/.test(r.stderr || ""))) {
-    toConsole((r.stderr || "") + (r.status !== 0 ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
+  const out = (r.stdout || "") + (r.stderr || "");
+  process.stderr.write(out);
+  // npm hides this script's output unless the install fails: a request to trust the hook again, or a failed refresh,
+  // goes to the console too.
+  if (!process.stderr.isTTY && (r.status !== 0 || /WARNING|trust/.test(out))) {
+    toConsole(out + (r.status !== 0 ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
   }
   if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
+  return true;
 }
 
 // toConsole writes text to the Windows console this process runs in, past npm's pipes, if there is one.
@@ -278,9 +283,10 @@ function setUpDone() {
 }
 
 // setUp does what installing the package does once its binary is in place: the hook copy refreshed, the hooks rewritten
-// (finishUpdate, Windows only), then the native launcher. Neither step fails the install or the command. Until the hook copy is current (or there is none, or it
-// is not this user's to replace) the Node launcher stays and no marker is written, so bin/paws.js tries again on the
-// next run (after an elevated Windows shell or an error). A launcher in a package this user can't write (sudo
+// (finishUpdate, Windows only), then the native launcher. No step fails the install or the command. Until the hook copy
+// is current (or there is none, or it is not this user's to replace) and the hooks are rewritten, the Node launcher
+// stays and no marker is written, so bin/paws.js tries again on the next run (after an elevated Windows shell or an
+// error). A launcher in a package this user can't write (sudo
 // npm i -g) stays the Node one, without a warning on every run.
 function setUp(bin) {
   let refreshed = false;
@@ -291,9 +297,10 @@ function setUp(bin) {
   }
   if (!refreshed) return;
   try {
-    finishUpdate(bin);
+    if (!finishUpdate(bin)) return; // an elevated shell: the next run in a normal one
   } catch (err) {
     console.warn(`unbound-paws: could not refresh the paws hooks: ${err.message} (run \`unbound-paws init\` again)`);
+    return;
   }
   try {
     useNativeLauncher(bin);

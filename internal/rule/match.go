@@ -29,22 +29,26 @@ const gitEnd = `($|[^\w-])`
 // shell parser would remove, and its & call doesn't parse as Bash.
 const gitName = `(\(\s*["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']\s*\)|["']([^"'\n]*[\\/])?(?i:git(\.exe)?)["']|(\S*[\\/])?(?i:git(\.exe)?))`
 
-// gitProc is git started by PowerShell's Start-Process, where a command starts: options may come before the program
-// and before its arguments, and the subcommand is the first argument, given after -ArgumentList (or -Args) or
-// positionally (Start-Process -Wait -FilePath git -ArgumentList 'push','origin'; Start-Process git push).
+// gitProc is git started by PowerShell's Start-Process (or its aliases saps and start), where a command starts: options
+// may come before the program and before its arguments, and the subcommand is the first argument, given after
+// -ArgumentList (or -Args) or positionally (Start-Process -Wait -FilePath git -ArgumentList 'push','origin';
+// Start-Process git push; start git push).
 const psOpts = `(\s+-\w+(\s+("[^"\n]*"|'[^'\n]*'|[^-\s'"]\S*))?)*?`
-const gitProc = gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+(-filepath\s+)?)` + gitName + psOpts +
+const startProc = `(?i:start-process|saps|start)`
+const gitProc = gitStart + gitWrap + `(?i:` + startProc + psOpts + `\s+(-filepath\s+)?)` + gitName + psOpts +
 	`(?i:\s+-(argumentlist|args))?\s+` + gitProcArgs
 
 // gitProcArgs opens git's arguments: git's own options may come before the subcommand, inside the quoted arguments
 // ('-C repo push', '-C','repo','push').
 const gitProcArgs = `(@\(\s*)?(["'](-[\w-]+(=[^\s,'"]+)?["']?[\s,]+["']?([^-\s,'"][^\s,'"]*["']?[\s,]+["']?)?)*)?`
 
-// gitProcLate is Start-Process given its arguments before -FilePath git (Start-Process -ArgumentList 'push' -FilePath
-// git): the subcommand, then the program further on.
+// gitProcLate is Start-Process given its arguments before the program: the subcommand, then -FilePath git further on
+// (Start-Process -ArgumentList push -FilePath git), or git given positionally after the arguments and any options
+// (Start-Process -ArgumentList 'push','origin' -Wait git).
 func gitProcLate(sub string) string {
-	return gitStart + gitWrap + `(?i:(start-process|saps)` + psOpts + `\s+-(argumentlist|args)\s+)` + gitProcArgs + sub + gitEnd +
-		`[^;|\n]*?\s(?i:-filepath)\s+` + gitName + `($|[\s;|)])`
+	return gitStart + gitWrap + `(?i:` + startProc + psOpts + `\s+-(argumentlist|args)\s+)` + gitProcArgs + sub +
+		`(` + gitEnd + `([^;|\n]*?\s)?(?i:-filepath)\s+|["']?(\s*,\s*("[^"\n]*"|'[^'\n]*'|[^\s,'";|()]+))*\)?` + psOpts + `\s+)` +
+		gitName + `($|[\s;|)])`
 }
 
 var (
@@ -60,10 +64,11 @@ var (
 //     their values may come first), a later script-block parameter of the same call (-Process { }), one run by & or .
 //     on its own, or one kept in a variable ($sb = { git push }).
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
-//   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs.
+//   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs, or one made into a script block
+//     by [scriptblock]::Create('...'), which & or .Invoke() runs.
 var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob)(\s+-\w+(\s+("[^"]*"|'[^']*'|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|-\w+|[%?&.])\s*\{|` +
-	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
+	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|\[scriptblock\]::create\(\s*["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
 
 // psTexts is the text of each block and script (see psStart) on line that starts a command (at the start, after
 // ; & | or a newline, after another block's { or }, or inside $( ) or ( )), as in if ($a) { if ($b) { git push } }, each up to the next
@@ -297,7 +302,7 @@ func noHeredocs(line string) string {
 }
 
 // scriptWords are the words psStart's scripts start with, in lower case.
-var scriptWords = []string{"pwsh", "powershell", "iex", "invoke-expression", "cmd"}
+var scriptWords = []string{"pwsh", "powershell", "iex", "invoke-expression", "cmd", "[scriptblock]::"}
 
 func hasScriptWord(u string) bool {
 	l := strings.ToLower(u)
@@ -416,14 +421,30 @@ func called(rest string) string {
 	return rest
 }
 
+// unwrapped is what command p runs past its leading assignments and call operators, in any number and order
+// ($result = terraform apply, & 'git' push, $r = & npm install), or "" when it has none.
+func unwrapped(p string) string {
+	out := p
+	for {
+		if m := assignTo.FindStringIndex(out); m != nil && m[1] < len(out) {
+			out = out[m[1]:]
+		} else if m := callOp.FindStringIndex(out); m != nil {
+			out = called(out[m[1]:])
+		} else {
+			break
+		}
+	}
+	if out == p {
+		return ""
+	}
+	return out
+}
+
 func psCommands(text string) []string {
 	parts := splitOutsideQuotes(text, psSplit)
 	for _, p := range parts {
-		if m := callOp.FindStringIndex(p); m != nil { // the call operator runs what follows it
-			parts = append(parts, called(p[m[1]:]))
-		}
-		if m := assignTo.FindStringIndex(p); m != nil && m[1] < len(p) { // $result = terraform apply runs it
-			parts = append(parts, p[m[1]:])
+		if u := unwrapped(p); u != "" {
+			parts = append(parts, u)
 		}
 	}
 	return parts
@@ -711,10 +732,8 @@ func (r *Rule) Matches(tool, target string) bool {
 	}
 	if strings.Contains(base, "$") && strings.Contains(base, "=") || hasCallOp(base) { // what $r = ... or & ... runs
 		for _, p := range splitOutsideQuotes(noHeredocs(base), psSplit) {
-			if m := assignTo.FindStringIndex(p); m != nil && m[1] < len(p) {
-				texts = append(texts, p[m[1]:])
-			} else if m := callOp.FindStringIndex(p); m != nil {
-				texts = append(texts, called(p[m[1]:]))
+			if u := unwrapped(p); u != "" {
+				texts = append(texts, u)
 			}
 		}
 	}
@@ -728,7 +747,7 @@ func (r *Rule) Matches(tool, target string) bool {
 	proc := false
 	for _, t := range texts[:lines] {
 		l := strings.ToLower(t)
-		proc = proc || strings.Contains(l, "start-process") || strings.Contains(l, "saps")
+		proc = proc || strings.Contains(l, "start") || strings.Contains(l, "saps")
 	}
 	// The git events read only what runs: not a comment (echo done # ; git push) nor the body of a function the line
 	// doesn't call (function f { x; git push }). A rule's own regex above sees the line as written too.

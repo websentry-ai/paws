@@ -174,6 +174,20 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`Start-Process git -ArgumentList '-C','C:\repo','commit','-m','x'`, true, false},
 		{`Start-Process git -ArgumentList '--no-pager','-c','a=b','push'`, false, true},
 		{`if ($ok) { Start-Process git -ArgumentList push }`, false, true},
+		{`Start-Process -ArgumentList push -FilePath git`, false, true},    // no quote between the arguments and -FilePath
+		{`Start-Process -NoNewWindow -ArgumentList push git`, false, true}, // the program given positionally, last
+		{`Start-Process -ArgumentList 'commit','-m','x' -Wait git.exe`, true, false},
+		{`Start-Process -ArgumentList push, git -FilePath notepad`, false, false},
+		{`start git push`, false, true}, // start is Start-Process's alias, and cmd's
+		{`start -Wait git -ArgumentList 'commit','-m','x'`, true, false},
+		{`npm start git push`, false, false},
+		{`[scriptblock]::Create('git push').Invoke()`, false, true},
+		{`& ([scriptblock]::Create("git commit -m x"))`, true, false},
+		{`Start-Job -ScriptBlock ([ScriptBlock]::Create('git push'))`, false, true},
+		{`[scriptblock]::Create('Write-Output git push').Invoke()`, false, false},
+		{`Write-Output "[scriptblock]::Create('git push')"`, false, false},
+		{`$r = & git push`, false, true},
+		{`if ($ok) { $r = & 'git' commit -m x }`, true, false},
 		{`pwsh -c "if ($ok) { git push }"`, false, true},
 		{`powershell.exe -ExecutionPolicy Bypass -Command 'git push'`, false, true},
 		{`pwsh -NoProfile -ExecutionPolicy Bypass -c "git commit -m x"`, true, false},
@@ -332,6 +346,10 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !caret.Matches("Bash", "if ($ok) { $r = npm install posthog-js }") {
 		t.Error("a ^ rule sees an assigned command in a block")
+	}
+	if !caret.Matches("Bash", "$result = & npm install posthog-js") || !caret.Matches("Bash", "if ($ok) { $r = & npm install posthog-js }") ||
+		!caret.Matches("Bash", "$a = $b = npm install posthog-js") {
+		t.Error("a ^ rule sees what assignments and & run, in any order")
 	}
 	if !caret.Matches("Bash", "& npm install posthog-js") {
 		t.Error("a ^ rule sees what a leading & runs")

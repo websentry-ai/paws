@@ -224,18 +224,17 @@ function finishUpdate(bin) {
   if (process.platform !== "win32") return true;
   if (elevated()) return false;
   const r = spawnSync(bin, ["update", "--finish"], { encoding: "utf8", timeout: 60000, cwd: process.env.INIT_CWD || process.cwd() });
-  if (r.error) {
-    if (!process.stderr.isTTY) toConsole(`unbound-paws: could not refresh the paws hooks: ${r.error.message} (run \`unbound-paws init\` again)\n`);
-    throw r.error;
-  }
-  // stderr only: bin/paws.js may run this before a command's own output.
+  // stderr only: bin/paws.js may run this before a command's own output. What it printed before a timeout counts too:
+  // a hook it rewrote by then asks to be trusted again only this once.
   const out = (r.stdout || "") + (r.stderr || "");
   process.stderr.write(out);
-  // npm hides this script's output unless the install fails: a request to trust the hook again, or a failed refresh,
-  // goes to the console too.
-  if (!process.stderr.isTTY && (r.status !== 0 || /WARNING|trust/.test(out))) {
-    toConsole(out + (r.status !== 0 ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
+  const failed = r.error || r.status !== 0;
+  // npm hides a postinstall's output unless the install fails: a request to trust the hook again, or a failed
+  // refresh, goes to the console too. Run from bin/paws.js (a hook's call included), stderr is enough.
+  if (process.env.npm_lifecycle_event === "postinstall" && !process.stderr.isTTY && (failed || /WARNING|trust/.test(out))) {
+    toConsole(out + (failed ? `unbound-paws: could not refresh the paws hooks (run \`unbound-paws init\` again)\n` : ""));
   }
+  if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`update --finish exited ${r.status}`);
   return true;
 }

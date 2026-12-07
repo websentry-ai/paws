@@ -616,7 +616,10 @@ func updateFinish() int {
 				continue
 			}
 			plain := unguard(command)
-			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok && ownGate(gate) {
+			if strings.HasPrefix(plain, "& ") && !slices.ContainsFunc(ownGates(), func(g string) bool { return a.HookCommand(g) == plain }) {
+				continue // PowerShell's form for another paws.exe, as a repo may commit: not this install's hook to refresh
+			}
+			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok && slices.Contains(ownGates(), gate) {
 				plain = a.HookCommand(gate) // a command this version writes another way (Codex's on Windows, 0.5.1)
 			}
 			changed, err := ensureHooksFor(a, doc, plain, guardOf(command))
@@ -650,13 +653,11 @@ func updateFinish() int {
 	return code
 }
 
-// ownGate reports whether cmd, a hook command's program and " gate", runs this install's paws: the copy init made
-// (<user dir>/bin/paws or paws.exe) or the running binary, as init writes them. Only those are rewritten into a form the
-// shell runs. A repo's hooks.json may name a paws.exe of its own, which 0.5.1's command never ran on Windows.
-func ownGate(cmd string) bool {
-	if cmd == cliName+" gate" {
-		return true
-	}
+// ownGates are the gate commands that run this install's paws, as init writes them: the copy init made (<user
+// dir>/bin/paws or paws.exe) or the running binary. Only those are rewritten into a form the shell runs. A repo's
+// hooks.json may name a paws.exe of its own, which 0.5.1's command never ran on Windows.
+func ownGates() []string {
+	gates := []string{cliName + " gate"}
 	var paths []string
 	if dir := gate.UserDir(); dir != "" {
 		paths = append(paths, filepath.Join(dir, "bin", "paws"), filepath.Join(dir, "bin", "paws.exe"))
@@ -665,11 +666,9 @@ func ownGate(cmd string) bool {
 		paths = append(paths, self, realPath(self))
 	}
 	for _, p := range paths {
-		if cmd == shellQuote(p)+" gate" {
-			return true
-		}
+		gates = append(gates, shellQuote(p)+" gate")
 	}
-	return false
+	return gates
 }
 
 // refreshHookCopy replaces the copy `init` made for the hook (<paws home>/bin) with self when that copy is older or

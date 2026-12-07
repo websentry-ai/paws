@@ -603,6 +603,15 @@ func TestUpdateFinishRewritesWindowsCodexHook(t *testing.T) {
 	if _, errOut, after := run(own); after != "'"+own+"' gate --agent codex" || strings.Contains(errOut, "WARNING") {
 		t.Errorf("a repo's own paws.exe: command %q, stderr %q", after, errOut)
 	}
+	// Nor is one it commits in PowerShell's form refreshed, or offered for trust.
+	ps := "& '" + own + "' gate --agent codex"
+	data, _ := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "*",
+		"hooks": []any{map[string]any{"type": "command", "command": ps, "timeout": 15}}}}}})
+	os.WriteFile(hooks, data, 0o644)
+	_, out := captureStdout(t, func() int { return Update([]string{"--finish"}) })
+	if b, _ := os.ReadFile(hooks); !bytes.Equal(b, data) || strings.Contains(out, "trust") {
+		t.Errorf("a repo's own PowerShell hook: hooks.json %s, stdout %q", b, out)
+	}
 }
 
 // A trusted.json update --finish can't read fails the refresh, so the npm setup runs it again later.

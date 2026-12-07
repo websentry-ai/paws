@@ -109,8 +109,18 @@ func (sp *splitter) walk(node syntax.Node, depth int, funcs map[string][]*syntax
 		switch n := n.(type) {
 		case *syntax.FuncDecl:
 			// Defining a function runs nothing: its body counts where the line calls it. A name keeps every body
-			// given to it, since a definition inside if or case may not run.
-			funcs[n.Name.Value] = append(funcs[n.Name.Value], n.Body)
+			// given to it, since a definition inside if or case may not run. zsh can name several at once, and its
+			// anonymous function (() git push) runs where it stands, so that body is read as run.
+			names := n.Names
+			if n.Name != nil {
+				names = []*syntax.Lit{n.Name}
+			}
+			if len(names) == 0 {
+				return true
+			}
+			for _, name := range names {
+				funcs[name.Value] = append(funcs[name.Value], n.Body)
+			}
 			sp.defs++
 			return false
 		case *syntax.BinaryCmd:

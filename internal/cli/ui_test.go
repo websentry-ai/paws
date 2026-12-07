@@ -211,3 +211,68 @@ func TestInstalledViewListsHomePacksOnce(t *testing.T) {
 		t.Fatalf("want writing once, as user; got %+v", got)
 	}
 }
+
+// On Windows paws ui opens its redirect file with the browser registered for http links: Windows may hand a .html
+// file to an editor, or ask, once Visual Studio Code or Cursor has registered for .html.
+func TestBrowserCommandLine(t *testing.T) {
+	file := `C:\Users\Alice Smith\AppData\Local\Temp\paws-ui-1.html`
+	u := "file:///C:/Users/Alice%20Smith/AppData/Local/Temp/paws-ui-1.html"
+	for _, c := range []struct{ command, exe, line string }{
+		{`"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --single-argument %1`,
+			`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+			`"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --single-argument ` + u},
+		{`"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1"`,
+			`C:\Program Files\Mozilla Firefox\firefox.exe`,
+			`"C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "` + u + `"`},
+		{`C:\browser.exe`, `C:\browser.exe`, `"C:\browser.exe" ` + u},
+	} {
+		exe, line, ok := browserCommandLine(c.command, file)
+		if !ok || exe != c.exe || line != c.line {
+			t.Errorf("browserCommandLine(%s) =\n %q, %q, %v; want\n %q, %q", c.command, exe, line, ok, c.exe, c.line)
+		}
+	}
+	for _, bad := range []string{`"C:\unclosed.exe %1`, ``} {
+		if _, _, ok := browserCommandLine(bad, file); ok {
+			t.Errorf("browserCommandLine(%q) should fail", bad)
+		}
+	}
+}
+
+// macOS: the app LaunchServices opens http links with, which is the web browser even when an editor has taken .html.
+func TestHTTPHandler(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"LSHandlers":[{"LSHandlerContentType":"public.html","LSHandlerRoleAll":"com.microsoft.vscode"},` +
+			`{"LSHandlerURLScheme":"https","LSHandlerRoleAll":"org.mozilla.firefox"},` +
+			`{"LSHandlerURLScheme":"http","LSHandlerRoleAll":"org.mozilla.firefox"}]}`: "org.mozilla.firefox",
+		`{"LSHandlers":[{"LSHandlerURLScheme":"http","LSHandlerRoleAll":"-"}]}`:                "",
+		`{"LSHandlers":[{"LSHandlerURLScheme":"mailto","LSHandlerRoleAll":"com.apple.mail"}]}`: "",
+		`not json`: "",
+	} {
+		if got := httpHandler([]byte(in)); got != want {
+			t.Errorf("httpHandler(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Linux: the default web browser's .desktop file, the user's folder first.
+func TestDesktopFile(t *testing.T) {
+	user, system := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(system, "firefox.desktop"), nil, 0o644)
+	os.WriteFile(filepath.Join(user, "firefox.desktop"), nil, 0o644)
+	os.WriteFile(filepath.Join(system, "chromium.desktop"), nil, 0o644)
+	os.MkdirAll(filepath.Join(system, "kde4"), 0o755)
+	os.WriteFile(filepath.Join(system, "kde4", "konqbrowser.desktop"), nil, 0o644)
+	dirs := []string{user, system}
+	for name, want := range map[string]string{
+		"firefox.desktop":          filepath.Join(user, "firefox.desktop"),
+		"chromium.desktop":         filepath.Join(system, "chromium.desktop"),
+		"kde4-konqbrowser.desktop": filepath.Join(system, "kde4", "konqbrowser.desktop"), // a desktop ID from a subfolder
+		"missing.desktop":          "",
+		"../firefox.desktop":       "",
+		"firefox":                  "",
+	} {
+		if got := desktopFile(name, dirs); got != want {
+			t.Errorf("desktopFile(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

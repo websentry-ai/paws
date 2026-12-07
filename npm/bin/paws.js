@@ -3,10 +3,14 @@
 "use strict";
 
 const { spawnSync } = require("child_process");
-const { ensureBinary } = require("../install.js");
+const { ensureBinary, setUp, setUpDone } = require("../install.js");
 
+// An install not yet set up for this user's paws home (npm skipped the postinstall: --ignore-scripts, or npm 11's
+// allow-scripts; or it ran in an elevated shell): download the binary if needed and set up as the postinstall would
+// have, the hook's copy of paws included, until that is done.
 ensureBinary().then(
   (bin) => {
+    if (!setUpDone()) setUp(bin);
     const res = spawnSync(bin, process.argv.slice(2), { stdio: "inherit" });
     if (res.error) {
       console.error(`unbound-paws: ${res.error.message}`);

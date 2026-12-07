@@ -141,11 +141,9 @@ jobs:
           "$root/bin/unbound-paws$exe" init --global --agent claude --agent codex
           gate claude "$CLAUDE_CONFIG_DIR/settings.json" "${claude_shell[@]}"
           if [ "$RUNNER_OS" != Windows ]; then gate codex "$CODEX_HOME/hooks.json" "${codex_shell[@]}"; fi # the next step on Windows
-      # Codex on Windows runs hooks through `pwsh -Command`, where the quoted path paws writes for a binary off PATH
-      # doesn't parse: https://github.com/websentry-ai/paws/pull/113 fixes it. Drop continue-on-error once it merges.
-      - name: Codex hook command for a binary off PATH runs in pwsh (expected to fail until #113)
+      # Codex on Windows runs hooks through `pwsh -Command`, so the command for a binary off PATH must start with &.
+      - name: Codex hook command for a binary off PATH runs in pwsh
         if: runner.os == 'Windows'
-        continue-on-error: true
         run: |
           home="$(cygpath -m "$RUNNER_TEMP")/paws-smoke/off-path"
           export HOME="$home" USERPROFILE="$home" PAWS_HOME="$home/.paws" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex"

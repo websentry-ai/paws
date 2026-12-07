@@ -18,10 +18,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -574,9 +576,25 @@ func updateFinish() int {
 		code = 1
 	}
 	cwd, _ := os.Getwd()
+	rewroteCodex := false // a Codex hook command this version writes another way (0.5.1's on Windows)
 	for _, a := range adapters {
 		root := projectRoot(cwd)
 		files := []string{a.HookFile(true, ""), a.HookFile(false, root)}
+		if a.Name() == codex.Name {
+			// Codex's hook is set up repo by repo, and 0.5.1's command can't run on Windows: refresh the hook of each
+			// repo the user set paws up and trusted in (trusted.json), not only this one.
+			trusted, err := gate.ReadTrusted()
+			if err != nil {
+				// Its repos' hooks keep their old command: say so, so the npm setup tries again.
+				fmt.Fprintf(os.Stderr, "paws: can't read the trusted repos to refresh their Codex hooks: %v\n", err)
+				code = 1
+			}
+			for _, r := range trusted.Repos {
+				if f := a.HookFile(false, r); !slices.Contains(files, f) {
+					files = append(files, f)
+				}
+			}
+		}
 		if local := filepath.Join(root, ".claude", "settings.local.json"); a == defaultAdapter() && inside(local, root) {
 			// Claude Code also reads the repo's settings.local.json, where `init --settings` may have put the hook. A
 			// link from it out of the repo (a checkout may hold any link) is left alone.
@@ -597,7 +615,14 @@ func updateFinish() int {
 			if command == "" {
 				continue
 			}
-			changed, err := ensureHooksFor(a, doc, unguard(command), guardOf(command))
+			plain := unguard(command)
+			if strings.HasPrefix(plain, "& ") && !slices.ContainsFunc(ownGates(), func(g string) bool { return a.HookCommand(g) == plain }) {
+				continue // PowerShell's form for another paws.exe, as a repo may commit: not this install's hook to refresh
+			}
+			if gate, ok := strings.CutSuffix(plain, " --agent "+a.Name()); ok && slices.Contains(ownGates(), gate) {
+				plain = a.HookCommand(gate) // a command this version writes another way (Codex's on Windows, 0.5.1)
+			}
+			changed, err := ensureHooksFor(a, doc, plain, guardOf(command))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "paws: %s: %v\n", path, err)
 				code = 1
@@ -612,13 +637,38 @@ func updateFinish() int {
 				continue
 			}
 			fmt.Printf("%s: updated the paws hook entries in %s\n", a.Title(), shortPath(path))
-			if a != defaultAdapter() {
+			if written := guardOf(command).command(plain, "PreToolUse"); written != command {
+				warnRetrust(a, path, command, written)
+				rewroteCodex = rewroteCodex || a.Name() == codex.Name
+			} else if a != defaultAdapter() {
 				// Codex runs a new or changed hook only once the user trusts it.
 				fmt.Printf("%s runs a changed hook only once you trust it: start it, run /hooks and trust paws.\n", a.Title())
 			}
 		}
 	}
+	if rewroteCodex {
+		// paws knows the repos it was set up and trusted in; one set up by 0.5.1 without that left no trace.
+		fmt.Fprintf(os.Stderr, "paws: a repo's own Codex hook that paws has no record of keeps its old command. Run `%s init --agent codex` in that repo.\n", cliName)
+	}
 	return code
+}
+
+// ownGates are the gate commands that run this install's paws, as init writes them: the copy init made (<user
+// dir>/bin/paws or paws.exe) or the running binary. Only those are rewritten into a form the shell runs. A repo's
+// hooks.json may name a paws.exe of its own, which 0.5.1's command never ran on Windows.
+func ownGates() []string {
+	gates := []string{cliName + " gate"}
+	var paths []string
+	if dir := gate.UserDir(); dir != "" {
+		paths = append(paths, filepath.Join(dir, "bin", "paws"), filepath.Join(dir, "bin", "paws.exe"))
+	}
+	if self, err := selfPath(); err == nil {
+		paths = append(paths, self, realPath(self))
+	}
+	for _, p := range paths {
+		gates = append(gates, shellQuote(p)+" gate")
+	}
+	return gates
 }
 
 // refreshHookCopy replaces the copy `init` made for the hook (<paws home>/bin) with self when that copy is older or

@@ -100,6 +100,24 @@ func TestParseMapsToolsToCanonicalNames(t *testing.T) {
 }
 
 // The flag wins; without it, a call that names a turn and a model is Codex's, and anything else Claude Code's.
+// Codex runs a hook through PowerShell on Windows: a quoted path there is a string, and `'C:\...\paws.exe' gate` is a
+// parse error that Codex ignores, so the gate never ran (seen on Windows 11 with Codex 0.153.0).
+func TestHookCommandOnWindowsCallsThePath(t *testing.T) {
+	for _, c := range []struct{ goos, gate, want string }{
+		{"windows", `'C:\Users\me\.paws\bin\paws.exe' gate`, `& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`},
+		{"windows", `'C:\Users\O'\''Brien\.paws\bin\paws.exe' gate`, `& 'C:\Users\O''Brien\.paws\bin\paws.exe' gate --agent codex`},
+		{"windows", "unbound-paws gate", "unbound-paws gate --agent codex"},
+		{"windows", `& 'C:\Users\me\.paws\bin\paws.exe' gate`, `& 'C:\Users\me\.paws\bin\paws.exe' gate --agent codex`},
+		{"windows", "'C:\\Users\\O\u2019Brien\\paws.exe' gate", "& 'C:\\Users\\O\u2019\u2019Brien\\paws.exe' gate --agent codex"},
+		{"darwin", `'/Users/me/.paws/bin/paws' gate`, `'/Users/me/.paws/bin/paws' gate --agent codex`},
+		{"linux", `"$HOME/.paws/bin/paws" gate`, `"$HOME/.paws/bin/paws" gate --agent codex`},
+	} {
+		if got := hookCommand(c.goos, c.gate); got != c.want {
+			t.Errorf("hookCommand(%s, %s) = %s, want %s", c.goos, c.gate, got, c.want)
+		}
+	}
+}
+
 func TestPickDetectsTheHarness(t *testing.T) {
 	adapters := []harness.Adapter{Adapter{}, hook.Claude{}}
 	claude := []byte(`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"transcript_path":"/x/.claude/projects/p/s.jsonl"}`)

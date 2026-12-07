@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/websentry-ai/paws/internal/codex"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -555,6 +556,45 @@ func TestUpdateFinishSkipsALocalSettingsLinkOutOfTheRepo(t *testing.T) {
 
 // Codex's hook is set up repo by repo: update --finish refreshes the hook of each repo in trusted.json, not only the
 // repo it runs in, so a 0.5.1 command in another repo is rewritten too (here, an entry missing its other events).
+// On Windows update --finish rewrites 0.5.1's Codex command, which PowerShell can't run, into the & form, and says
+// to trust the changed hook again. codex.GOOS stands in for Windows, so this runs on every CI system.
+func TestUpdateFinishRewritesWindowsCodexHook(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PAWS_HOME", filepath.Join(home, ".paws"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	swap(t, &codex.GOOS, "windows")
+	repo := filepath.Join(home, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(repo, ".codex"), 0o755)
+	bin := filepath.Join(home, "bin", "paws.exe")
+	old := "'" + bin + "' gate --agent codex" // what 0.5.1 wrote
+	hooks := filepath.Join(repo, ".codex", "hooks.json")
+	data, _ := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "*",
+		"hooks": []any{map[string]any{"type": "command", "command": old, "timeout": 15}}}}}})
+	os.WriteFile(hooks, data, 0o644)
+	t.Chdir(repo)
+	var out string
+	code, errOut := capture(t, &os.Stderr, func() int {
+		var c int
+		c, out = captureStdout(t, func() int { return Update([]string{"--finish"}) })
+		return c
+	})
+	want := "& '" + bin + "' gate --agent codex"
+	b, _ := os.ReadFile(hooks)
+	var doc struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	json.Unmarshal(b, &doc)
+	if pre := doc.Hooks["PreToolUse"]; code != 0 || len(pre) != 1 || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Command != want {
+		t.Errorf("exit %d, stdout %q, hooks.json %s", code, out, b)
+	}
+	if !strings.Contains(errOut, "WARNING: the paws hook command") || !strings.Contains(errOut, "now: "+want) {
+		t.Errorf("no re-trust warning: %q", errOut)
+	}
+}
+
 func TestUpdateFinishRefreshesTrustedReposCodexHooks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

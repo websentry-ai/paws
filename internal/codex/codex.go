@@ -679,7 +679,10 @@ func (a Adapter) HookFiles(root string) []string {
 	return []string{a.HookFile(false, root), a.HookFile(true, "")}
 }
 
-func (Adapter) HookCommand(gate string) string { return hookCommand(runtime.GOOS, gate) }
+// GOOS is the system the hook commands are written for: runtime.GOOS, or another in a test.
+var GOOS = runtime.GOOS
+
+func (Adapter) HookCommand(gate string) string { return hookCommand(GOOS, gate) }
 
 // hookCommand is the hooks.json command that runs gate for Codex on goos. On Windows Codex runs a hook through
 // PowerShell, where a quoted path is only a string until & calls it, so a shell-quoted path (init's) is called with &
@@ -711,7 +714,7 @@ func (Adapter) Events() []string {
 // answer, and matcher * on tool events. PostToolUse and PostCompact are not async: the ledger must hold a call's
 // result, or a compaction, before the next call is gated.
 func (Adapter) Entry(event, command string) map[string]any {
-	return entry(runtime.GOOS, event, command)
+	return entry(GOOS, event, command)
 }
 
 // entry is Entry on goos. On Windows `codex exec` ends without waiting for an async hook, so an async Stop never

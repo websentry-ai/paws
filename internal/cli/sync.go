@@ -20,6 +20,7 @@ import (
 type ruleUpload struct {
 	Kind          string `json:"kind"` // "rule"
 	TS            string `json:"ts"`
+	Seq           int    `json:"seq"` // with ts, the record's sync position (see syncCursor)
 	Event         string `json:"event"`
 	Skill         string `json:"skill"`
 	ActionLabel   string `json:"action_label,omitempty"` // portal-managed rules only
@@ -37,6 +38,7 @@ type ruleUpload struct {
 type actionUpload struct {
 	Kind    string        `json:"kind"` // "action"
 	TS      string        `json:"ts"`
+	Seq     int           `json:"seq"`
 	Tool    string        `json:"tool"`
 	Action  string        `json:"action"`
 	Command string        `json:"command,omitempty"`
@@ -51,6 +53,7 @@ type actionUpload struct {
 type outcomeUpload struct {
 	Kind      string          `json:"kind"` // "outcome"
 	TS        string          `json:"ts"`
+	Seq       int             `json:"seq"`
 	BlockedAt string          `json:"blocked_at"`
 	Skill     string          `json:"skill"`
 	Action    string          `json:"action_id,omitempty"` // the catalog or portal action, from a managed rule's name
@@ -90,6 +93,8 @@ type syncResponse struct {
 
 // syncCursor marks the last uploaded record: its ts, and how many uploadable (rule or action)
 // records carry that ts up to and including it (ts has one-second resolution). Survives log rotation.
+// Each record goes up with its own ts and count (seq): a batch sent again, because its answer never came, carries the
+// same pairs, and the portal stores those records once.
 type syncCursor struct {
 	TS string `json:"last_ts"`
 	N  int    `json:"count_at_ts"`
@@ -363,10 +368,15 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 				continue
 			}
 			if isOutcome {
-				out = append(out, pendingRecord{rec: toOutcomeUpload(r), after: after})
+				rec := toOutcomeUpload(r)
+				rec.Seq = after.N
+				out = append(out, pendingRecord{rec: rec, after: after})
 			} else if !isRule {
-				out = append(out, pendingRecord{rec: toActionUpload(r), after: after})
+				rec := toActionUpload(r)
+				rec.Seq = after.N
+				out = append(out, pendingRecord{rec: rec, after: after})
 			} else if rec, ok := toRuleUpload(r, already, rules); ok {
+				rec.Seq = after.N
 				out = append(out, pendingRecord{rec: rec, after: after})
 			}
 		}

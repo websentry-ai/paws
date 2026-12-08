@@ -244,17 +244,17 @@ func TestSyncUploadsRuleAndActionRecords(t *testing.T) {
 	}
 	bash := `"command":"gh pr create --body 'SECRET-TEXT'","tool":"Bash"`
 	want := []string{
-		`{"kind":"rule","ts":"2026-10-01T10:00:00Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"deny","already_loaded":false}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:02Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:03Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:04Z","event":"pre-tool","skill":"tdd",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:06Z","event":"pre-tool","skill":"aws-s3",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"digest-delivered"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:08Z","tool":"Bash","action":"git commit","command":"git commit -m 'x'"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"Edit","action":"edit migrations/**","file":"migrations/0001.sql"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"Read","action":"read"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"mcp__claude_ai_Gmail__create_draft","action":"gmail create-draft","mcp":{"server":"claude_ai_Gmail","tool":"create_draft","class":"send"}}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:10Z","event":"pre-tool","skill":"tdd","tool":"Read","verdict":"deny","already_loaded":false}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:11Z","event":"pre-tool","skill":"git","action_label":"Make a commit","matcher":"tool=Bash command_regex=git commit",` + bash + `,"verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:00Z","seq":1,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:02Z","seq":1,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:03Z","seq":1,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:04Z","seq":1,"event":"pre-tool","skill":"tdd",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:06Z","seq":1,"event":"pre-tool","skill":"aws-s3",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"digest-delivered"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:08Z","seq":1,"tool":"Bash","action":"git commit","command":"git commit -m 'x'"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":1,"tool":"Edit","action":"edit migrations/**","file":"migrations/0001.sql"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":2,"tool":"Read","action":"read"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":3,"tool":"mcp__claude_ai_Gmail__create_draft","action":"gmail create-draft","mcp":{"server":"claude_ai_Gmail","tool":"create_draft","class":"send"}}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:10Z","seq":1,"event":"pre-tool","skill":"tdd","tool":"Read","verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:11Z","seq":1,"event":"pre-tool","skill":"git","action_label":"Make a commit","matcher":"tool=Bash command_regex=git commit",` + bash + `,"verdict":"deny","already_loaded":false}`,
 	}
 	got := decodeSync(t, body)
 	if len(got) != len(want) {
@@ -330,6 +330,34 @@ func TestSyncUploadsEachRecordOnce(t *testing.T) {
 	// Every sync posts (an empty one carries the inventory); only record-carrying ones count here.
 	if sent := sentRecords(t, srv.bodies); fmt.Sprint(sent) != "[[a b] [c d] [e]]" {
 		t.Errorf("requests carried %v, want [[a b] [c d] [e]]", sent)
+	}
+}
+
+// A batch whose answer never came goes up again with the same ts and seq on each record, so the portal, which may have
+// stored it already, can store it once.
+func TestSyncResendsAFailedBatchWithTheSamePositions(t *testing.T) {
+	home, srv := syncEnv(t, http.StatusBadGateway)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"),
+		rec("2026-10-01T10:00:00Z", "a"), rec("2026-10-01T10:00:00Z", "b"), rec("2026-10-01T10:00:01Z", "c"))
+	if code, _ := capture(t, &os.Stderr, func() int { return Sync(nil) }); code == 0 {
+		t.Fatal("a 502 must fail the sync")
+	}
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("second sync: exit %d %q", code, out)
+	}
+	positions := func(body string) string {
+		var p []string
+		for _, r := range decodeSync(t, body) {
+			p = append(p, fmt.Sprintf("%s#%v", r["ts"], r["seq"]))
+		}
+		return strings.Join(p, " ")
+	}
+	want := "2026-10-01T10:00:00Z#1 2026-10-01T10:00:00Z#2 2026-10-01T10:00:01Z#1"
+	for i, b := range srv.bodies[:2] {
+		if got := positions(b); got != want {
+			t.Errorf("request %d carried %s, want %s", i, got, want)
+		}
 	}
 }
 

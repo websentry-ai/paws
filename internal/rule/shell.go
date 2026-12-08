@@ -189,7 +189,7 @@ func (sp *splitter) stmt(st *syntax.Stmt, depth int, funcs map[string][]*syntax.
 		sp.runs(st, bare, depth, funcs)
 		text := commandText(words, redirs)
 		c := command{words: bare, texts: []string{text}}
-		if len(bare) > 0 && len(bare) < len(words) {
+		if len(bare) > 0 && (len(bare) < len(words) || bare[0] != words[0]) { // nohup git push, =git push
 			c.texts = append(c.texts, commandText(bare, redirs))
 		}
 		if len(assigns) > 0 { // HUSKY=0 git commit: a trigger may name the variable

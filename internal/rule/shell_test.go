@@ -361,6 +361,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		t.Error("a rule about sudo itself still sees it")
 	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !caret.Matches("Bash", "=npm install posthog-js") {
+		t.Error("a ^ rule sees zsh's =npm as npm")
+	}
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
 	}

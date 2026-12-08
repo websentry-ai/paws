@@ -59,7 +59,7 @@ func DescribeCall(ev Event) string {
 	switch {
 	case ev.Tool == "Bash":
 		return RedactCommand(ev.Target)
-	case fileTool(ev.Tool):
+	case rule.FileTool(ev.Tool):
 		if rel := repoRelative(ev.Target, ev.Cwd); rel != "" {
 			return ev.Tool + " " + rel
 		}
@@ -123,7 +123,7 @@ func DescribeAction(ev Event) ToolAction {
 		a.Tool, a.Action = "Skill", "skill"
 	case ev.Tool == "Bash":
 		a.Action, a.Command = bashAction(ev.Target), RedactCommand(ev.Target)
-	case fileTool(ev.Tool):
+	case rule.FileTool(ev.Tool):
 		verb := "edit"
 		if ev.Tool == "Read" {
 			verb = "read"

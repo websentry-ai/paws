@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/websentry-ai/paws/internal/codex"
+	"github.com/websentry-ai/paws/internal/filelock"
 	"github.com/websentry-ai/paws/internal/gate"
 	"github.com/websentry-ai/paws/internal/harness"
 	"github.com/websentry-ai/paws/internal/hook"
@@ -232,9 +233,9 @@ func lockHookCalls(path string) (unlock func(), ok bool) {
 		return nil, false
 	}
 	for start := time.Now(); ; time.Sleep(2 * time.Millisecond) {
-		if ok, err := tryLockFile(f); err == nil && ok {
+		if ok, err := filelock.TryLock(f); err == nil && ok {
 			return func() {
-				unlockFile(f)
+				filelock.Unlock(f)
 				f.Close()
 			}, true
 		} else if err != nil || time.Since(start) > hookCallLockWait {

@@ -286,7 +286,7 @@ func pathCopies() []string {
 		if err != nil {
 			continue
 		}
-		if r := realPath(p); !containsString(out, r) {
+		if r := realPath(p); !slices.Contains(out, r) {
 			out = append(out, r)
 		}
 	}
@@ -301,15 +301,6 @@ func realPath(p string) string {
 		p = a
 	}
 	return p
-}
-
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // releaseServer is PAWS_RELEASE_SERVER, checked like a portal address: "" for GitHub.

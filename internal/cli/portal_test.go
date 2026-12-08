@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/filelock"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -1124,7 +1125,7 @@ func TestCredentialsLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := tryLockFile(holder); !ok || err != nil {
+	if ok, err := filelock.TryLock(holder); !ok || err != nil {
 		t.Fatalf("holder: %v %v", ok, err)
 	}
 	if _, err := withCredentials(credsSnapshot(), func() error { return nil }); err == nil || !strings.Contains(err.Error(), "another paws command is changing the login") {
@@ -1226,7 +1227,7 @@ func TestCredentialsLockSurvivesItsFileBeingDeleted(t *testing.T) {
 		t.Errorf("at most %d holders at once over %d runs; want 1 over 12", most.Load(), runs.Load())
 	}
 	removeCredentialsLock()
-	if _, err := os.Stat(filepath.Join(home, "credentials.json.lock")); openFilesRemovable && !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, "credentials.json.lock")); filelock.OpenFilesRemovable && !os.IsNotExist(err) {
 		t.Errorf("removeCredentialsLock left the file: %v", err)
 	}
 }
@@ -1248,7 +1249,7 @@ func TestLoginRecheckSameAccountIsNoSwitch(t *testing.T) {
 // The window the recheck closes: a command opened the lock's file, then the holder deleted it and let go. Its lock on
 // the old file succeeds, but the path names another file now, so it must not count as holding the lock.
 func TestCredentialsLockRecheckSeesADeletedFile(t *testing.T) {
-	if !openFilesRemovable {
+	if !filelock.OpenFilesRemovable {
 		t.Skip("an open file can't be deleted here (Windows), so the lock's file never goes while one waits on it")
 	}
 	home := portalEnv(t, http.NotFoundHandler())
@@ -1265,7 +1266,7 @@ func TestCredentialsLockRecheckSeesADeletedFile(t *testing.T) {
 	defer waiter.Close()
 	os.Remove(lock)
 	unlock()
-	if ok, err := tryLockFile(waiter); !ok || err != nil {
+	if ok, err := filelock.TryLock(waiter); !ok || err != nil {
 		t.Fatalf("lock on the old file: %v %v", ok, err)
 	}
 	if lockedPathStill(waiter, lock) {

@@ -361,20 +361,31 @@ func TestSyncResendsAFailedBatchWithTheSamePositions(t *testing.T) {
 	}
 }
 
-// Two hooks can append out of ts order. The upload goes in position order, so the cursor ends at the furthest record
-// and nothing is sent twice.
-func TestSyncSendsRecordsInPositionOrder(t *testing.T) {
+// Parallel hooks can log a second out of order. A record logged after a later one goes up with that one's ts, so
+// positions only grow in log order: nothing is sent twice, and a straggler appended after a sync still goes up.
+func TestSyncKeepsRecordsLoggedOutOfOrder(t *testing.T) {
 	home, srv := syncEnv(t)
+	log := filepath.Join(home, "audit.log")
 	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
-	appendLines(t, filepath.Join(home, "audit.log"),
-		rec("2026-10-01T10:00:01Z", "late"), rec("2026-10-01T10:00:00Z", "early"), rec("2026-10-01T10:00:00Z", "early2"))
+	appendLines(t, log, rec("2026-10-01T10:00:01Z", "late"), rec("2026-10-01T10:00:00Z", "early"))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	appendLines(t, log, rec("2026-10-01T10:00:00Z", "straggler"))
 	for range 2 {
 		if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 			t.Fatalf("sync: exit %d %q", code, out)
 		}
 	}
-	if sent := sentRecords(t, srv.bodies); fmt.Sprint(sent) != "[[early early2 late]]" {
-		t.Errorf("requests carried %v, want [[early early2 late]]", sent)
+	var got []string
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			got = append(got, fmt.Sprintf("%s@%s#%v", r["skill"], r["ts"], r["seq"]))
+		}
+	}
+	want := "[late@2026-10-01T10:00:01Z#1 early@2026-10-01T10:00:01Z#2 straggler@2026-10-01T10:00:01Z#3]"
+	if fmt.Sprint(got) != want {
+		t.Errorf("uploaded %v, want %s", got, want)
 	}
 }
 

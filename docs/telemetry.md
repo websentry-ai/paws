@@ -217,7 +217,7 @@ most 1,000 records and 1 MB. `unbound-paws sync --dry-run` prints the request bo
 | Field | Value |
 |---|---|
 | `kind` | `rule` |
-| `ts` | the record's timestamp |
+| `ts` | the record's timestamp. Parallel hooks can log a second out of order: a record logged after a later one goes up with that one's timestamp |
 | `seq` | its place among the uploaded kinds of record (rule, action, outcome) logged in that second, from 1. With `ts` it marks the record, so a request sent again after its answer was lost is stored once |
 | `event` | the rule's event (`pre-tool`, `pre-commit`, `pre-push`, `session-start`) |
 | `skill` | the skill the rule requires |

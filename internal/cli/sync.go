@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -337,6 +336,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
 	atTS := map[string]int{}
+	lastTS := ""
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -363,6 +363,13 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isRule && r.Verdict == "deny" {
 				deniedIn[key] = true
 			}
+			// A hook takes its ts before it appends, so parallel hooks can log a second out of order. A record logged
+			// after a later one goes up with that one's ts: positions then only grow in log order, and a record
+			// appended after a sync is never behind the cursor it saved.
+			if r.TS < lastTS {
+				r.TS = lastTS
+			}
+			lastTS = r.TS
 			atTS[r.TS]++
 			after := syncCursor{TS: r.TS, N: atTS[r.TS]}
 			if after.TS < cur.TS || after.TS == cur.TS && after.N <= cur.N {
@@ -383,9 +390,6 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 		}
 		f.Close()
 	}
-	// In position order: a hook that took its ts before another's can append after it. Each batch then ends at its
-	// furthest position, which the cursor saves and the portal keeps; a record after a batch is never below it.
-	sort.SliceStable(out, func(i, j int) bool { return out[i].after.TS < out[j].after.TS })
 	return out
 }
 

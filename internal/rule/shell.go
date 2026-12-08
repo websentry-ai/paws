@@ -292,6 +292,8 @@ func printfOutput(format string, args []string) string {
 				return printfTooLong(out.String(), format, all)
 			}
 			switch c := format[i]; {
+			case c == '\\' && strings.HasPrefix(format[i+1:], "c"): // zsh's printf stops at \c in the format too
+				return out.String()
 			case c == '\\':
 				r, n := printfEscape(format[i+1:], false)
 				out.WriteString(r)

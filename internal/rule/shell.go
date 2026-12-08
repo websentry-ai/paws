@@ -292,8 +292,9 @@ func printfOutput(format string, args []string) string {
 				return printfTooLong(out.String(), format, all)
 			}
 			switch c := format[i]; {
-			case c == '\\' && strings.HasPrefix(format[i+1:], "c"): // zsh's printf stops at \c in the format too
-				return out.String()
+			case c == '\\' && strings.HasPrefix(format[i+1:], "c"): // zsh stops printing here, bash prints \c: read both
+				out.WriteByte('\n')
+				i++
 			case c == '\\':
 				r, n := printfEscape(format[i+1:], false)
 				out.WriteString(r)
@@ -379,7 +380,7 @@ func printfOutput(format string, args []string) string {
 				if width > len(a) { // one space splits words as any padding does; %05d's zeros are part of the number
 					pad = " "
 					if zero && !left && strings.IndexByte("diuoxX", format[j]) >= 0 {
-						pad = strings.Repeat("0", min(width, maxScriptBytes)-len(a))
+						pad = strings.Repeat("0", max(min(width, maxScriptBytes)-len(a), 0))
 					}
 				}
 				if left {

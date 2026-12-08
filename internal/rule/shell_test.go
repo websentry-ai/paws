@@ -264,6 +264,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`printf '%b' 'git push\c' | sh`, false, true},
 		{`printf '%b' 'echo x\c git push' | sh`, false, false},
 		{`printf 'git%1spush\c' '' | sh`, false, true},
+		{`printf 'echo \c\ngit push\n' | bash`, false, true}, // bash prints the \c and goes on
+		{"printf '%070000d' " + strings.Repeat("z", 65537) + " | sh", false, false},
 		{"printf 'git push;" + strings.Repeat(" ", 1000) + "%s' " + strings.Repeat("'' ", 70) + "| sh", false, true}, // a command in a format that repeats past 64 KiB
 		{"printf '%sgit push' '" + strings.Repeat("x", 70000) + ";' | sh", false, true},
 		{`printf '%9223372036854775808s' x | sh`, false, false}, // a huge width doesn't panic

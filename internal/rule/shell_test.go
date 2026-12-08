@@ -241,6 +241,17 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`printf '%s\n' 'git commit -m x' | bash`, true, false},
 		{`printf 'git push\n'`, false, false},
 		{`printf -v x 'git push' | sh`, false, false},
+		{`printf 'git %s\n' push | sh`, false, true}, // printf's format is applied to its arguments
+		{`printf '%s %s\n' git push | sh`, false, true},
+		{`printf 'gi%sh\n' 't pus' | sh`, false, true},
+		{`printf '%.3s %s' gitx push | sh`, false, true},
+		{`printf '%b' 'git push\n' | sh`, false, true},
+		{`printf 'git\040push\n' | sh`, false, true},
+		{`printf 'git\x20push' | bash`, false, true},
+		{`printf 'echo %s\n' 'git push' | sh`, false, false},
+		{`arch -e A=1 -arch x86_64 git push`, false, true}, // arch's options in any order; -arm64e is an arch, not -e
+		{`arch -arm64e git push`, false, true},
+		{`arch -d FOO -x86_64 git commit -m x`, true, false},
 		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},

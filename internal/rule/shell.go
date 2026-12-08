@@ -4,6 +4,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -249,18 +250,14 @@ func printed(st *syntax.Stmt) (string, bool) {
 			args = args[1:]
 		}
 		return strings.Join(args, " "), true
-	case "printf": // its format, escapes read, then its arguments a line each (printf '%s\n' 'git push')
+	case "printf": // what printf prints: its format applied to the arguments (printf '%s\n' 'git push')
 		if len(args) > 0 && args[0] == "--" {
 			args = args[1:]
 		}
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") { // printf -v var assigns, prints nothing
 			return "", false
 		}
-		out := strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\\`, `\`).Replace(args[0])
-		for _, a := range args[1:] {
-			out += "\n" + a
-		}
-		return out, true
+		return printfOutput(args[0], args[1:]), true
 	case "cat": // with no file operands, cat prints its stdin
 		for _, a := range args {
 			if !strings.HasPrefix(a, "-") {
@@ -270,6 +267,124 @@ func printed(st *syntax.Stmt) (string, bool) {
 		return stdinText(st)
 	}
 	return "", false
+}
+
+// printfOutput is what printf prints for format and args: the format's escapes read and each % conversion filled
+// from the next argument, the format reused while arguments remain, as bash and zsh do. Widths are dropped, since
+// padding only adds spaces; a precision cuts a string, as printf does.
+func printfOutput(format string, args []string) string {
+	var out strings.Builder
+	for {
+		used := 0
+		next := func() string {
+			if len(args) == 0 {
+				return ""
+			}
+			a := args[0]
+			args, used = args[1:], used+1
+			return a
+		}
+		for i := 0; i < len(format); i++ {
+			switch c := format[i]; {
+			case c == '\\':
+				r, n := printfEscape(format[i+1:], false)
+				out.WriteString(r)
+				i += n
+			case c == '%' && i+1 < len(format) && format[i+1] == '%':
+				out.WriteByte('%')
+				i++
+			case c == '%':
+				j, prec := i+1, -1
+				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
+					j++
+				}
+				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
+					if format[j] == '*' {
+						next()
+					}
+					j++
+				}
+				if j < len(format) && format[j] == '.' {
+					j, prec = j+1, 0
+					for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
+						if format[j] == '*' {
+							prec, _ = strconv.Atoi(next())
+						} else {
+							prec = prec*10 + int(format[j]-'0')
+						}
+						j++
+					}
+				}
+				if j >= len(format) {
+					out.WriteString(format[i:])
+					i = j
+					break
+				}
+				a := next()
+				switch format[j] {
+				case 'b':
+					a = printfEscapes(a)
+				case 'c':
+					a = a[:min(len(a), 1)]
+				}
+				if prec >= 0 && prec < len(a) && strings.IndexByte("sbq", format[j]) >= 0 {
+					a = a[:prec]
+				}
+				out.WriteString(a)
+				i = j
+			default:
+				out.WriteByte(c)
+			}
+		}
+		if used == 0 || len(args) == 0 {
+			return out.String()
+		}
+	}
+}
+
+// printfEscapes reads every backslash escape in s, as %b does.
+func printfEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		r, n := printfEscape(s[i+1:], true)
+		b.WriteString(r)
+		i += n
+	}
+	return b.String()
+}
+
+// printfEscape reads one backslash escape from s, the text after the backslash: what it prints and how many bytes
+// of s it used. inB: %b's octal escapes are \0NNN, the format's \NNN.
+func printfEscape(s string, inB bool) (string, int) {
+	if s == "" {
+		return `\`, 0
+	}
+	if r, ok := map[byte]string{'n': "\n", 't': "\t", 'r': "\r", 'a': "\a", 'b': "\b", 'f': "\f", 'v': "\v",
+		'\\': `\`, '"': `"`, '\'': "'"}[s[0]]; ok {
+		return r, 1
+	}
+	digits, base, start, most := "01234567", 8, 0, 3
+	switch {
+	case s[0] == 'x':
+		digits, base, start, most = "0123456789abcdefABCDEF", 16, 1, 2
+	case s[0] == '0' && inB:
+		start = 1
+	case s[0] < '0' || s[0] > '7':
+		return `\` + s[:1], 1
+	}
+	end := start
+	for end < len(s) && end-start < most && strings.IndexByte(digits, s[end]) >= 0 {
+		end++
+	}
+	if end == start {
+		return `\` + s[:end], end
+	}
+	v, _ := strconv.ParseUint(s[start:end], base, 8)
+	return string([]byte{byte(v)}), end
 }
 
 // stdinText is the heredoc or here-string a command reads on stdin.
@@ -371,7 +486,7 @@ var wrappers = map[string]wrapper{
 	"time":    {"fo", []string{"--format", "--output"}}, // the time program; the time keyword parses as such
 	"xargs":   {"adEIJLnPRsS", []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}},
 	// macOS: caffeinate -i git push, arch -arm64 git push
-	"caffeinate": {"tw", nil}, "arch": {"ed", nil},
+	"caffeinate": {"tw", nil}, "arch": {}, // stripWrappers reads arch's options itself
 }
 
 var assignWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -386,16 +501,14 @@ func stripWrappers(w []string) []string {
 			return w
 		}
 		rest := w[1:]
-		if name == "arch" { // -arch takes the next word; arch's other flags are single letters
-			var flags []string
+		if name == "arch" { // arch's options: -arch NAME, -e VAR=VALUE, -d VAR, -NAME (-arm64, -x86_64, -arm64e), -32, -64, -c
 			for len(rest) > 0 && strings.HasPrefix(rest[0], "-") && rest[0] != "--" {
-				if rest[0] == "-arch" && len(rest) > 1 {
-					rest = rest[2:]
-					continue
+				n := 1
+				if (rest[0] == "-arch" || rest[0] == "-e" || rest[0] == "-d") && len(rest) > 1 {
+					n = 2
 				}
-				flags, rest = append(flags, rest[0]), rest[1:]
+				rest = rest[n:]
 			}
-			rest = append(flags, rest...)
 		}
 		w = skipFlags(rest, wr.short, wr.long...)
 		for len(w) > 0 && assignWord.MatchString(w[0]) {

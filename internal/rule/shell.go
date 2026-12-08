@@ -593,7 +593,8 @@ func parses(line string) bool {
 	return err == nil
 }
 
-var (
-	roughSplit = regexp.MustCompile(`&&|\|\||[;|\n]`)
-	psSplit    = regexp.MustCompile(`&&|\|\||[;|\n}]`) // not {: each block has its own text, and { git push } alone is a value
+// The bytes splitOutsideQuotes cuts a line at, besides && and ||.
+const (
+	roughSplit = ";|\n"
+	psSplit    = ";|\n}" // not {: each block has its own text, and { git push } alone is a value
 )

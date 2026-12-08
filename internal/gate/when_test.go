@@ -244,11 +244,20 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 		{filepath.Join(root, "apps", "web", "evil.ts"), true},
 		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), true}, // ".." leaves the folder the link led to
 		{filepath.Join(root, "apps", "web", "loop", "x.ts"), false},
+		{filepath.Join(root, "apps", "web", "nope") + string(filepath.Separator) + filepath.Join("..", "shared", "x.ts"), true}, // a folder not there yet, then ".."
 	} {
 		ev := Event{Kind: rule.KindTool, Tool: "Edit", Target: c.path, Cwd: root}
 		if got := Applies(r, ev); got != c.want {
 			t.Errorf("Edit %s: applies = %v, want %v", c.path, got, c.want)
 		}
+	}
+	// command_regex may name the path as the agent wrote it; file_glob reads where the file lands.
+	rx, err := rule.Parse([]byte("---\nname: shared-web\nevent: pre-tool\nmatcher:\n  tool: Edit\n  file_glob: 'packages/shared/**'\n  command_regex: 'apps.web.'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Applies(rx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
+		t.Error("command_regex apps.web. on the path as written, file_glob on the real path: want applies")
 	}
 	if Applies(r, Event{Kind: rule.KindTool, Tool: "Read", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
 		t.Error("a Read is not a tool the rule names")

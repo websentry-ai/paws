@@ -43,12 +43,12 @@ func matchesRealPath(r *rule.Rule, ev Event) bool {
 	}
 	hops := 0
 	real := realPath(p, &hops)
-	return real != filepath.Clean(p) && r.Matches(ev.Tool, real)
+	return real != filepath.Clean(p) && r.MatchesFileAt(ev.Tool, ev.Target, real)
 }
 
 // realPath is where the system takes p, part by part as open(2) does: a link is followed where it stands, also a
-// link to a file not there yet, and a ".." after it leaves the folder it led to. The parts from the first one that
-// doesn't exist (a file the call creates) are joined on as written. hops caps the links followed, against a loop.
+// link to a file not there yet, and a ".." after it leaves the folder it led to. A part that doesn't exist yet (a
+// folder or file the call creates) is taken as written. hops caps the links followed, against a loop.
 func realPath(p string, hops *int) string {
 	vol := filepath.VolumeName(p)
 	parts := strings.FieldsFunc(p[len(vol):], func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
@@ -63,10 +63,7 @@ func realPath(p string, hops *int) string {
 		}
 		next := filepath.Join(cur, part)
 		st, err := os.Lstat(next)
-		if err != nil {
-			return filepath.Join(append([]string{cur}, parts[i:]...)...)
-		}
-		if st.Mode()&os.ModeSymlink == 0 {
+		if err != nil || st.Mode()&os.ModeSymlink == 0 { // a folder the call creates may hold a ".." on to a link
 			cur = next
 			continue
 		}

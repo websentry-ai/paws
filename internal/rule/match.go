@@ -726,6 +726,17 @@ func (r *Rule) MatchesAnyFile(tool string) bool {
 	return r.fileRe != nil && fileTools[tool] && matchTool(r.Matcher.Tool, tool) && r.Event != "pre-commit" && r.Event != "pre-push"
 }
 
+// MatchesFileAt is Matches for a file call whose path, target, leads to real through symlinks: file_glob reads the
+// file the call writes, real, and command_regex either path.
+func (r *Rule) MatchesFileAt(tool, target, real string) bool {
+	if r.re == nil || r.re.MatchString(real) {
+		return r.Matches(tool, real)
+	}
+	c := *r
+	c.re = nil
+	return r.re.MatchString(target) && c.Matches(tool, real)
+}
+
 func (r *Rule) Matches(tool, target string) bool {
 	if !matchTool(r.Matcher.Tool, tool) {
 		return false

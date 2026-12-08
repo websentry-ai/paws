@@ -107,10 +107,13 @@ func EventName(e string) string {
 // SettingsEntry is the hooks-array element `paws init` writes; Claude Code timeouts are seconds, matcher is tool-events-only.
 func SettingsEntry(event, command string) map[string]any {
 	inner := []any{map[string]any{"type": "command", "command": command, "timeout": harness.HookTimeout}}
-	if event == "UserPromptSubmit" || event == "PostToolUse" || event == "Stop" {
+	if event == "UserPromptSubmit" || event == "PostToolUse" {
 		// Telemetry and the portal round: nothing waits on the answer, so the agent never pays for it.
 		inner[0].(map[string]any)["async"] = true
 	}
+	// Stop stays synchronous: `claude -p` starts an async Stop hook only after the sync ones finish, then exits and
+	// kills it within milliseconds, so the turn was never graded (Claude Code 2.1.337 and 2.1.339). It is quick, as the
+	// portal round runs detached.
 	if event == "PreToolUse" || event == "PostToolUse" {
 		return map[string]any{"matcher": "*", "hooks": inner}
 	}

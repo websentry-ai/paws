@@ -15,7 +15,8 @@ import (
 
 // Applies reports whether r matches ev and every `when:` condition holds.
 func Applies(r *rule.Rule, ev Event) bool {
-	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !MatchesCall(r, ev.Tool, ev.Target, ev.Cwd) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) {
+	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) &&
+		!matchesRealPath(r, ev) {
 		return false
 	}
 	for _, c := range r.When {
@@ -26,16 +27,9 @@ func Applies(r *rule.Rule, ev Event) bool {
 	return true
 }
 
-// MatchesCall reports whether r's matcher matches a call: as Matches reads it, or through the symlinks in a file call's
-// path (see matchesRealPath). cwd is the session's, for a relative path. The gate and the outcome grader both use it,
-// so a retry of a call denied through a link is graded as the retry.
-func MatchesCall(r *rule.Rule, tool, target, cwd string) bool {
-	return r.Matches(tool, target) || matchesRealPath(r, Event{Tool: tool, Target: target, Cwd: cwd})
-}
-
-// matchesRealPath reports whether a file rule matches the file a call's path leads to through symlinks: an edit of
-// apps/web/shared/x.ts, where shared links to packages/shared, is an edit of packages/shared/x.ts. A path whose
-// folders hold no link is the path itself, which Matches already read.
+// matchesRealPath reports whether a file rule matches the file a call's path leads to, with its links and ".." resolved
+// as the system resolves them: an edit of apps/web/shared/x.ts, where shared links to packages/shared, is an edit of
+// packages/shared/x.ts.
 func matchesRealPath(r *rule.Rule, ev Event) bool {
 	if r.Matcher.FileGlob == "" || !rule.FileTool(ev.Tool) || !rule.MatchToolSpec(r.Matcher.Tool, ev.Tool) || ev.Target == "" {
 		return false
@@ -48,8 +42,7 @@ func matchesRealPath(r *rule.Rule, ev Event) bool {
 		p = ev.Cwd + string(filepath.Separator) + p // not Join: it would drop a ".." before the links are followed
 	}
 	hops := 0
-	real := realPath(p, &hops)
-	return real != filepath.Clean(p) && r.MatchesFileAt(ev.Tool, ev.Target, real)
+	return r.MatchesFileAt(ev.Tool, ev.Target, realPath(p, &hops))
 }
 
 // realPath is where the system takes p, part by part as open(2) does: a link is followed where it stands, also a

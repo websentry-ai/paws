@@ -241,6 +241,7 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 		{filepath.Join("apps", "web", "shared", "x.ts"), true},              // relative to the session's folder
 		{filepath.Join(root, "packages", "shared", "x.ts"), true},
 		{filepath.Join(root, "apps", "web", "x.ts"), false},
+		{filepath.Join(root, "apps") + string(filepath.Separator) + filepath.Join("..", "packages", "shared", "x.ts"), true}, // ".." and no link
 		{filepath.Join(root, "apps", "web", "evil.ts"), true},
 		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), true}, // ".." leaves the folder the link led to
 		{filepath.Join(root, "apps", "web", "loop", "x.ts"), false},

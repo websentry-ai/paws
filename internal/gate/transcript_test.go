@@ -276,6 +276,7 @@ func TestPluginSkillLoadCounts(t *testing.T) {
 		{"mp:tdd", "tdd", true},
 		{"tdd", "tdd", true},
 		{"mp:tdd", "mp:tdd", true},
+		{"other:tdd", "tdd", true}, // any installed plugin's tdd, as any tdd in a skill folder counts
 		{"other:tdd", "mp:tdd", false}, // a rule naming the plugin needs that plugin's skill
 		{"tdd", "mp:tdd", false},
 		{"mp:xtdd", "tdd", false},

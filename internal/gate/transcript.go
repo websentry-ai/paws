@@ -193,7 +193,9 @@ var skillToolName = []byte(`"name":"Skill"`)
 
 // skillNamed reports whether a Skill tool load of name loads skill: the same name, or a plugin's skill of that name.
 // Claude Code names a skill that comes with a plugin <plugin>:<skill> (mp:tdd), in the call and in its result, while
-// a rule names the skill as its SKILL.md does (tdd). A rule that names the plugin too (mp:tdd) needs that name.
+// a rule names the skill as its SKILL.md does (tdd). So a rule naming tdd accepts the tdd skill of any plugin the user
+// installed, as it accepts any tdd skill in the user's or the repo's skill folders. A rule that names the plugin too
+// (mp:tdd) needs that plugin's skill.
 func skillNamed(name, skill string) bool {
 	if name == skill {
 		return true

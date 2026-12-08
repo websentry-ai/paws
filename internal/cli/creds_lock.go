@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/websentry-ai/paws/internal/filelock"
 )
 
 // Login, logout, sync's handover retry and a revoked token's cleanup each read credentials.json, wait on the network
@@ -37,7 +39,7 @@ func lockCredentials() (unlock func(), err error) {
 		if err != nil {
 			return nil, err
 		}
-		ok, err := tryLockFile(f)
+		ok, err := filelock.TryLock(f)
 		if err != nil {
 			f.Close()
 			return nil, err
@@ -45,11 +47,11 @@ func lockCredentials() (unlock func(), err error) {
 		if ok {
 			if lockedPathStill(f, lock) {
 				return func() {
-					unlockFile(f)
+					filelock.Unlock(f)
 					f.Close()
 				}, nil
 			}
-			unlockFile(f) // the file was deleted while we waited: lock the one the path names now
+			filelock.Unlock(f) // the file was deleted while we waited: lock the one the path names now
 			f.Close()
 			continue
 		}
@@ -74,7 +76,7 @@ func lockedPathStill(f *os.File, path string) bool {
 // removeCredentialsLock deletes the lock's file (uninstall), holding the lock while it does. Where an open file can't
 // be deleted (Windows), the empty file stays.
 func removeCredentialsLock() {
-	if !openFilesRemovable {
+	if !filelock.OpenFilesRemovable {
 		return
 	}
 	unlock, err := lockCredentials()

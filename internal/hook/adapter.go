@@ -35,40 +35,28 @@ func ToEvent(in *Input) gate.Event {
 	switch in.HookEventName {
 	case "PreToolUse":
 		ev.Kind = rule.KindTool
-		ev.SkillLoad, ev.SkillWhole = skillLoad(in, ev.Target)
-		ev.SkillLoads = skillLoads(in, ev.Target)
+		ev.SkillLoads, ev.SkillWhole = skillLoads(in, ev.Target)
 	case "PostToolUse":
-		ev.SkillLoad, ev.SkillWhole = skillLoad(in, ev.Target)
-		ev.SkillLoads = skillLoads(in, ev.Target)
+		ev.SkillLoads, ev.SkillWhole = skillLoads(in, ev.Target)
 	case "SessionStart":
 		ev.Kind = rule.KindSession
+	}
+	if len(ev.SkillLoads) > 0 {
+		ev.SkillLoad = ev.SkillLoads[0]
 	}
 	return ev
 }
 
-// skillLoad names the skill a call loads: the Skill tool's skill, or the one whose SKILL.md it reads.
-func skillLoad(in *Input, target string) (skill string, whole bool) {
-	if in.ToolName == "Skill" {
-		s, _ := in.ToolInput["skill"].(string)
-		return s, s != ""
-	}
-	skills, whole := gate.SkillLoadOf(in.ToolName, target, in.ToolInput, in.CWD)
-	if len(skills) == 0 {
-		return "", false
-	}
-	return skills[0], whole
-}
-
-// skillLoads is every skill a call loads (see skillLoad).
-func skillLoads(in *Input, target string) []string {
+// skillLoads names every skill a call loads, the Skill tool's skill or each one whose SKILL.md it reads, and whether
+// the call alone loads them whole.
+func skillLoads(in *Input, target string) (skills []string, whole bool) {
 	if in.ToolName == "Skill" {
 		if s, _ := in.ToolInput["skill"].(string); s != "" {
-			return []string{s}
+			return []string{s}, true
 		}
-		return nil
+		return nil, false
 	}
-	skills, _ := gate.SkillLoadOf(in.ToolName, target, in.ToolInput, in.CWD)
-	return skills
+	return gate.SkillLoadOf(in.ToolName, target, in.ToolInput, in.CWD)
 }
 
 // agentIDRe is what Claude Code's agent ids look like; anything else (a "/" or "..") could name a file

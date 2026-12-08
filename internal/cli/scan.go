@@ -142,19 +142,15 @@ func (s skipSynced) take(c history.Call) bool {
 		// A record from before target_hash: compare the closest fields it has.
 		case c.Tool == "Bash" && r.command != want.Command:
 			continue
-		case fileTool(c.Tool) && (r.file == "" || c.Target != r.file && !strings.HasSuffix(c.Target, "/"+r.file)):
+		case rule.FileTool(c.Tool) && (r.file == "" || c.Target != r.file && !strings.HasSuffix(c.Target, "/"+r.file)):
 			continue // a record without a path (a file outside the repo) can't be told apart from another; it matches none
-		case !fileTool(c.Tool) && c.Tool != "Bash" && r.action != want.Action:
+		case !rule.FileTool(c.Tool) && c.Tool != "Bash" && r.action != want.Action:
 			continue
 		}
 		r.used = true
 		return true
 	}
 	return false
-}
-
-func fileTool(tool string) bool {
-	return tool == "Read" || tool == "Write" || tool == "Edit" || tool == "NotebookEdit"
 }
 
 // loggedCalls are the audit log's action records after the cursor `from` (the ones this login's syncs uploaded, counted

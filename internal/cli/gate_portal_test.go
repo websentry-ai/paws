@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/websentry-ai/paws/internal/filelock"
 )
 
 // runGate feeds one hook event to `paws gate` and returns what it printed.
@@ -408,7 +410,7 @@ func TestSyncRoundLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := tryLockFile(f); !ok || err != nil {
+	if ok, err := filelock.TryLock(f); !ok || err != nil {
 		t.Fatalf("couldn't lock: %v %v", ok, err)
 	}
 	syncRound(t.TempDir(), 0)

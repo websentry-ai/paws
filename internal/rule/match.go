@@ -716,6 +716,9 @@ func unquoted(line string) string {
 // fileTools carry a file path target (file_path, notebook_path), the only tools a file_glob can match.
 var fileTools = map[string]bool{"Read": true, "Write": true, "Edit": true, "NotebookEdit": true}
 
+// FileTool reports whether tool carries a file path target: Read, Write, Edit or NotebookEdit.
+func FileTool(tool string) bool { return fileTools[tool] }
+
 // Matches reports whether this rule applies to a call by tool, against target (the extracted command or prompt).
 // MatchesAnyFile reports whether r is a file rule for tool: it matches a call to some file of that tool whose name
 // paws can't tell, so the call is gated, not let through.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/filelock"
 	"github.com/websentry-ai/paws/internal/rule"
 )
 
@@ -155,12 +156,12 @@ func rotateLock(path string) (unlock func(), ok bool) {
 	if err != nil {
 		return nil, false
 	}
-	if !tryLockFile(f) {
+	if locked, err := filelock.TryLock(f); err != nil || !locked {
 		f.Close()
 		return nil, false
 	}
 	return func() {
-		unlockFile(f)
+		filelock.Unlock(f)
 		f.Close()
 	}, true
 }

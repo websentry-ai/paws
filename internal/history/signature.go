@@ -24,7 +24,7 @@ func (c *Catalog) Signature(tool, target string) string {
 	switch {
 	case tool == "Bash":
 		return "bash " + bashSignature(target)
-	case fileTools[tool]:
+	case rule.FileTool(tool):
 		verb := "edit"
 		if tool == "Read" {
 			verb = "read"
@@ -107,9 +107,8 @@ func MCPPatterns(spec string) []string {
 }
 
 var (
-	fileTools = map[string]bool{"Read": true, "Write": true, "Edit": true, "NotebookEdit": true}
-	wordRe    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
-	vendorRe  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	wordRe   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	vendorRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	// sqlVerb finds a destructive SQL statement anywhere in a command, as the gate's action keys do.
 	sqlVerb   = regexp.MustCompile(`(?i:\b(delete)\s+from\b|\b(drop)\s+(?:table|database|schema|index|view)\b|\b(truncate)\s+table\b|\b(update)\s+\S+\s+set\b)`)
 	chainSep  = regexp.MustCompile(`&&|\|\||[;|&\n]`)

@@ -114,7 +114,7 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 	calls := skillCalls(lines, path, skill)
 	// Only a line with the skill's result record or one of its calls' ids (a blob answering it) can match.
 	name, _ := json.Marshal(skill)
-	needles := [][]byte{append([]byte(`"commandName":`), name...)}
+	needles := [][]byte{append([]byte(`"commandName":`), name...), pluginNeedle(skill)}
 	for id := range calls {
 		needles = append(needles, []byte(id))
 	}
@@ -137,7 +137,7 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			return false
 		}
 		var sr skillResult
-		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && sr.CommandName == skill
+		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && skillNamed(sr.CommandName, skill)
 	})
 	if loaded {
 		return true
@@ -191,19 +191,38 @@ func succeededReads(lines [][]byte, path string, reads map[string]FileRead) []Fi
 
 var skillToolName = []byte(`"name":"Skill"`)
 
+// skillNamed reports whether a Skill tool load of name loads skill: the same name, or a plugin's skill of that name.
+// Claude Code names a skill that comes with a plugin <plugin>:<skill> (mp:tdd), in the call and in its result, while
+// a rule names the skill as its SKILL.md does (tdd). A rule that names the plugin too (mp:tdd) needs that name.
+func skillNamed(name, skill string) bool {
+	if name == skill {
+		return true
+	}
+	i := strings.LastIndexByte(name, ':')
+	return i > 0 && !strings.Contains(skill, ":") && name[i+1:] == skill
+}
+
+// pluginNeedle is the end of a plugin's load of skill as the log writes it, `:tdd"` in "mp:tdd": a line without it or
+// the plain name holds no load of skill.
+func pluginNeedle(skill string) []byte {
+	name, _ := json.Marshal(skill)
+	return append([]byte(":"), name[1:]...)
+}
+
 // skillCalls returns the ids of the log's own Skill tool_use blocks that invoke skill.
 func skillCalls(lines [][]byte, path, skill string) map[string]bool {
 	calls := map[string]bool{}
 	name, _ := json.Marshal(skill)
 	input := append([]byte(`"skill":`), name...) // skips the huge tool-definition lines cheaply
+	plugin := pluginNeedle(skill)
 	for _, l := range lines {
 		var e transcriptEntry
-		if !bytes.Contains(l, input) || !bytes.Contains(l, skillToolName) || json.Unmarshal(l, &e) != nil || foreign(e, path) || (e.Type != "assistant" && e.Type != requestBlob) {
+		if !bytes.Contains(l, input) && !bytes.Contains(l, plugin) || !bytes.Contains(l, skillToolName) || json.Unmarshal(l, &e) != nil || foreign(e, path) || (e.Type != "assistant" && e.Type != requestBlob) {
 			continue
 		}
 		e.raw = l
 		for _, b := range e.blocks() {
-			if b.Type == "tool_use" && b.Name == "Skill" && b.Input.Skill == skill {
+			if b.Type == "tool_use" && b.Name == "Skill" && skillNamed(b.Input.Skill, skill) {
 				calls[b.ID] = true
 			}
 		}

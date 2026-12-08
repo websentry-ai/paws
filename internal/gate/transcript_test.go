@@ -258,3 +258,32 @@ func TestSkillLoadedInSubagentLog(t *testing.T) {
 		t.Error("sidechain records in the main log must still not count")
 	}
 }
+
+// Claude Code names a plugin's skill <plugin>:<skill> in the Skill call and its result (seen in 2.1.339 with
+// --plugin-dir): that load is the skill a rule names by its SKILL.md name.
+func TestPluginSkillLoadCounts(t *testing.T) {
+	load := func(name string) []string {
+		return []string{
+			`{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"` + name + `"}}]}}`,
+			`{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: ` + name + `"}]},"toolUseResult":{"success":true,"commandName":"` + name + `"}}`,
+			lnAssistant,
+		}
+	}
+	cases := []struct {
+		loaded, rule string
+		want         bool
+	}{
+		{"mp:tdd", "tdd", true},
+		{"tdd", "tdd", true},
+		{"mp:tdd", "mp:tdd", true},
+		{"other:tdd", "mp:tdd", false}, // a rule naming the plugin needs that plugin's skill
+		{"tdd", "mp:tdd", false},
+		{"mp:xtdd", "tdd", false},
+		{"mp:tdd-extra", "tdd", false},
+	}
+	for _, c := range cases {
+		if got := skillLoaded(write(t, load(c.loaded)...), c.rule, DefaultSkillWindow, ""); got != c.want {
+			t.Errorf("load %q, rule skill %q: loaded = %v, want %v", c.loaded, c.rule, got, c.want)
+		}
+	}
+}

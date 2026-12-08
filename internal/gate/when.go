@@ -96,7 +96,7 @@ func conditionHolds(c rule.Condition, ev Event) bool {
 			return false
 		}
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(ev.Cwd, path)
+			path = ev.Cwd + string(filepath.Separator) + path // not Join: Stat takes a ".." after a link as the system does
 		}
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)

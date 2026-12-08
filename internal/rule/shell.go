@@ -288,8 +288,8 @@ func printfOutput(format string, args []string) string {
 			return a
 		}
 		for i := 0; i < len(format); i++ {
-			if out.Len() > maxScriptBytes { // too long to parse as a script: read each argument as a line instead
-				return strings.Join(all, "\n")
+			if out.Len() > maxScriptBytes {
+				return printfTooLong(out.String(), format, all)
 			}
 			switch c := format[i]; {
 			case c == '\\':
@@ -348,12 +348,26 @@ func printfOutput(format string, args []string) string {
 				stop := false
 				switch format[j] {
 				case 'b':
-					a, stop = printfEscapes(a)
+					a, stop = printfEscapes(a, true)
 				case 'c':
 					a = a[:min(len(a), 1)]
 				case 'q':
 					if q, err := syntax.Quote(a, syntax.LangBash); err == nil {
 						a = q
+					}
+				case 'd', 'i', 'u', 'o', 'x', 'X': // printf 'chmod %o' 511 prints 777
+					if n, err := strconv.ParseInt(strings.TrimSpace(a), 0, 64); err == nil || a == "" {
+						base := 10
+						switch format[j] {
+						case 'o':
+							base = 8
+						case 'x', 'X':
+							base = 16
+						}
+						a = strconv.FormatInt(n, base)
+						if format[j] == 'X' {
+							a = strings.ToUpper(a)
+						}
 					}
 				}
 				if prec >= 0 && prec < len(a) && strings.IndexByte("sb", format[j]) >= 0 {
@@ -377,24 +391,53 @@ func printfOutput(format string, args []string) string {
 				out.WriteByte(c)
 			}
 		}
+		if out.Len() > maxScriptBytes {
+			return printfTooLong(out.String(), format, all)
+		}
 		if used == 0 || len(args) == 0 || positional {
 			return out.String()
 		}
 	}
 }
 
-// printfEscapes reads every backslash escape in s, as %b does; stop: s had \c, which ends printf's output.
-func printfEscapes(s string) (_ string, stop bool) {
+// printfTooLong is what is read of printf output too long to parse as a nested script: its start, cut at a line,
+// then the format split at its conversions and each argument (its two ends if long), a line each, so a command
+// in any of them is still seen.
+func printfTooLong(out, format string, args []string) string {
+	f, _ := printfEscapes(format, false)
+	parts := []string{printfConversion.ReplaceAllString(f, "\n")}
+	for _, a := range args {
+		if len(a) > 4<<10 {
+			a = a[:2<<10] + "\n" + a[len(a)-2<<10:]
+		}
+		parts = append(parts, a)
+	}
+	rest := "\n" + strings.Join(parts, "\n")
+	keep := max(maxScriptBytes-len(rest), 0)
+	if keep < len(out) {
+		out = out[:keep]
+		if nl := strings.LastIndexByte(out, '\n'); nl >= 0 {
+			out = out[:nl]
+		}
+	}
+	return out + rest
+}
+
+var printfConversion = regexp.MustCompile(`%([1-9][0-9]*\$)?[-+ #0]*[0-9*]*(\.[0-9*]*)?[hjlLtz]*[a-zA-Z]`)
+
+// printfEscapes reads every backslash escape in s, as %b (inB) or a format does; stop: %b's \c, which ends
+// printf's output.
+func printfEscapes(s string, inB bool) (_ string, stop bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] != '\\' {
 			b.WriteByte(s[i])
 			continue
 		}
-		if strings.HasPrefix(s[i+1:], "c") {
+		if inB && strings.HasPrefix(s[i+1:], "c") {
 			return b.String(), true
 		}
-		r, n := printfEscape(s[i+1:], true)
+		r, n := printfEscape(s[i+1:], inB)
 		b.WriteString(r)
 		i += n
 	}

@@ -263,6 +263,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`printf 'git %ls\n' push | sh`, false, true},
 		{`printf '%b' 'git push\c' | sh`, false, true},
 		{`printf '%b' 'echo x\c git push' | sh`, false, false},
+		{"printf 'git push;" + strings.Repeat(" ", 1000) + "%s' " + strings.Repeat("'' ", 70) + "| sh", false, true}, // a command in a format that repeats past 64 KiB
+		{"printf '%sgit push' '" + strings.Repeat("x", 70000) + ";' | sh", false, true},
 		{`printf '%9223372036854775808s' x | sh`, false, false}, // a huge width doesn't panic
 		{`printf '%-9223372036854775808s' x | sh`, false, false},
 		{`printf 'git%*spush' -9223372036854775808 '' | sh`, false, true},
@@ -378,6 +380,12 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !sudo.Matches("Bash", `sudo npm install x`) {
 		t.Error("a rule about sudo itself still sees it")
+	}
+	chmod := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+777\naction:\n  type: require-skill\n  skill: s\n---\n")
+	for _, line := range []string{`printf 'chmod %o /x\n' 511 | sh`, `printf 'chmod %d /x\n' 0x309 | sh`} {
+		if !chmod.Matches("Bash", line) {
+			t.Errorf("printf's numeric conversion: %q prints chmod 777", line)
+		}
 	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {

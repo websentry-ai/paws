@@ -425,3 +425,33 @@ func TestFailedAddKeepsMirrorCopiesFromBefore(t *testing.T) {
 		t.Error("the add's own new copy is taken back")
 	}
 }
+
+// A skill the user has a folder of their own by that name clashes: paws installs neither it nor the bindings that
+// need it, and the pack still installs, empty.
+func TestAddLeavesOutClashingSkillAndItsBindings(t *testing.T) {
+	c := fetchedCatalog(t)
+	tg := ProjectTarget(t.TempDir())
+	tg.Taken = func(skill string) []string {
+		if skill == "aws-s3" {
+			return []string{"/own/aws-s3"}
+		}
+		return nil
+	}
+	res := add(t, c, "aws", nil, tg)
+	if len(res.Clashes) != 1 || res.Clashes[0].Skill != "aws-s3" || len(res.Clashes[0].Bindings) != 1 || len(res.Installed) != 0 || len(res.Bindings) != 0 {
+		t.Fatalf("the clash should leave out the skill and its binding, got %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(tg.SkillsDir, "aws-s3")); err == nil {
+		t.Error("the clashing skill was installed")
+	}
+	if _, err := os.Stat(filepath.Join(tg.PacksDir, "aws", "aws", "s3.md")); err == nil {
+		t.Error("the binding that needs the clashing skill was installed")
+	}
+	if _, err := os.Stat(filepath.Join(tg.PacksDir, "aws")); err != nil {
+		t.Errorf("the pack folder should exist, empty: %v", err)
+	}
+	st, _ := LoadState(tg.StateFile)
+	if p := st.Packs["aws"]; p == nil || len(p.Bindings) != 0 || len(p.Skills) != 0 {
+		t.Errorf("state should record an empty pack, got %+v", p)
+	}
+}

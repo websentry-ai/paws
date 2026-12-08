@@ -214,68 +214,18 @@ func Add(c *catalog.Catalog, name string, bindings []string, picks map[string]st
 		return nil, err
 	}
 	res := &Result{Pack: name, Bindings: bindings}
-	fresh := map[string]bool{} // skills this call created where nothing was before
-	var mirrored [][2]string   // copies this call created in another harness's folder where nothing was before
+	var made created
 	ok := false
 	defer func() {
 		if !ok { // a later step failed: take back the copies this call created, and only those
-			for s := range fresh {
-				removeSkill(t.SkillsDir, s)
-			}
-			for _, m := range mirrored {
-				removeSkill(m[0], m[1])
-			}
+			made.undo(t.SkillsDir)
 		}
 	}()
 
 	// Skills first: a binding must never be live before the skill it requires can load.
-	done := map[string]bool{}
-	clash := map[string]int{} // skill -> index in res.Clashes
-	var need []string         // every skill the bindings require, kept ones too: Remove takes paws's copies of each
-	for _, rel := range bindings {
-		b := c.Bindings[rel]
-		if b.Action.Type != "require-skill" {
-			continue
-		}
-		if i, ok := clash[b.Action.Skill]; ok {
-			res.Clashes[i].Bindings = append(res.Clashes[i].Bindings, rel)
-			continue
-		}
-		if done[b.Action.Skill] {
-			continue
-		}
-		if own := t.taken(b.Action.Skill); len(own) > 0 {
-			clash[b.Action.Skill] = len(res.Clashes)
-			res.Clashes = append(res.Clashes, Clash{Skill: b.Action.Skill, Dirs: own, Bindings: []string{rel}})
-			continue
-		}
-		done[b.Action.Skill] = true
-		existed := exists(filepath.Join(t.SkillsDir, b.Action.Skill))
-		installed, err := installBindingSkill(c, b, t.SkillsDir)
-		if err != nil {
-			return nil, fmt.Errorf("skill %s: %w", b.Action.Skill, err)
-		}
-		if installed {
-			if !existed {
-				fresh[b.Action.Skill] = true
-			}
-			for _, m := range t.Mirrors {
-				was := exists(filepath.Join(m, b.Action.Skill))
-				copied, err := MirrorSkill(t.SkillsDir, m, b.Action.Skill)
-				if err != nil {
-					return nil, fmt.Errorf("skill %s: copy to %s: %w", b.Action.Skill, m, err)
-				}
-				if !was {
-					mirrored = append(mirrored, [2]string{m, b.Action.Skill})
-				} else if !copied {
-					res.Kept = append(res.Kept, filepath.Join(m, b.Action.Skill))
-				}
-			}
-			res.Installed = append(res.Installed, b.Action.Skill)
-		} else {
-			res.Kept = append(res.Kept, KeptCopies(append([]string{t.SkillsDir}, t.Mirrors...), b.Action.Skill)...)
-		}
-		need = append(need, b.Action.Skill)
+	done, need, err := installSkills(c, bindings, t, res, &made)
+	if err != nil {
+		return nil, err
 	}
 	if len(res.Clashes) > 0 {
 		var live []string // the bindings whose skill paws could put in place
@@ -287,35 +237,7 @@ func Add(c *catalog.Catalog, name string, bindings []string, picks map[string]st
 		bindings = live
 		res.Bindings = live
 	}
-
-	dest := InstallDir(t, name)
-	stage := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
-	os.RemoveAll(stage)
-	defer os.RemoveAll(stage)
-	if err := os.MkdirAll(stage, 0o755); err != nil { // every binding may have clashed: an empty pack is still a pack
-		return nil, err
-	}
-	for _, rel := range bindings {
-		b := c.Bindings[rel]
-		files := []string{rel}
-		dir := path.Dir(rel)
-		if b.Action.Digest != "" {
-			files = append(files, path.Join(dir, filepath.ToSlash(b.Action.Digest)))
-		}
-		for _, f := range files {
-			dest := filepath.Join(stage, filepath.FromSlash(f))
-			if err := copyFile(c.FS, catalog.BindingPath(f), dest); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err := os.RemoveAll(dest); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(stage, dest); err != nil {
+	if err := writeBindings(c, bindings, InstallDir(t, name)); err != nil {
 		return nil, err
 	}
 
@@ -340,6 +262,116 @@ func Add(c *catalog.Catalog, name string, bindings []string, picks map[string]st
 		}
 	}
 	return res, nil
+}
+
+// created is what one Add call put where nothing was before: a failed Add takes back these copies, and only these.
+type created struct {
+	skills   []string    // in the target's SkillsDir
+	mirrored [][2]string // {mirror folder, skill}: copies in another harness's folder
+}
+
+func (m *created) undo(skillsDir string) {
+	for _, s := range m.skills {
+		removeSkill(skillsDir, s)
+	}
+	for _, mm := range m.mirrored {
+		removeSkill(mm[0], mm[1])
+	}
+}
+
+// installSkills puts in place the skill each require-skill binding needs, in t.SkillsDir and its mirrors, and records
+// in res what it installed, kept and left out. A skill the user has a copy of their own of clashes: neither it nor
+// the bindings that need it are installed. done is the skills in place; need is every skill the bindings require,
+// kept ones too (Remove takes paws's copies of each). Copies made where nothing was before go in made.
+func installSkills(c *catalog.Catalog, bindings []string, t Target, res *Result, made *created) (done map[string]bool, need []string, err error) {
+	done = map[string]bool{}
+	clash := map[string]int{} // skill -> index in res.Clashes
+	for _, rel := range bindings {
+		b := c.Bindings[rel]
+		if b.Action.Type != "require-skill" {
+			continue
+		}
+		if i, ok := clash[b.Action.Skill]; ok {
+			res.Clashes[i].Bindings = append(res.Clashes[i].Bindings, rel)
+			continue
+		}
+		if done[b.Action.Skill] {
+			continue
+		}
+		if own := t.taken(b.Action.Skill); len(own) > 0 {
+			clash[b.Action.Skill] = len(res.Clashes)
+			res.Clashes = append(res.Clashes, Clash{Skill: b.Action.Skill, Dirs: own, Bindings: []string{rel}})
+			continue
+		}
+		done[b.Action.Skill] = true
+		existed := exists(filepath.Join(t.SkillsDir, b.Action.Skill))
+		installed, err := installBindingSkill(c, b, t.SkillsDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("skill %s: %w", b.Action.Skill, err)
+		}
+		if installed {
+			if !existed {
+				made.skills = append(made.skills, b.Action.Skill)
+			}
+			if err := mirrorSkill(t, b.Action.Skill, res, made); err != nil {
+				return nil, nil, err
+			}
+			res.Installed = append(res.Installed, b.Action.Skill)
+		} else {
+			res.Kept = append(res.Kept, KeptCopies(append([]string{t.SkillsDir}, t.Mirrors...), b.Action.Skill)...)
+		}
+		need = append(need, b.Action.Skill)
+	}
+	return done, need, nil
+}
+
+// mirrorSkill copies skill, just installed in t.SkillsDir, into each of t.Mirrors. A mirror copy the user edited is
+// kept as it is, and listed in res.Kept.
+func mirrorSkill(t Target, skill string, res *Result, made *created) error {
+	for _, m := range t.Mirrors {
+		was := exists(filepath.Join(m, skill))
+		copied, err := MirrorSkill(t.SkillsDir, m, skill)
+		if err != nil {
+			return fmt.Errorf("skill %s: copy to %s: %w", skill, m, err)
+		}
+		if !was {
+			made.mirrored = append(made.mirrored, [2]string{m, skill})
+		} else if !copied {
+			res.Kept = append(res.Kept, filepath.Join(m, skill))
+		}
+	}
+	return nil
+}
+
+// writeBindings replaces the pack folder dest with bindings (and their digest files), copied from the catalog. They
+// are staged next to dest and renamed into place, so a failed copy leaves the old pack as it was.
+func writeBindings(c *catalog.Catalog, bindings []string, dest string) error {
+	stage := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
+	os.RemoveAll(stage)
+	defer os.RemoveAll(stage)
+	if err := os.MkdirAll(stage, 0o755); err != nil { // every binding may have clashed: an empty pack is still a pack
+		return err
+	}
+	for _, rel := range bindings {
+		b := c.Bindings[rel]
+		files := []string{rel}
+		dir := path.Dir(rel)
+		if b.Action.Digest != "" {
+			files = append(files, path.Join(dir, filepath.ToSlash(b.Action.Digest)))
+		}
+		for _, f := range files {
+			if err := copyFile(c.FS, catalog.BindingPath(f), filepath.Join(stage, filepath.FromSlash(f))); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.RemoveAll(dest); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(stage, dest)
 }
 
 // needs reports whether any installed pack lists skill.

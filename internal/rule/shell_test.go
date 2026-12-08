@@ -241,6 +241,10 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`cd app && { git commit -m x }`, true, false},
 		{`noglob git push`, false, true}, // zsh's precommand modifiers
 		{`nocorrect git commit -m x`, true, false},
+		{`repeat 1 git push`, false, true}, // bash parses these as one command named repeat or -; zsh runs git
+		{`repeat 3 { git commit -m x }`, true, false},
+		{`- git push`, false, true},
+		{`echo repeat 1 git push`, false, false},
 		{`echo '() { git push }'`, false, false},
 		{`f() { git push }`, false, false}, // a zsh function nobody calls
 		{"()\\iex Start-Process   ", false, false},

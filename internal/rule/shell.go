@@ -81,12 +81,31 @@ type funcWalk struct {
 // split adds a script's commands. funcs holds the functions of the shell it runs in: eval shares its caller's, a new
 // shell starts with none. It reports whether the script parsed.
 func (sp *splitter) split(script string, depth int, funcs map[string][]*syntax.Stmt) bool {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	f, err := parseShell(script)
 	if err != nil {
 		return false
 	}
 	sp.walk(f, depth, funcs)
 	return true
+}
+
+// parseShell parses a script as bash, else as zsh: macOS runs an agent's commands in zsh, its default shell, which
+// takes lines bash refuses and runs them, such as an anonymous function (() { git push }) or { git push } with no ;
+// before the }. The zsh parser is the library's newer one: a panic in it counts as a line that doesn't parse.
+func parseShell(script string) (f *syntax.File, err error) {
+	f, err = syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	if err == nil {
+		return f, nil
+	}
+	defer func() {
+		if recover() != nil {
+			f = nil
+		}
+	}()
+	if zf, zerr := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(script), ""); zerr == nil {
+		return zf, nil
+	}
+	return nil, err
 }
 
 // nested splits a script the line runs (bash -c, eval, a heredoc or pipe into a shell). Its whole text is one more
@@ -353,6 +372,7 @@ var wrappers = map[string]wrapper{
 	"doas":    {"aCu", nil},
 	"env":     {"CPSu", []string{"--chdir", "--unset", "--split-string"}},
 	"command": {}, "builtin": {}, "exec": {"a", nil}, "nohup": {}, "setsid": {},
+	"noglob": {}, "nocorrect": {}, // zsh's precommand modifiers
 	"nice":    {"n", []string{"--adjustment"}},
 	"timeout": {"ks", []string{"--kill-after", "--signal"}},
 	"stdbuf":  {"eio", []string{"--error", "--input", "--output"}},

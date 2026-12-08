@@ -232,7 +232,17 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo cmd /c git push`, false, false},
 		{`try { x } catch [A], [B] { git push }`, false, true},
 		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
-		{`() git push`, false, true}, // zsh runs an anonymous function where it stands; this panicked
+		{`() git push`, false, true},     // zsh runs an anonymous function where it stands; this panicked
+		{`() { git push }`, false, true}, // zsh's lines that bash refuses (macOS's default shell runs them)
+		{`(){ git commit -m x; }`, true, false},
+		{`function { git push; }`, false, true},
+		{`function () { git commit -m x }`, true, false},
+		{`{ git push }`, false, true},
+		{`cd app && { git commit -m x }`, true, false},
+		{`noglob git push`, false, true}, // zsh's precommand modifiers
+		{`nocorrect git commit -m x`, true, false},
+		{`echo '() { git push }'`, false, false},
+		{`f() { git push }`, false, false}, // a zsh function nobody calls
 		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},

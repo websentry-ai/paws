@@ -123,7 +123,7 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 	// is another file: its own copy in the plugins folder decides.
 	pluginChanged := map[string]time.Time{}
 	fresh := func(e transcriptEntry, name string) bool {
-		if name == skill {
+		if !strings.Contains(name, ":") {
 			return loadedSince(e, changed)
 		}
 		if _, ok := pluginChanged[name]; !ok {

@@ -379,14 +379,18 @@ func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:01Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: mp:tdd"}]},"toolUseResult":{"success":true,"commandName":"mp:tdd"}}`,
 		lnAssistant)
-	if skillLoaded(log, "tdd", DefaultSkillWindow, "") {
-		t.Error("mp's tdd changed after the load: want not loaded")
+	for _, rule := range []string{"tdd", "mp:tdd"} {
+		if skillLoaded(log, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: mp's tdd changed after the load: want not loaded", rule)
+		}
 	}
 	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(file, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if !skillLoaded(log, "tdd", DefaultSkillWindow, "") {
-		t.Error("mp's tdd unchanged since the load: want loaded")
+	for _, rule := range []string{"tdd", "mp:tdd"} {
+		if !skillLoaded(log, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: mp's tdd unchanged since the load: want loaded", rule)
+		}
 	}
 }

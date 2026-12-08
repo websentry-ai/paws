@@ -403,7 +403,8 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		t.Error("a rule about sudo itself still sees it")
 	}
 	chmod := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+777\naction:\n  type: require-skill\n  skill: s\n---\n")
-	for _, line := range []string{`printf 'chmod %o /x\n' 511 | sh`, `printf 'chmod %d /x\n' 0x309 | sh`, `printf 'chmod %o /x\n' "'ǿ" | sh`} {
+	for _, line := range []string{`printf 'chmod %o /x\n' 511 | sh`, `printf 'chmod %d /x\n' 0x309 | sh`, `printf 'chmod %o /x\n' "'ǿ" | sh`,
+		`printf 'chmod %d /x\n' 777abc | sh`, `printf 'chmod %05.3d /x' 777 | sh`} {
 		if !chmod.Matches("Bash", line) {
 			t.Errorf("printf's numeric conversion: %q prints chmod 777", line)
 		}
@@ -417,13 +418,14 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	for format, want := range map[string]string{ // as bash's printf prints 511 and -5
 		"%#o": "0777", "%#.4o": "0777", "%#x": "0x1ff", "%#06x": "0x01ff", "%#X": "0X1FF", "%+d": "+511", "% d": " 511",
-		"%+05d": "+0511", "%05d": "00511", "%+o": "777",
+		"%+05d": "+0511", "%05d": "00511", "%+o": "777", "%05.3d": " 511", // the model pads with one space, which splits words as many do
 	} {
 		if got := printfOutput(format, []string{"511"}); got != want {
 			t.Errorf("printf %q 511: got %q, want %q", format, got, want)
 		}
 	}
-	for arg, want := range map[string]string{"'A": "65", `"B`: "66", "'": "0", "": "0"} { // a quoted character is its code
+	for arg, want := range map[string]string{"'A": "65", `"B`: "66", "'": "0", "": "0", "777abc": "777", "abc": "0",
+		" -12z": "-12", "0x1fg": "31", "019": "1", "+5": "5"} { // a quoted character is its code
 		if got := printfOutput("%d", []string{arg}); got != want {
 			t.Errorf("printf %%d %q: got %q, want %q", arg, got, want)
 		}

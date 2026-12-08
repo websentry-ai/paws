@@ -383,33 +383,32 @@ func printfOutput(format string, args []string) string {
 						a = q
 					}
 				case 'd', 'i', 'u', 'o', 'x', 'X': // printf 'chmod %o' 511 prints 777
-					if n, ok := printfNumber(a); ok {
-						base := 10
-						switch format[j] {
-						case 'o':
-							base = 8
-						case 'x', 'X':
-							base = 16
-						}
-						digits := strconv.FormatInt(n, base)
-						if n < 0 {
-							prefix, digits = "-", digits[1:]
-						} else if format[j] == 'd' || format[j] == 'i' {
-							prefix = sign // %+d 1 prints +1
-						}
-						if prec > len(digits) { // %.4d 777 prints 0777
-							digits = strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
-						}
-						switch {
-						case alt && format[j] == 'o' && digits[0] != '0': // %#o 511 prints 0777
-							digits = "0" + digits
-						case alt && n != 0 && format[j] != 'o' && base == 16: // %#x 255 prints 0xff
-							prefix += "0" + string(format[j])
-						}
-						a = prefix + digits
-						if format[j] == 'X' {
-							a = strings.ToUpper(a)
-						}
+					n := printfNumber(a)
+					base := 10
+					switch format[j] {
+					case 'o':
+						base = 8
+					case 'x', 'X':
+						base = 16
+					}
+					digits := strconv.FormatInt(n, base)
+					if n < 0 {
+						prefix, digits = "-", digits[1:]
+					} else if format[j] == 'd' || format[j] == 'i' {
+						prefix = sign // %+d 1 prints +1
+					}
+					if prec > len(digits) { // %.4d 777 prints 0777
+						digits = strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
+					}
+					switch {
+					case alt && format[j] == 'o' && digits[0] != '0': // %#o 511 prints 0777
+						digits = "0" + digits
+					case alt && n != 0 && format[j] != 'o' && base == 16: // %#x 255 prints 0xff
+						prefix += "0" + string(format[j])
+					}
+					a = prefix + digits
+					if format[j] == 'X' {
+						a = strings.ToUpper(a)
 					}
 				}
 				if prec >= 0 && prec < len(a) && strings.IndexByte("sb", format[j]) >= 0 {
@@ -418,7 +417,7 @@ func printfOutput(format string, args []string) string {
 				pad := ""
 				if width > len(a) { // one space splits words as any padding does; %05d's zeros are part of the number
 					pad = " "
-					if zero && !left && strings.IndexByte("diuoxX", format[j]) >= 0 {
+					if zero && !left && prec < 0 && strings.IndexByte("diuoxX", format[j]) >= 0 { // a precision turns 0 off
 						pad = strings.Repeat("0", max(min(width, maxScriptBytes)-len(a), 0))
 						a, pad = a[:len(prefix)]+pad+a[len(prefix):], "" // %#06x 255 prints 0x00ff
 					}
@@ -450,20 +449,45 @@ func printfOutput(format string, args []string) string {
 // then the format split at its conversions and each argument (its two ends if long), a line each, so a command
 // in any of them is still seen.
 // printfNumber is a numeric argument as printf reads it: 0x1ff, 0777, 511, or a quote and a character ('A is 65, in a
-// UTF-8 locale 'ǿ is 511). An empty argument is 0.
-func printfNumber(a string) (int64, bool) {
-	if a == "" {
-		return 0, true
-	}
-	if a[0] == '\'' || a[0] == '"' {
+// UTF-8 locale 'ǿ is 511). Past the number, bash 5 reports "invalid number" and still prints what it read (777abc
+// prints 777), so the rest is dropped as there. No digits at all is 0.
+func printfNumber(a string) int64 {
+	if a != "" && (a[0] == '\'' || a[0] == '"') {
 		r, _ := utf8.DecodeRuneInString(a[1:])
 		if len(a) == 1 {
 			r = 0
 		}
-		return int64(r), true
+		return int64(r)
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(a), 0, 64)
-	return n, err == nil
+	a = strings.TrimLeft(a, " \t\n")
+	neg := strings.HasPrefix(a, "-")
+	if neg || strings.HasPrefix(a, "+") {
+		a = a[1:]
+	}
+	base := 10
+	switch {
+	case len(a) > 2 && (a[:2] == "0x" || a[:2] == "0X") && strings.IndexByte("0123456789abcdefABCDEF", a[2]) >= 0:
+		base, a = 16, a[2:]
+	case strings.HasPrefix(a, "0"):
+		base = 8
+	}
+	end := 0
+	for end < len(a) && strings.IndexByte("0123456789abcdef"[:base], lower(a[end])) >= 0 {
+		end++
+	}
+	n, _ := strconv.ParseInt(a[:end], base, 64) // too large: ParseInt's limit, as strtol's
+	if neg {
+		n = -n
+	}
+	return n
+}
+
+// lower is an ASCII letter in lower case.
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 func printfTooLong(out, format string, args []string) string {

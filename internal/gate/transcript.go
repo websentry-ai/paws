@@ -119,15 +119,15 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 		needles = append(needles, []byte(id))
 	}
 	changed := skillChanged(skill, cwd)
+	// A load of the skill's own SKILL.md that came before it changed gave the agent an older skill. A plugin's skill
+	// of that name (mp:tdd) is another file, so the local SKILL.md changing doesn't make it stale.
+	fresh := func(e transcriptEntry, name string) bool { return name != skill || loadedSince(e, changed) }
 	loaded := scanLines(lines, path, needles, func(e transcriptEntry) bool {
-		if !loadedSince(e, changed) {
-			return false // the SKILL.md changed after this load: the agent saw an older skill
-		}
 		if e.Type == requestBlob {
 			// A tool_result answering a Skill tool_use for this skill, not an error. The pairing
 			// by id is what keeps a command that prints "Launching skill: x" from counting.
 			for _, b := range e.blocks() {
-				if b.Type == "tool_result" && !b.IsError && calls[b.ToolUseID] {
+				if name, ok := calls[b.ToolUseID]; ok && b.Type == "tool_result" && !b.IsError && fresh(e, name) {
 					return true
 				}
 			}
@@ -137,7 +137,7 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			return false
 		}
 		var sr skillResult
-		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && skillNamed(sr.CommandName, skill)
+		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && skillNamed(sr.CommandName, skill) && fresh(e, sr.CommandName)
 	})
 	if loaded {
 		return true
@@ -211,9 +211,9 @@ func pluginNeedle(skill string) []byte {
 	return append([]byte(":"), name[1:]...)
 }
 
-// skillCalls returns the ids of the log's own Skill tool_use blocks that invoke skill.
-func skillCalls(lines [][]byte, path, skill string) map[string]bool {
-	calls := map[string]bool{}
+// skillCalls returns the ids of the log's own Skill tool_use blocks that invoke skill, each with the name it loaded.
+func skillCalls(lines [][]byte, path, skill string) map[string]string {
+	calls := map[string]string{}
 	name, _ := json.Marshal(skill)
 	input := append([]byte(`"skill":`), name...) // skips the huge tool-definition lines cheaply
 	plugin := pluginNeedle(skill)
@@ -225,7 +225,7 @@ func skillCalls(lines [][]byte, path, skill string) map[string]bool {
 		e.raw = l
 		for _, b := range e.blocks() {
 			if b.Type == "tool_use" && b.Name == "Skill" && skillNamed(b.Input.Skill, skill) {
-				calls[b.ID] = true
+				calls[b.ID] = b.Input.Skill
 			}
 		}
 	}

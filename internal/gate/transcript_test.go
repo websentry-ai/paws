@@ -276,7 +276,7 @@ func TestPluginSkillLoadCounts(t *testing.T) {
 		{"mp:tdd", "tdd", true},
 		{"tdd", "tdd", true},
 		{"mp:tdd", "mp:tdd", true},
-		{"other:tdd", "tdd", true}, // any installed plugin's tdd, as any tdd in a skill folder counts
+		{"other:tdd", "tdd", true},     // any installed plugin's tdd, as any tdd in a skill folder counts
 		{"other:tdd", "mp:tdd", false}, // a rule naming the plugin needs that plugin's skill
 		{"tdd", "mp:tdd", false},
 		{"mp:xtdd", "tdd", false},
@@ -286,5 +286,23 @@ func TestPluginSkillLoadCounts(t *testing.T) {
 		if got := skillLoaded(write(t, load(c.loaded)...), c.rule, DefaultSkillWindow, ""); got != c.want {
 			t.Errorf("load %q, rule skill %q: loaded = %v, want %v", c.loaded, c.rule, got, c.want)
 		}
+	}
+}
+
+// A local tdd/SKILL.md that changed after the loads makes the local load stale, not a plugin's tdd: that is another file.
+func TestPluginLoadNotStaleWhenLocalSkillChanges(t *testing.T) {
+	repo := repoWith(t, map[string]string{".claude/skills/tdd/SKILL.md": "---\nname: tdd\n---\nbody\n"})
+	load := func(name string) []string {
+		return []string{
+			`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"` + name + `"}}]}}`,
+			`{"type":"user","timestamp":"2026-01-01T00:00:01Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: ` + name + `"}]},"toolUseResult":{"success":true,"commandName":"` + name + `"}}`,
+			lnAssistant,
+		}
+	}
+	if !skillLoaded(write(t, load("mp:tdd")...), "tdd", DefaultSkillWindow, repo) {
+		t.Error("mp:tdd loaded before the local tdd changed: want loaded")
+	}
+	if skillLoaded(write(t, load("tdd")...), "tdd", DefaultSkillWindow, repo) {
+		t.Error("tdd loaded before its SKILL.md changed: want not loaded")
 	}
 }

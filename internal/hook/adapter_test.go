@@ -111,7 +111,7 @@ func TestRenderSessionStartContext(t *testing.T) {
 }
 
 func TestTelemetryHooksAreAsync(t *testing.T) {
-	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "Stop"} {
+	for _, ev := range []string{"UserPromptSubmit", "PostToolUse"} {
 		e := SettingsEntry(ev, "'/x/paws' gate")
 		inner := e["hooks"].([]any)[0].(map[string]any)
 		if inner["async"] != true {
@@ -121,5 +121,10 @@ func TestTelemetryHooksAreAsync(t *testing.T) {
 	pre := SettingsEntry("PreToolUse", "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
 	if _, ok := pre["async"]; ok {
 		t.Error("PreToolUse decides; it must not be async")
+	}
+	// `claude -p` kills an async Stop hook as it exits, before the turn is graded.
+	stop := SettingsEntry("Stop", "'/x/paws' gate")["hooks"].([]any)[0].(map[string]any)
+	if _, ok := stop["async"]; ok {
+		t.Error("Stop grades the turn; it must not be async")
 	}
 }

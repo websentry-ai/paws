@@ -82,12 +82,31 @@ type funcWalk struct {
 // split adds a script's commands. funcs holds the functions of the shell it runs in: eval shares its caller's, a new
 // shell starts with none. It reports whether the script parsed.
 func (sp *splitter) split(script string, depth int, funcs map[string][]*syntax.Stmt) bool {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	f, err := parseShell(script)
 	if err != nil {
 		return false
 	}
 	sp.walk(f, depth, funcs)
 	return true
+}
+
+// parseShell parses a script as bash, else as zsh: macOS runs an agent's commands in zsh, its default shell, which
+// takes lines bash refuses and runs them, such as an anonymous function (() { git push }) or { git push } with no ;
+// before the }. The zsh parser is the library's newer one: a panic in it counts as a line that doesn't parse.
+func parseShell(script string) (f *syntax.File, err error) {
+	f, err = syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	if err == nil {
+		return f, nil
+	}
+	defer func() {
+		if recover() != nil {
+			f = nil
+		}
+	}()
+	if zf, zerr := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(script), ""); zerr == nil {
+		return zf, nil
+	}
+	return nil, err
 }
 
 // nested splits a script the line runs (bash -c, eval, a heredoc or pipe into a shell). Its whole text is one more
@@ -171,7 +190,7 @@ func (sp *splitter) stmt(st *syntax.Stmt, depth int, funcs map[string][]*syntax.
 		sp.runs(st, bare, depth, funcs)
 		text := commandText(words, redirs)
 		c := command{words: bare, texts: []string{text}}
-		if len(bare) > 0 && len(bare) < len(words) {
+		if len(bare) > 0 && (len(bare) < len(words) || bare[0] != words[0]) { // nohup git push, =git push
 			c.texts = append(c.texts, commandText(bare, redirs))
 		}
 		if len(assigns) > 0 { // HUSKY=0 git commit: a trigger may name the variable
@@ -592,6 +611,7 @@ var wrappers = map[string]wrapper{
 	"doas":    {"aCu", nil},
 	"env":     {"CPSu", []string{"--chdir", "--unset", "--split-string"}},
 	"command": {}, "builtin": {}, "exec": {"a", nil}, "nohup": {}, "setsid": {},
+	"noglob": {}, "nocorrect": {}, "-": {}, "repeat": {}, // zsh's precommand modifiers, and its repeat N loop
 	"nice":    {"n", []string{"--adjustment"}},
 	"timeout": {"ks", []string{"--kill-after", "--signal"}},
 	"stdbuf":  {"eio", []string{"--error", "--input", "--output"}},
@@ -607,6 +627,9 @@ var assignWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 // runs git push.
 func stripWrappers(w []string) []string {
 	for len(w) > 0 {
+		if len(w[0]) > 1 && w[0][0] == '=' { // zsh runs =git as git's full path
+			w = append([]string{w[0][1:]}, w[1:]...)
+		}
 		name := path.Base(w[0])
 		wr, ok := wrappers[name]
 		if !ok {
@@ -626,8 +649,14 @@ func stripWrappers(w []string) []string {
 		for len(w) > 0 && assignWord.MatchString(w[0]) {
 			w = w[1:]
 		}
-		if name == "timeout" && len(w) > 0 { // timeout 30 git push
+		if (name == "timeout" || name == "repeat") && len(w) > 0 { // timeout 30 git push, repeat 3 git push
 			w = w[1:]
+		}
+		if name == "repeat" && len(w) > 0 && w[0] == "{" { // bash reads zsh's repeat 3 { git push; ... } as words up to the first ;
+			w = w[1:]
+			if len(w) > 0 && w[len(w)-1] == "}" {
+				w = w[:len(w)-1]
+			}
 		}
 	}
 	return w

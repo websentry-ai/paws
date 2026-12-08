@@ -305,8 +305,17 @@ var hookDenyPrefix = regexp.MustCompile(`^Error: PreToolUse:\S+ hook error: `)
 // without the "Error: " that toolUseResult adds.
 var blobDenyPrefix = regexp.MustCompile(`^PreToolUse:\S+ hook error: `)
 
-// IsHookDeny reports whether s, a tool_result's content, opens with a PreToolUse hook's deny (blobDenyPrefix).
-func IsHookDeny(s string) bool { return blobDenyPrefix.MatchString(s) }
+// userRejected opens the tool_result Claude Code writes for a call the user rejected at the permission prompt.
+const userRejected = "The user doesn't want to proceed with this tool use"
+
+// NeverRan reports whether an error tool_result's content (a string, or text blocks) is for a call that never ran:
+// one a PreToolUse hook refused ("PreToolUse:<Tool> hook error: <reason>"), or one the user rejected at the
+// permission prompt. Anchored at the start, so a command that ran and printed these words isn't read as one that
+// didn't.
+func NeverRan(content json.RawMessage) bool {
+	s := strings.TrimPrefix(block{Content: content}.text(), "<tool_use_error>")
+	return blobDenyPrefix.MatchString(s) || strings.HasPrefix(s, userRejected)
+}
 
 // DenyDelivered reports whether a paws deny whose reason starts with marker reached the
 // agent within the last `window` turns.

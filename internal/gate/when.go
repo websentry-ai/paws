@@ -276,11 +276,8 @@ type toolResult struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// hookDenied reports whether a tool_result is a PreToolUse hook's deny: the call never ran.
-func (r toolResult) hookDenied() bool {
-	var text string
-	return r.IsError && json.Unmarshal(r.Content, &text) == nil && blobDenyPrefix.MatchString(text)
-}
+// neverRan reports whether a tool_result is for a call that never ran: a hook denied it or the user rejected it.
+func (r toolResult) neverRan() bool { return r.IsError && NeverRan(r.Content) }
 
 type contentMessage struct {
 	Content json.RawMessage `json:"content"`
@@ -336,7 +333,7 @@ func editedMatching(path string, glob *regexp.Regexp) bool {
 }
 
 // agentsSinceUserTurn counts Agent (formerly Task) spawns after the last prompt the user typed. A spawn a hook
-// denied started no agent and isn't counted.
+// denied or the user rejected started no agent and isn't counted.
 func agentsSinceUserTurn(path string) int {
 	lines, err := tailLines(path)
 	if err != nil {
@@ -362,14 +359,14 @@ func agentsSinceUserTurn(path string) int {
 	return n
 }
 
-// markDenied adds the tool_use ids of a user entry's hook-denied results to denied.
+// markDenied adds the tool_use ids of a user entry's never-run results (hook-denied or user-rejected) to denied.
 func markDenied(e mainEntry, denied map[string]bool) {
 	var blocks []toolResult
 	if json.Unmarshal(e.Message.Content, &blocks) != nil {
 		return
 	}
 	for _, b := range blocks {
-		if b.Type == "tool_result" && b.hookDenied() {
+		if b.Type == "tool_result" && b.neverRan() {
 			denied[b.ToolUseID] = true
 		}
 	}

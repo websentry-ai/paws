@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -304,5 +305,41 @@ func TestPluginLoadNotStaleWhenLocalSkillChanges(t *testing.T) {
 	}
 	if skillLoaded(write(t, load("tdd")...), "tdd", DefaultSkillWindow, repo) {
 		t.Error("tdd loaded before its SKILL.md changed: want not loaded")
+	}
+}
+
+// A rule naming a plugin's skill (mp:tdd) counts a whole read of that plugin's skills/tdd/SKILL.md, and not another
+// plugin's tdd.
+func TestPluginSkillReadCounts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	skillFile := func(plugin string) string {
+		root := filepath.Join(home, ".claude", "plugins", "cache", "mkt", plugin, "1.0.0")
+		mustWrite(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"`+plugin+`"}`)
+		f := filepath.Join(root, "skills", "tdd", "SKILL.md")
+		mustWrite(t, f, "---\nname: tdd\n---\n")
+		return f
+	}
+	read := func(file string) []string {
+		path, _ := json.Marshal(file)
+		return []string{
+			`{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_7","name":"Read","input":{"file_path":` + string(path) + `}}]}}`,
+			`{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_7","content":"     1\t---\n     2\tname: tdd\n     3\t---\n"}]}}`,
+			lnAssistant,
+		}
+	}
+	mp, other := skillFile("mp"), skillFile("other")
+	for _, c := range []struct {
+		file, rule string
+		want       bool
+	}{
+		{mp, "mp:tdd", true},
+		{mp, "tdd", true},
+		{other, "mp:tdd", false},
+	} {
+		if got := skillLoaded(write(t, read(c.file)...), c.rule, DefaultSkillWindow, ""); got != c.want {
+			t.Errorf("read %s, rule skill %q: loaded = %v, want %v", c.file, c.rule, got, c.want)
+		}
 	}
 }

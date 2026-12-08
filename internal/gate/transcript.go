@@ -268,7 +268,7 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 				continue
 			}
 			for _, r := range ReadsOf(b.Name, target, b.Input, cmp.Or(m.Cwd, cwd), false) {
-				if r.Skill != skill {
+				if !readLoads(r, skill) {
 					continue
 				}
 				r.At = m.Timestamp
@@ -279,6 +279,24 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 		}
 	}
 	return calls
+}
+
+// readLoads reports whether a read of a SKILL.md loads skill: the skill its folder names (tdd), or, for a rule that
+// names a plugin's skill (mp:tdd), that folder in the plugin whose .claude-plugin/plugin.json names it mp.
+func readLoads(r FileRead, skill string) bool {
+	if r.Skill == skill {
+		return true
+	}
+	i := strings.LastIndexByte(skill, ':')
+	if i <= 0 || skill[i+1:] != r.Skill {
+		return false
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(r.File))) // <plugin>/skills/<skill>/SKILL.md
+	data, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
+	var plugin struct {
+		Name string `json:"name"`
+	}
+	return err == nil && json.Unmarshal(data, &plugin) == nil && plugin.Name == skill[:i]
 }
 
 var toolUseType = []byte(`"type":"tool_use"`)

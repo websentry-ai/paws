@@ -118,7 +118,8 @@ instead (`message` replaces that text).
 
 A plugin's skill loads as `<plugin>:<skill>` in Claude Code. A rule naming
 `tdd` counts a load of any plugin's `tdd` skill (`mp:tdd`); write
-`skill: mp:tdd` to require that plugin's skill.
+`skill: mp:tdd` to require that plugin's skill. A read of its SKILL.md counts
+for `mp:tdd` when the plugin's `.claude-plugin/plugin.json` names it `mp`.
 
 A skill is loaded by the Skill tool, or by reading its `SKILL.md` in a
 folder a harness loads skills from (`~/.claude/skills`, the project's

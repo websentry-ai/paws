@@ -87,11 +87,50 @@ func Uninstall(args []string) int {
 			return 1
 		}
 	}
-	all := len(agents) == 0
-	claude := all || agents[defaultAdapter()]
 	if !f.project && !f.global {
 		f.project, f.global = true, true
 	}
+	plan, keep, ok := uninstallPlan(f, agents)
+	if !ok {
+		return 2
+	}
+	printUninstallPlan(plan, keep)
+	if len(plan) > 0 && !f.yes {
+		if code, yes := confirmUninstall(c); !yes {
+			return code
+		}
+	}
+	code := runUninstallPlan(plan)
+	if len(plan) > 0 {
+		if f.global {
+			if dir := gate.UserDir(); dir != "" {
+				if os.Remove(dir) == nil {
+					fmt.Printf("Removed %s\n", tilde(dir))
+				} else if _, err := os.Stat(dir); err == nil {
+					fmt.Printf("Left %s: it still holds the audit history, the binary copy or files you wrote.\n", tilde(dir))
+				}
+			}
+		}
+		fmt.Println("Done.")
+	}
+	fmt.Print(`
+To remove the binary itself, use the way you installed it:
+  npm rm -g unbound-paws
+  brew uninstall --cask unbound-paws
+  rm ~/.local/bin/unbound-paws     # the install script
+
+A repo that committed the paws hook keeps it until you remove it there:
+run unbound-paws uninstall in that repo.
+`)
+	return code
+}
+
+// uninstallPlan is what uninstall removes, in order, and what it keeps, for the scopes in f and the harnesses in
+// agents (empty is all of them). ok is false when --project alone was asked for outside a repo, where the project's
+// files are the global ones.
+func uninstallPlan(f uninstallFlags, agents map[harness.Adapter]bool) (plan []removal, keep []string, ok bool) {
+	all := len(agents) == 0
+	claude := all || agents[defaultAdapter()]
 	cwd, _ := os.Getwd()
 	root := projectRoot(cwd)
 	// An agent left unticked that still runs paws keeps what every agent shares: then Claude Code loses only its hook.
@@ -102,8 +141,6 @@ func Uninstall(args []string) int {
 		}
 	}
 
-	var plan []removal
-	var keep []string
 	requiredCache = nil
 	user := pack.UserTarget(gate.UserDir())
 	// Outside a repo, in the home folder, some or all of the project's files are the global ones. Each part that
@@ -111,7 +148,7 @@ func Uninstall(args []string) int {
 	shared := overlaps(root, pack.ProjectTarget(root), user)
 	if f.project && !f.global && shared.hooks && shared.skills && shared.packs {
 		fmt.Fprintln(os.Stderr, "paws: this folder is not in a repo, so its project files are your global ones. Run --project from a repo, or use --global.")
-		return 2
+		return nil, nil, false
 	}
 	// What every agent shares (the login, portal and pack rules, pack state, the skills paws installed) goes with
 	// Claude Code's part, unless an agent that stays still runs paws: then Claude Code loses only its hook. A
@@ -137,7 +174,11 @@ func Uninstall(args []string) int {
 		keep = planUserFiles(keep)
 	}
 	plan, keep = planOtherHarnesses(plan, keep, root, f.project, f.global, f.keepSkills, func(a harness.Adapter) bool { return all || agents[a] })
+	return plan, keep, true
+}
 
+// printUninstallPlan lists what uninstall will remove and what it will keep.
+func printUninstallPlan(plan []removal, keep []string) {
 	if len(plan) == 0 {
 		fmt.Println("Nothing to remove: paws has not added anything here.")
 	} else {
@@ -152,20 +193,27 @@ func Uninstall(args []string) int {
 			fmt.Println("  " + k)
 		}
 	}
-	if len(plan) > 0 && !f.yes {
-		fmt.Print("\nRemove these? [y/N] ")
-		line, err := c.in.ReadString('\n')
-		if err != nil && line == "" {
-			fmt.Println()
-			fmt.Fprintln(os.Stderr, "paws: no answer; nothing removed. Pass --yes to skip the question.")
-			return 1
-		}
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			fmt.Println("Nothing removed.")
-			return 0
-		}
-	}
+}
 
+// confirmUninstall asks before anything is removed. When the answer isn't yes, code is the exit code: 1 for no
+// answer, 0 for a no.
+func confirmUninstall(c *chooser) (code int, yes bool) {
+	fmt.Print("\nRemove these? [y/N] ")
+	line, err := c.in.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Println()
+		fmt.Fprintln(os.Stderr, "paws: no answer; nothing removed. Pass --yes to skip the question.")
+		return 1, false
+	}
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		fmt.Println("Nothing removed.")
+		return 0, false
+	}
+	return 0, true
+}
+
+// runUninstallPlan runs the plan tier by tier (see removal) and returns the exit code: 1 once any step failed.
+func runUninstallPlan(plan []removal) int {
 	code := 0
 	for tier := 0; tier <= 2; tier++ {
 		for _, r := range plan {
@@ -182,27 +230,6 @@ func Uninstall(args []string) int {
 			}
 		}
 	}
-	if len(plan) > 0 {
-		if f.global {
-			if dir := gate.UserDir(); dir != "" {
-				if os.Remove(dir) == nil {
-					fmt.Printf("Removed %s\n", tilde(dir))
-				} else if _, err := os.Stat(dir); err == nil {
-					fmt.Printf("Left %s: it still holds the audit history, the binary copy or files you wrote.\n", tilde(dir))
-				}
-			}
-		}
-		fmt.Println("Done.")
-	}
-	fmt.Print(`
-To remove the binary itself, use the way you installed it:
-  npm rm -g unbound-paws
-  brew uninstall --cask unbound-paws
-  rm ~/.local/bin/unbound-paws     # the install script
-
-A repo that committed the paws hook keeps it until you remove it there:
-run unbound-paws uninstall in that repo.
-`)
 	return code
 }
 

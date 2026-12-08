@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"bufio"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -733,4 +737,43 @@ func TestUninstallRemovesASkillWithOnlyADSStore(t *testing.T) {
 	writeFile(t, filepath.Join(f.repo, ".claude", "skills", "humanizer", ".DS_Store"), "finder")
 	captureStdout(t, func() int { return Uninstall([]string{"--project", "--yes"}) })
 	gone(t, filepath.Join(f.repo, ".claude", "skills", "humanizer"))
+}
+
+// The plan runs tier by tier: every hook step runs, and once one fails nothing in a later tier does.
+func TestRunUninstallPlanStopsAfterAFailedTier(t *testing.T) {
+	var ran []string
+	step := func(what string, tier int, err error) removal {
+		return removal{what: what, tier: tier, run: func() error { ran = append(ran, what); return err }}
+	}
+	if code := runUninstallPlan([]removal{step("skills", 2, nil), step("rules", 1, nil), step("hook", 0, nil)}); code != 0 ||
+		!slices.Equal(ran, []string{"hook", "rules", "skills"}) {
+		t.Errorf("runUninstallPlan = %d, ran %q; want 0, tiers in order", code, ran)
+	}
+	ran = nil
+	if code := runUninstallPlan([]removal{step("skills", 2, nil), step("hook a", 0, errors.New("x")), step("rules", 1, nil),
+		step("hook b", 0, nil)}); code != 1 || !slices.Equal(ran, []string{"hook a", "hook b"}) {
+		t.Errorf("runUninstallPlan = %d, ran %q; want 1, only the hook steps", code, ran)
+	}
+}
+
+// Only y or yes goes ahead; no answer at all is an error, any other answer a plain no.
+func TestConfirmUninstall(t *testing.T) {
+	for in, want := range map[string]struct {
+		code int
+		yes  bool
+	}{
+		"y\n": {0, true}, " YES \n": {0, true}, "y": {0, true},
+		"n\n": {0, false}, "\n": {0, false}, "yes please\n": {0, false},
+		"": {1, false},
+	} {
+		var yes bool
+		code, _ := captureStdout(t, func() int {
+			code, ok := confirmUninstall(&chooser{in: bufio.NewReader(strings.NewReader(in)), out: io.Discard})
+			yes = ok
+			return code
+		})
+		if code != want.code || yes != want.yes {
+			t.Errorf("confirmUninstall(%q) = %d, %v; want %d, %v", in, code, yes, want.code, want.yes)
+		}
+	}
 }

@@ -313,6 +313,7 @@ func TestPluginLoadNotStaleWhenLocalSkillChanges(t *testing.T) {
 func TestPluginSkillReadCounts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	skillFile := func(plugin string) string {
 		root := filepath.Join(home, ".claude", "plugins", "cache", "mkt", plugin, "1.0.0")

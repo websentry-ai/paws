@@ -4,8 +4,10 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -268,6 +270,16 @@ func printed(st *syntax.Stmt) (string, bool) {
 			args = args[1:]
 		}
 		return strings.Join(args, " "), true
+	case "printf": // what printf prints: its format applied to the arguments (printf '%s\n' 'git push')
+		if len(args) > 0 && args[0] == "--" { // after --, a format that starts with - is printed
+			args = args[1:]
+		} else if len(args) > 0 && strings.HasPrefix(args[0], "-") { // printf -v var assigns, prints nothing
+			return "", false
+		}
+		if len(args) == 0 {
+			return "", false
+		}
+		return printfOutput(args[0], args[1:]), true
 	case "cat": // with no file operands, cat prints its stdin
 		for _, a := range args {
 			if !strings.HasPrefix(a, "-") {
@@ -277,6 +289,292 @@ func printed(st *syntax.Stmt) (string, bool) {
 		return stdinText(st)
 	}
 	return "", false
+}
+
+// printfOutput is what printf prints for format and args: the format's escapes read and each % conversion filled
+// from the next argument (cut to its precision, %q quoted for the shell), the format reused while arguments
+// remain, as bash and zsh do. Padding to a width is one space: as many spaces split the words the same way.
+func printfOutput(format string, args []string) string {
+	var out strings.Builder
+	all, positional := args, false
+	for {
+		used := 0
+		next := func() string {
+			if len(args) == 0 {
+				return ""
+			}
+			a := args[0]
+			args, used = args[1:], used+1
+			return a
+		}
+		for i := 0; i < len(format); i++ {
+			if out.Len() > maxScriptBytes {
+				return printfTooLong(out.String(), format, all)
+			}
+			switch c := format[i]; {
+			case c == '\\' && strings.HasPrefix(format[i+1:], "c"): // zsh stops printing here, bash prints \c: read both
+				out.WriteByte('\n')
+				i++
+			case c == '\\':
+				r, n := printfEscape(format[i+1:], false)
+				out.WriteString(r)
+				i += n
+			case c == '%' && i+1 < len(format) && format[i+1] == '%':
+				out.WriteByte('%')
+				i++
+			case c == '%':
+				j, width, prec, left, zero := i+1, 0, -1, false, false
+				alt, sign := false, "" // the # flag, and the + or space flag's sign for a positive %d
+				a, taken := "", false
+				if m := printfPosition.FindString(format[j:]); m != "" { // zsh's %2$s: argument 2
+					if n, _ := strconv.Atoi(m[:len(m)-1]); n <= len(all) {
+						a = all[n-1]
+					}
+					j, taken, positional = j+len(m), true, true
+				}
+				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
+					left, zero, alt = left || format[j] == '-', zero || format[j] == '0', alt || format[j] == '#'
+					if format[j] == '+' || format[j] == ' ' && sign == "" {
+						sign = string(format[j])
+					}
+					j++
+				}
+				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
+					if format[j] == '*' {
+						width, _ = strconv.Atoi(next())
+						if width < 0 { // a negative * width is the - flag
+							left, width = true, -max(width, -1<<20)
+						}
+					} else {
+						width = min(width*10+int(format[j]-'0'), 1<<20)
+					}
+					j++
+				}
+				if j < len(format) && format[j] == '.' {
+					j, prec = j+1, 0
+					for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
+						if format[j] == '*' {
+							prec, _ = strconv.Atoi(next())
+						} else {
+							prec = prec*10 + int(format[j]-'0')
+						}
+						j++
+					}
+				}
+				for j < len(format) && strings.IndexByte("hjlLtz", format[j]) >= 0 { // length modifiers: %ls is %s
+					j++
+				}
+				if j >= len(format) {
+					out.WriteString(format[i:])
+					i = j
+					break
+				}
+				if !taken {
+					a = next()
+				}
+				stop, prefix := false, "" // prefix: a number's sign and 0x, which zero padding goes after
+				switch format[j] {
+				case 'b':
+					a, stop = printfEscapes(a, true)
+				case 'c':
+					a = a[:min(len(a), 1)]
+				case 'q':
+					if q, err := syntax.Quote(a, syntax.LangBash); err == nil {
+						a = q
+					}
+				case 'd', 'i', 'u', 'o', 'x', 'X': // printf 'chmod %o' 511 prints 777
+					n := printfNumber(a)
+					base := 10
+					switch format[j] {
+					case 'o':
+						base = 8
+					case 'x', 'X':
+						base = 16
+					}
+					digits := strconv.FormatInt(n, base)
+					if n < 0 {
+						prefix, digits = "-", digits[1:]
+					} else if format[j] == 'd' || format[j] == 'i' {
+						prefix = sign // %+d 1 prints +1
+					}
+					if prec > len(digits) { // %.4d 777 prints 0777
+						digits = strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
+					}
+					switch {
+					case alt && format[j] == 'o' && digits[0] != '0': // %#o 511 prints 0777
+						digits = "0" + digits
+					case alt && n != 0 && format[j] != 'o' && base == 16: // %#x 255 prints 0xff
+						prefix += "0" + string(format[j])
+					}
+					a = prefix + digits
+					if format[j] == 'X' {
+						a = strings.ToUpper(a)
+					}
+				}
+				if prec >= 0 && prec < len(a) && strings.IndexByte("sb", format[j]) >= 0 {
+					a = a[:prec]
+				}
+				pad := ""
+				if width > len(a) { // one space splits words as any padding does; %05d's zeros are part of the number
+					pad = " "
+					if zero && !left && prec < 0 && strings.IndexByte("diuoxX", format[j]) >= 0 { // a precision turns 0 off
+						pad = strings.Repeat("0", max(min(width, maxScriptBytes)-len(a), 0))
+						a, pad = a[:len(prefix)]+pad+a[len(prefix):], "" // %#06x 255 prints 0x00ff
+					}
+				}
+				if left {
+					a += pad
+				} else {
+					a = pad + a
+				}
+				out.WriteString(a)
+				if stop { // %b's \c: no more output
+					return out.String()
+				}
+				i = j
+			default:
+				out.WriteByte(c)
+			}
+		}
+		if out.Len() > maxScriptBytes {
+			return printfTooLong(out.String(), format, all)
+		}
+		if used == 0 || len(args) == 0 || positional {
+			return out.String()
+		}
+	}
+}
+
+// printfTooLong is what is read of printf output too long to parse as a nested script: its start, cut at a line,
+// then the format split at its conversions and each argument (its two ends if long), a line each, so a command
+// in any of them is still seen.
+// printfNumber is a numeric argument as printf reads it: 0x1ff, 0777, 511, or a quote and a character ('A is 65, in a
+// UTF-8 locale 'ǿ is 511). Past the number, bash 5 reports "invalid number" and still prints what it read (777abc
+// prints 777), so the rest is dropped as there. No digits at all is 0.
+func printfNumber(a string) int64 {
+	if a != "" && (a[0] == '\'' || a[0] == '"') {
+		r, _ := utf8.DecodeRuneInString(a[1:])
+		if len(a) == 1 {
+			r = 0
+		}
+		return int64(r)
+	}
+	a = strings.TrimLeft(a, " \t\n")
+	neg := strings.HasPrefix(a, "-")
+	if neg || strings.HasPrefix(a, "+") {
+		a = a[1:]
+	}
+	base := 10
+	switch {
+	case len(a) > 2 && (a[:2] == "0x" || a[:2] == "0X") && strings.IndexByte("0123456789abcdefABCDEF", a[2]) >= 0:
+		base, a = 16, a[2:]
+	case strings.HasPrefix(a, "0"):
+		base = 8
+	}
+	end := 0
+	for end < len(a) && strings.IndexByte("0123456789abcdef"[:base], lower(a[end])) >= 0 {
+		end++
+	}
+	n, _ := strconv.ParseInt(a[:end], base, 64) // too large: ParseInt's limit, as strtol's
+	if neg {
+		n = -n
+	}
+	return n
+}
+
+// lower is an ASCII letter in lower case.
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+func printfTooLong(out, format string, args []string) string {
+	f, _ := printfEscapes(format, false)
+	parts := []string{printfConversion.ReplaceAllString(f, "\n")}
+	for _, a := range args {
+		if len(a) > 4<<10 {
+			a = a[:2<<10] + "\n" + a[len(a)-2<<10:]
+		}
+		parts = append(parts, a)
+	}
+	rest := "\n" + strings.Join(parts, "\n")
+	keep := max(maxScriptBytes-len(rest), 0)
+	if keep < len(out) {
+		out = out[:keep]
+		if nl := strings.LastIndexByte(out, '\n'); nl >= 0 {
+			out = out[:nl]
+		}
+	}
+	return out + rest
+}
+
+var printfConversion = regexp.MustCompile(`%([1-9][0-9]*\$)?[-+ #0]*[0-9*]*(\.[0-9*]*)?[hjlLtz]*[a-zA-Z]`)
+
+// printfEscapes reads every backslash escape in s, as %b (inB) or a format does; stop: %b's \c, which ends
+// printf's output.
+func printfEscapes(s string, inB bool) (_ string, stop bool) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if inB && strings.HasPrefix(s[i+1:], "c") {
+			return b.String(), true
+		}
+		r, n := printfEscape(s[i+1:], inB)
+		b.WriteString(r)
+		i += n
+	}
+	return b.String(), false
+}
+
+var printfPosition = regexp.MustCompile(`^[1-9][0-9]*\$`)
+
+// printfEscape reads one backslash escape from s, the text after the backslash: what it prints and how many bytes
+// of s it used. inB: %b's octal escapes are \0NNN, the format's \NNN.
+func printfEscape(s string, inB bool) (string, int) {
+	if s == "" {
+		return `\`, 0
+	}
+	if r, ok := map[byte]string{'n': "\n", 't': "\t", 'r': "\r", 'a': "\a", 'b': "\b", 'f': "\f", 'v': "\v",
+		'e': "\x1b", 'E': "\x1b", '\\': `\`, '"': `"`, '\'': "'"}[s[0]]; ok {
+		return r, 1
+	}
+	const hex = "0123456789abcdefABCDEF"
+	digits, base, start, most := "01234567", 8, 0, 3
+	switch {
+	case s[0] == 'x':
+		digits, base, start, most = hex, 16, 1, 2
+	case s[0] == 'u' || s[0] == 'U': // \uHHHH, \UHHHHHHHH: a code point, written as UTF-8
+		end, last := 1, 5
+		if s[0] == 'U' {
+			last = 9
+		}
+		for end < len(s) && end < last && strings.IndexByte(hex, s[end]) >= 0 {
+			end++
+		}
+		if end == 1 {
+			return `\` + s[:1], 1
+		}
+		v, _ := strconv.ParseUint(s[1:end], 16, 32)
+		return string(rune(v)), end
+	case s[0] == '0' && inB:
+		start = 1
+	case s[0] < '0' || s[0] > '7':
+		return `\` + s[:1], 1
+	}
+	end := start
+	for end < len(s) && end-start < most && strings.IndexByte(digits, s[end]) >= 0 {
+		end++
+	}
+	if end == start {
+		return `\` + s[:end], end
+	}
+	v, _ := strconv.ParseUint(s[start:end], base, 32)
+	return string([]byte{byte(v)}), end // \440 wraps to a space, as in bash
 }
 
 // stdinText is the heredoc or here-string a command reads on stdin.
@@ -378,6 +676,8 @@ var wrappers = map[string]wrapper{
 	"stdbuf":  {"eio", []string{"--error", "--input", "--output"}},
 	"time":    {"fo", []string{"--format", "--output"}}, // the time program; the time keyword parses as such
 	"xargs":   {"adEIJLnPRsS", []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}},
+	// macOS: caffeinate -i git push, arch -arm64 git push
+	"caffeinate": {"tw", nil}, "arch": {}, // stripWrappers reads arch's options itself
 }
 
 var assignWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -394,7 +694,17 @@ func stripWrappers(w []string) []string {
 		if !ok {
 			return w
 		}
-		w = skipFlags(w[1:], wr.short, wr.long...)
+		rest := w[1:]
+		if name == "arch" { // arch's options: -arch NAME, -e VAR=VALUE, -d VAR, -NAME (-arm64, -x86_64, -arm64e), -32, -64, -c
+			for len(rest) > 0 && strings.HasPrefix(rest[0], "-") && rest[0] != "--" {
+				n := 1
+				if (rest[0] == "-arch" || rest[0] == "-e" || rest[0] == "-d") && len(rest) > 1 {
+					n = 2
+				}
+				rest = rest[n:]
+			}
+		}
+		w = skipFlags(rest, wr.short, wr.long...)
 		for len(w) > 0 && assignWord.MatchString(w[0]) {
 			w = w[1:]
 		}

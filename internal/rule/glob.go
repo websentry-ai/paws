@@ -2,6 +2,7 @@ package rule
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -11,8 +12,12 @@ import (
 // Secrets/a.env is the same file as secrets/a.env.
 const foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
-// wslDrive is a Windows drive as WSL mounts it under Linux (/mnt/c/...): NTFS, which ignores case.
-var wslDrive = regexp.MustCompile(`^/mnt/[a-zA-Z]/`)
+// onWSL is set under WSL, which sets WSL_DISTRO_NAME in every process it starts. There wslDrive is a Windows drive
+// (/mnt/c/...): NTFS, which ignores case. On other Linux a /mnt/c folder is an ordinary one.
+var (
+	onWSL    = runtime.GOOS == "linux" && os.Getenv("WSL_DISTRO_NAME") != ""
+	wslDrive = regexp.MustCompile(`^/mnt/[a-zA-Z]/`)
+)
 
 // SlashPath is a Windows path (C:\Users\..., \\server\share\...) with forward slashes, as file globs match it;
 // any other path as it is, since a backslash is an ordinary character in a Unix file name.
@@ -28,7 +33,7 @@ func SlashPath(p string) string {
 // drive in WSL), a path that differs only in case is the same file, so it matches too: Secrets/a.env is in secrets/**.
 // Only file_glob folds: a when: no-edit-matching glob that matched more would lift a gate on an edit of another file.
 func (r *Rule) matchesFile(p string) bool {
-	return r.fileRe.MatchString(p) || (foldCase || wslDrive.MatchString(p)) && r.fileFoldRe.MatchString(p)
+	return r.fileRe.MatchString(p) || (foldCase || onWSL && wslDrive.MatchString(p)) && r.fileFoldRe.MatchString(p)
 }
 
 // globRegexp compiles a file glob into a regexp over an absolute path.

@@ -361,6 +361,23 @@ func TestSyncResendsAFailedBatchWithTheSamePositions(t *testing.T) {
 	}
 }
 
+// Two hooks can append out of ts order. The upload goes in position order, so the cursor ends at the furthest record
+// and nothing is sent twice.
+func TestSyncSendsRecordsInPositionOrder(t *testing.T) {
+	home, srv := syncEnv(t)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"),
+		rec("2026-10-01T10:00:01Z", "late"), rec("2026-10-01T10:00:00Z", "early"), rec("2026-10-01T10:00:00Z", "early2"))
+	for range 2 {
+		if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+			t.Fatalf("sync: exit %d %q", code, out)
+		}
+	}
+	if sent := sentRecords(t, srv.bodies); fmt.Sprint(sent) != "[[early early2 late]]" {
+		t.Errorf("requests carried %v, want [[early early2 late]]", sent)
+	}
+}
+
 func TestSyncBatchesAndResumesAfterRevokedLogin(t *testing.T) {
 	home, srv := syncEnv(t, http.StatusOK, http.StatusUnauthorized)
 	var lines []string

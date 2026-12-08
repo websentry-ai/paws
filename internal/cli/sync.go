@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -382,6 +383,9 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 		}
 		f.Close()
 	}
+	// In position order: a hook that took its ts before another's can append after it. Each batch then ends at its
+	// furthest position, which the cursor saves and the portal keeps; a record after a batch is never below it.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].after.TS < out[j].after.TS })
 	return out
 }
 

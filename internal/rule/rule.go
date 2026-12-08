@@ -100,6 +100,7 @@ type Rule struct {
 	Body       string         `yaml:"-"` // the markdown after the frontmatter: the rule's README
 	re         *regexp.Regexp `yaml:"-"`
 	fileRe     *regexp.Regexp `yaml:"-"`
+	fileFoldRe *regexp.Regexp `yaml:"-"` // fileRe without case, for a file system that ignores it (see matchesFile)
 }
 
 // Kind maps a paws event to its rule kind; unknown events map to "".
@@ -186,7 +187,7 @@ func Parse(data []byte, path string) (*Rule, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bad file_glob: %w", err)
 		}
-		r.fileRe = re
+		r.fileRe, r.fileFoldRe = re, regexp.MustCompile("(?i)"+re.String())
 	}
 	for _, c := range r.When {
 		if c.Kind == WhenNewFile && Kind(r.Event) != KindTool {

@@ -51,7 +51,7 @@ Per tool, `pre-tool` matches against:
 |---|---|
 | `tool` | a name, a pattern where `*` stands for any characters (e.g. `mcp__slack__*`, `mcp__*__get_issue`), an `A\|B` list, or omitted for any |
 | `command_regex` | Go RE2 regex over the target; for Bash, over each command in it (see below) |
-| `file_glob` | `**`, `*`, `?`, `{a,b}` over the absolute path; Read/Write/Edit/NotebookEdit only; ignores case on macOS and Windows, whose file systems do (`secrets/**` matches `Secrets/a.env`) |
+| `file_glob` | `**`, `*`, `?`, `{a,b}` over the absolute path; Read/Write/Edit/NotebookEdit only; ignores case on macOS, on Windows and on a Windows drive in WSL (`/mnt/c/...`), whose file systems do (`secrets/**` matches `Secrets/a.env`); other Linux paths match by exact case, also on a mount that ignores case |
 | `mcp_action` | `send`, `create`, `update`, `delete` (or `A\|B`): MCP tools whose name says so |
 
 ### Bash: one command at a time
@@ -103,7 +103,7 @@ One condition, or a list where every condition must hold.
 | `dependency:PKG` | the repo root lists PKG as a dependency: package.json (4 dependency maps), go.mod direct requires (full path, or last element without `/vN`), Cargo.toml dependency tables (key or `package` rename), pyproject.toml dependency tables, requirements.txt |
 | `repo-marker:PATH` | PATH exists under the repo root |
 | `new-file` | the Read/Write/Edit target does not exist yet |
-| `no-edit-matching:GLOB` | no successful Edit/Write on a matching path in the last 1 MB of the transcript (denied or failed edits don't count; very long sessions forget older edits) |
+| `no-edit-matching:GLOB` | no successful Edit/Write on a matching path (exact case on every system) in the last 1 MB of the transcript (denied or failed edits don't count; very long sessions forget older edits) |
 | `agent-count>N` | the agent spawned more than N subagents since the last prompt you typed |
 
 The repo root is the nearest directory with `.git` above the agent's cwd.

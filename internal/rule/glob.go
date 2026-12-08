@@ -8,8 +8,11 @@ import (
 )
 
 // foldCase is set where the file system ignores case by default (APFS on macOS, NTFS on Windows): there
-// Secrets/a.env is the same file as secrets/a.env, so a glob matches either. Linux keeps case.
+// Secrets/a.env is the same file as secrets/a.env.
 const foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// wslDrive is a Windows drive as WSL mounts it under Linux (/mnt/c/...): NTFS, which ignores case.
+var wslDrive = regexp.MustCompile(`^/mnt/[a-zA-Z]/`)
 
 // SlashPath is a Windows path (C:\Users\..., \\server\share\...) with forward slashes, as file globs match it;
 // any other path as it is, since a backslash is an ordinary character in a Unix file name.
@@ -21,6 +24,13 @@ func SlashPath(p string) string {
 	return p
 }
 
+// matchesFile reports whether file_glob names path p. Where the file system ignores case (macOS, Windows, a Windows
+// drive in WSL), a path that differs only in case is the same file, so it matches too: Secrets/a.env is in secrets/**.
+// Only file_glob folds: a when: no-edit-matching glob that matched more would lift a gate on an edit of another file.
+func (r *Rule) matchesFile(p string) bool {
+	return r.fileRe.MatchString(p) || (foldCase || wslDrive.MatchString(p)) && r.fileFoldRe.MatchString(p)
+}
+
 // globRegexp compiles a file glob into a regexp over an absolute path.
 //
 //	**       any characters, across directories
@@ -29,12 +39,9 @@ func SlashPath(p string) string {
 //	{a,b}    either alternative (no nesting)
 //
 // A relative glob matches at any directory boundary, so "src/**/*.ts" matches
-// /home/me/repo/src/a/b.ts. An absolute glob is anchored at the root. It ignores case where foldCase is set.
+// /home/me/repo/src/a/b.ts. An absolute glob is anchored at the root.
 func globRegexp(glob string) (*regexp.Regexp, error) {
 	var b strings.Builder
-	if foldCase {
-		b.WriteString("(?i)")
-	}
 	if strings.HasPrefix(glob, "/") {
 		b.WriteString("^")
 	} else {

@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/websentry-ai/paws/internal/rule"
@@ -243,7 +244,7 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 		{filepath.Join(root, "apps", "web", "x.ts"), false},
 		{filepath.Join(root, "apps") + string(filepath.Separator) + filepath.Join("..", "packages", "shared", "x.ts"), true}, // ".." and no link
 		{filepath.Join(root, "apps", "web", "evil.ts"), true},
-		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), true}, // ".." leaves the folder the link led to
+		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), runtime.GOOS != "windows"}, // ".." leaves the folder the link led to; Windows drops it by text
 		{filepath.Join(root, "apps", "web", "loop", "x.ts"), false},
 		{filepath.Join(root, "apps", "web", "nope") + string(filepath.Separator) + filepath.Join("..", "shared", "x.ts"), true}, // a folder not there yet, then ".."
 	} {
@@ -266,8 +267,8 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !Applies(nf, Event{Kind: rule.KindTool, Tool: "Write", Target: filepath.Join("apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), Cwd: root}) {
-		t.Error("new-file through deep/..: want applies")
+	if got := Applies(nf, Event{Kind: rule.KindTool, Tool: "Write", Target: filepath.Join("apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), Cwd: root}); got != (runtime.GOOS != "windows") {
+		t.Errorf("new-file through deep/..: applies = %v (on Windows the path is apps\\web\\y.ts, which exists)", got)
 	}
 	if Applies(r, Event{Kind: rule.KindTool, Tool: "Read", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
 		t.Error("a Read is not a tool the rule names")

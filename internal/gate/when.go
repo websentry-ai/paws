@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -40,6 +41,9 @@ func matchesRealPath(r *rule.Rule, ev Event) bool {
 			return false
 		}
 		p = ev.Cwd + string(filepath.Separator) + p // not Join: it would drop a ".." before the links are followed
+	}
+	if runtime.GOOS == "windows" {
+		p = filepath.Clean(p) // Windows itself drops a ".." by text, before the file system follows any link
 	}
 	hops := 0
 	return r.MatchesFileAt(ev.Tool, ev.Target, realPath(p, &hops))

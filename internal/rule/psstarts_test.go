@@ -30,8 +30,8 @@ func TestPsStartsAtCommandStarts(t *testing.T) {
 
 // A 20 MB line bash can't parse used to take about 18 s to match, past the harness's 15 s hook timeout.
 func TestHugeUnparsableLineMatchesInTime(t *testing.T) {
-	if testing.Short() {
-		t.Skip("20 MB line")
+	if testing.Short() || raceOn {
+		t.Skip("20 MB line; the race detector slows matching about tenfold")
 	}
 	line := "git commit -m x && { echo " + strings.Repeat("x", 20<<20) + " }"
 	r := &Rule{Event: "pre-commit", Matcher: Matcher{Tool: "Bash"}}

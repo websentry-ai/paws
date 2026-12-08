@@ -119,9 +119,18 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 		needles = append(needles, []byte(id))
 	}
 	changed := skillChanged(skill, cwd)
-	// A load of the skill's own SKILL.md that came before it changed gave the agent an older skill. A plugin's skill
-	// of that name (mp:tdd) is another file, so the local SKILL.md changing doesn't make it stale.
-	fresh := func(e transcriptEntry, name string) bool { return name != skill || loadedSince(e, changed) }
+	// A load that came before its SKILL.md changed gave the agent an older skill. A plugin's skill of that name (mp:tdd)
+	// is another file: its own copy in the plugins folder decides.
+	pluginChanged := map[string]time.Time{}
+	fresh := func(e transcriptEntry, name string) bool {
+		if name == skill {
+			return loadedSince(e, changed)
+		}
+		if _, ok := pluginChanged[name]; !ok {
+			pluginChanged[name] = pluginSkillChanged(name, cwd)
+		}
+		return loadedSince(e, pluginChanged[name])
+	}
 	loaded := scanLines(lines, path, needles, func(e transcriptEntry) bool {
 		if e.Type == requestBlob {
 			// A tool_result answering a Skill tool_use for this skill, not an error. The pairing
@@ -291,12 +300,43 @@ func readLoads(r FileRead, skill string) bool {
 	if i <= 0 || skill[i+1:] != r.Skill {
 		return false
 	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(r.File))) // <plugin>/skills/<skill>/SKILL.md
+	return inPlugin(r.File, skill[:i])
+}
+
+// inPlugin reports whether file, a <plugin>/skills/<skill>/SKILL.md, is in the plugin whose
+// .claude-plugin/plugin.json names it plugin.
+func inPlugin(file, plugin string) bool {
+	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
 	data, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
-	var plugin struct {
+	var p struct {
 		Name string `json:"name"`
 	}
-	return err == nil && json.Unmarshal(data, &plugin) == nil && plugin.Name == skill[:i]
+	return err == nil && json.Unmarshal(data, &p) == nil && p.Name == plugin
+}
+
+// pluginSkillChanged is when the newest copy of a plugin's skill (mp:tdd) under Claude Code's plugins folder last
+// changed: a cache/<marketplace>/<plugin>/<version> or marketplaces/<marketplace>/plugins/<plugin> folder, say. Zero
+// when paws finds none (a --plugin-dir plugin).
+func pluginSkillChanged(name, cwd string) time.Time {
+	i := strings.LastIndexByte(name, ':')
+	if i <= 0 || strings.ContainsAny(name, "*?[\\/") {
+		return time.Time{}
+	}
+	var newest time.Time
+	_, trees := SkillRoots(cwd)
+	for _, tree := range trees {
+		pattern := tree
+		for range 4 { // the plugin folder is 1 to 4 levels below the plugins folder
+			pattern = filepath.Join(pattern, "*")
+			files, _ := filepath.Glob(filepath.Join(pattern, "skills", name[i+1:], "SKILL.md"))
+			for _, f := range files {
+				if st, err := os.Stat(f); err == nil && st.ModTime().After(newest) && inPlugin(f, name[:i]) {
+					newest = st.ModTime()
+				}
+			}
+		}
+	}
+	return newest
 }
 
 var toolUseType = []byte(`"type":"tool_use"`)

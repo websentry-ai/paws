@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Line shapes below are copied from real Claude Code transcripts, including the
@@ -342,5 +343,31 @@ func TestPluginSkillReadCounts(t *testing.T) {
 		if got := skillLoaded(write(t, read(c.file)...), c.rule, DefaultSkillWindow, ""); got != c.want {
 			t.Errorf("read %s, rule skill %q: loaded = %v, want %v", c.file, c.rule, got, c.want)
 		}
+	}
+}
+
+// A plugin load goes stale when that plugin's own SKILL.md changed after it.
+func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	root := filepath.Join(home, ".claude", "plugins", "cache", "mkt", "mp", "1.0.0")
+	mustWrite(t, filepath.Join(root, ".claude-plugin", "plugin.json"), `{"name":"mp"}`)
+	file := filepath.Join(root, "skills", "tdd", "SKILL.md")
+	mustWrite(t, file, "---\nname: tdd\n---\n")
+	log := write(t,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:01Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: mp:tdd"}]},"toolUseResult":{"success":true,"commandName":"mp:tdd"}}`,
+		lnAssistant)
+	if skillLoaded(log, "tdd", DefaultSkillWindow, "") {
+		t.Error("mp's tdd changed after the load: want not loaded")
+	}
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !skillLoaded(log, "tdd", DefaultSkillWindow, "") {
+		t.Error("mp's tdd unchanged since the load: want loaded")
 	}
 }

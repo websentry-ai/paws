@@ -368,6 +368,9 @@ func printfOutput(format string, args []string) string {
 							base = 16
 						}
 						a = strconv.FormatInt(n, base)
+						if digits := strings.TrimPrefix(a, "-"); prec > len(digits) { // %.4d 777 prints 0777
+							a = a[:len(a)-len(digits)] + strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
+						}
 						if format[j] == 'X' {
 							a = strings.ToUpper(a)
 						}

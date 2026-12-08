@@ -1,6 +1,9 @@
 package rule
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 func TestMCPActionClassifiesRealToolNames(t *testing.T) {
 	cases := map[string]string{
@@ -206,5 +209,30 @@ func TestFileGlobMatchesWindowsPaths(t *testing.T) {
 		if got := r.Matches("Edit", path); got != want {
 			t.Errorf("Matches(Edit, %q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// macOS and Windows file systems ignore case by default, so a Write to Secrets/a.env lands in the folder secrets/**
+// names: there a file glob ignores case. Linux file systems keep it, and so does the glob.
+func TestFileGlobCaseFollowsFileSystem(t *testing.T) {
+	r := mustRule(t, "---\nname: x\nevent: pre-tool\nmatcher:\n  file_glob: \"secrets/**/*.env\"\naction:\n  type: require-skill\n  skill: s\n---\n")
+	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	for path, want := range map[string]bool{
+		"/repo/secrets/a.env":             true,
+		"/repo/Secrets/a.env":             fold,
+		"/repo/SECRETS/prod/A.ENV":        fold,
+		`C:\Users\dev\repo\Secrets\a.env`: fold,
+		"/repo/secretsx/a.env":            false,
+	} {
+		if got := r.Matches("Write", path); got != want {
+			t.Errorf("Matches(Write, %q) = %v, want %v", path, got, want)
+		}
+	}
+	c, err := parseCondition("no-edit-matching:**/*.test.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Glob.MatchString("/repo/src/A.Test.ts"); got != fold {
+		t.Errorf("no-edit-matching on A.Test.ts = %v, want %v", got, fold)
 	}
 }

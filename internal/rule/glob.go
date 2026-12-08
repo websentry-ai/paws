@@ -3,8 +3,13 @@ package rule
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 )
+
+// foldCase is set where the file system ignores case by default (APFS on macOS, NTFS on Windows): there
+// Secrets/a.env is the same file as secrets/a.env, so a glob matches either. Linux keeps case.
+const foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 // SlashPath is a Windows path (C:\Users\..., \\server\share\...) with forward slashes, as file globs match it;
 // any other path as it is, since a backslash is an ordinary character in a Unix file name.
@@ -24,9 +29,12 @@ func SlashPath(p string) string {
 //	{a,b}    either alternative (no nesting)
 //
 // A relative glob matches at any directory boundary, so "src/**/*.ts" matches
-// /home/me/repo/src/a/b.ts. An absolute glob is anchored at the root.
+// /home/me/repo/src/a/b.ts. An absolute glob is anchored at the root. It ignores case where foldCase is set.
 func globRegexp(glob string) (*regexp.Regexp, error) {
 	var b strings.Builder
+	if foldCase {
+		b.WriteString("(?i)")
+	}
 	if strings.HasPrefix(glob, "/") {
 		b.WriteString("^")
 	} else {

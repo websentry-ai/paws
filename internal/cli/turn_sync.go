@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/websentry-ai/paws/internal/filelock"
 	"github.com/websentry-ai/paws/internal/gate"
 )
 
@@ -137,17 +138,17 @@ func lockSyncRound() (unlock func(), ok bool) {
 		if err != nil {
 			return nil, false
 		}
-		if ok, err := tryLockFile(f); err != nil || !ok {
+		if ok, err := filelock.TryLock(f); err != nil || !ok {
 			f.Close()
 			return nil, false
 		}
 		if lockedPathStill(f, path) {
 			return func() {
-				unlockFile(f)
+				filelock.Unlock(f)
 				f.Close()
 			}, true
 		}
-		unlockFile(f) // the file was removed (uninstall) between open and lock: lock the one the path names now
+		filelock.Unlock(f) // the file was removed (uninstall) between open and lock: lock the one the path names now
 		f.Close()
 	}
 	return nil, false

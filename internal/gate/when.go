@@ -35,7 +35,7 @@ func conditionHolds(c rule.Condition, ev Event) bool {
 		return err == nil
 	case rule.WhenNewFile:
 		path := ev.Target
-		if !fileTool(ev.Tool) || path == "" {
+		if !rule.FileTool(ev.Tool) || path == "" {
 			return false
 		}
 		if !filepath.IsAbs(path) {
@@ -49,10 +49,6 @@ func conditionHolds(c rule.Condition, ev Event) bool {
 		return ev.session().AgentsSinceUserTurn() > c.N
 	}
 	return false
-}
-
-func fileTool(tool string) bool {
-	return tool == "Read" || tool == "Write" || tool == "Edit" || tool == "NotebookEdit"
 }
 
 // RepoRoot is the nearest ancestor of cwd holding .git, or cwd itself: where a harness's project skills live.

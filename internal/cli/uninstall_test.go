@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/websentry-ai/paws/internal/filelock"
 )
 
 // uninstallFixture sets up a machine with paws fully installed under a temp HOME: a global and a project hook, packs
@@ -95,7 +97,7 @@ func TestUninstallRemovesEverythingPawsAddedAndNothingElse(t *testing.T) {
 		filepath.Join(f.pawsHome, "packs"), filepath.Join(f.pawsHome, "installed.yaml"),
 		filepath.Join(f.pawsHome, "credentials.json"), filepath.Join(f.pawsHome, "portal"),
 		filepath.Join(f.home, ".claude", "skills", "git"))
-	if openFilesRemovable { // Windows can't delete the lock's file while uninstall holds it: the empty file stays
+	if filelock.OpenFilesRemovable { // Windows can't delete the lock's file while uninstall holds it: the empty file stays
 		gone(t, filepath.Join(f.pawsHome, "credentials.json.lock"))
 	}
 	if hasPawsHook(filepath.Join(f.home, ".claude", "settings.json")) {

@@ -232,7 +232,49 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo cmd /c git push`, false, false},
 		{`try { x } catch [A], [B] { git push }`, false, true},
 		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
-		{`() git push`, false, true},     // zsh runs an anonymous function where it stands; this panicked
+		{`() git push`, false, true},            // zsh runs an anonymous function where it stands; this panicked
+		{`caffeinate -i git push`, false, true}, // macOS's caffeinate and arch run the rest
+		{`caffeinate -t 600 git commit -m x`, true, false},
+		{`arch -arm64 git push`, false, true},
+		{`arch -arch x86_64 -e A=1 git commit -m x`, true, false},
+		{`printf 'git push\n' | sh`, false, true}, // printf into a shell, as echo
+		{`printf '%s\n' 'git commit -m x' | bash`, true, false},
+		{`printf 'git push\n'`, false, false},
+		{`printf -v x 'git push' | sh`, false, false},
+		{`printf 'git %s\n' push | sh`, false, true}, // printf's format is applied to its arguments
+		{`printf '%s %s\n' git push | sh`, false, true},
+		{`printf 'gi%sh\n' 't pus' | sh`, false, true},
+		{`printf '%.3s %s' gitx push | sh`, false, true},
+		{`printf '%b' 'git push\n' | sh`, false, true},
+		{`printf 'git\040push\n' | sh`, false, true},
+		{`printf 'git\x20push' | bash`, false, true},
+		{`printf 'echo %s\n' 'git push' | sh`, false, false},
+		{`printf 'git%1spush\n' '' | sh`, false, true}, // a width pads with spaces, which can split words
+		{`printf 'git%*spush\n' 1 '' | sh`, false, true},
+		{`printf '%-4spush' git | sh`, false, true},
+		{`printf 'git push' | bash`, false, true},
+		{`printf '\U00000067it push' | bash`, false, true},
+		{`printf -- '-x\ngit push\n' | sh`, false, true},
+		{`printf '%q\n' 'git push' | sh`, false, false}, // %q quotes: the shell runs a program named "git push"
+		{`printf 'git %q\n' push | sh`, false, true},
+		{`printf 'git%*spush\n' -1 '' | sh`, false, true}, // a negative * width pads on the right
+		{`printf 'git\440push' | sh`, false, true},        // \440 wraps to a space
+		{`printf '%2$s %1$s\n' push git | sh`, false, true},
+		{`printf 'git %ls\n' push | sh`, false, true},
+		{`printf '%b' 'git push\c' | sh`, false, true},
+		{`printf '%b' 'echo x\c git push' | sh`, false, false},
+		{`printf 'git%1spush\c' '' | sh`, false, true},
+		{`printf 'echo \c\ngit push\n' | bash`, false, true}, // bash prints the \c and goes on
+		{"printf '%070000d' " + strings.Repeat("z", 65537) + " | sh", false, false},
+		{"printf 'git push;" + strings.Repeat(" ", 1000) + "%s' " + strings.Repeat("'' ", 70) + "| sh", false, true}, // a command in a format that repeats past 64 KiB
+		{"printf '%sgit push' '" + strings.Repeat("x", 70000) + ";' | sh", false, true},
+		{`printf '%9223372036854775808s' x | sh`, false, false}, // a huge width doesn't panic
+		{`printf '%-9223372036854775808s' x | sh`, false, false},
+		{`printf 'git%*spush' -9223372036854775808 '' | sh`, false, true},
+		{"printf '%s\\n" + strings.Repeat(" ", 30000) + "' " + strings.Repeat(": ", 40) + "'git push' | sh", false, true}, // too long to model: each argument is a line
+		{`arch -e A=1 -arch x86_64 git push`, false, true},                                                                // arch's options in any order; -arm64e is an arch, not -e
+		{`arch -arm64e git push`, false, true},
+		{`arch -d FOO -x86_64 git commit -m x`, true, false},
 		{`() { git push }`, false, true}, // zsh's lines that bash refuses (macOS's default shell runs them)
 		{`(){ git commit -m x; }`, true, false},
 		{`function { git push; }`, false, true},
@@ -359,6 +401,43 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 	}
 	if !sudo.Matches("Bash", `sudo npm install x`) {
 		t.Error("a rule about sudo itself still sees it")
+	}
+	chmod := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+777\naction:\n  type: require-skill\n  skill: s\n---\n")
+	for _, line := range []string{`printf 'chmod %o /x\n' 511 | sh`, `printf 'chmod %d /x\n' 0x309 | sh`, `printf 'chmod %o /x\n' "'ǿ" | sh`,
+		`printf 'chmod %d /x\n' 777abc | sh`, `printf 'chmod %05.3d /x' 777 | sh`} {
+		if !chmod.Matches("Bash", line) {
+			t.Errorf("printf's numeric conversion: %q prints chmod 777", line)
+		}
+	}
+	zeros := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+0777\\b\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !zeros.Matches("Bash", `printf 'chmod %04d /x' 777 | sh`) || !zeros.Matches("Bash", `printf 'chmod %.4d /x' 777 | sh`) {
+		t.Error("printf's %04d pads with zeros")
+	}
+	if !zeros.Matches("Bash", `printf 'chmod %#o /x' 511 | sh`) {
+		t.Error("printf's alternate-form octal prints a leading 0")
+	}
+	for format, want := range map[string]string{ // as bash's printf prints 511 and -5
+		"%#o": "0777", "%#.4o": "0777", "%#x": "0x1ff", "%#06x": "0x01ff", "%#X": "0X1FF", "%+d": "+511", "% d": " 511",
+		"%+05d": "+0511", "%05d": "00511", "%+o": "777", "%05.3d": " 511", // the model pads with one space, which splits words as many do
+	} {
+		if got := printfOutput(format, []string{"511"}); got != want {
+			t.Errorf("printf %q 511: got %q, want %q", format, got, want)
+		}
+	}
+	for arg, want := range map[string]string{"'A": "65", `"B`: "66", "'": "0", "": "0", "777abc": "777", "abc": "0",
+		" -12z": "-12", "0x1fg": "31", "019": "1", "+5": "5"} { // a quoted character is its code
+		if got := printfOutput("%d", []string{arg}); got != want {
+			t.Errorf("printf %%d %q: got %q, want %q", arg, got, want)
+		}
+	}
+	for format, want := range map[string]string{"%+d": "-5", "%+05d": "-0005", "%05d": "-0005", "%#x": "0"} {
+		arg := "-5"
+		if format == "%#x" {
+			arg = "0"
+		}
+		if got := printfOutput(format, []string{arg}); got != want {
+			t.Errorf("printf %q %s: got %q, want %q", format, arg, got, want)
+		}
 	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
 	if !caret.Matches("Bash", "=npm install posthog-js") {

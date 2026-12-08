@@ -263,7 +263,11 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`printf 'git %ls\n' push | sh`, false, true},
 		{`printf '%b' 'git push\c' | sh`, false, true},
 		{`printf '%b' 'echo x\c git push' | sh`, false, false},
-		{`arch -e A=1 -arch x86_64 git push`, false, true}, // arch's options in any order; -arm64e is an arch, not -e
+		{`printf '%9223372036854775808s' x | sh`, false, false}, // a huge width doesn't panic
+		{`printf '%-9223372036854775808s' x | sh`, false, false},
+		{`printf 'git%*spush' -9223372036854775808 '' | sh`, false, true},
+		{"printf '%s\\n" + strings.Repeat(" ", 30000) + "' " + strings.Repeat(": ", 40) + "'git push' | sh", false, true}, // too long to model: each argument is a line
+		{`arch -e A=1 -arch x86_64 git push`, false, true},                                                                // arch's options in any order; -arm64e is an arch, not -e
 		{`arch -arm64e git push`, false, true},
 		{`arch -d FOO -x86_64 git commit -m x`, true, false},
 		{"()\\iex Start-Process   ", false, false},

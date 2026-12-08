@@ -272,12 +272,12 @@ func printed(st *syntax.Stmt) (string, bool) {
 }
 
 // printfOutput is what printf prints for format and args: the format's escapes read and each % conversion filled
-// from the next argument (padded to its width, cut to its precision, %q quoted for the shell), the format reused
-// while arguments remain, as bash and zsh do.
+// from the next argument (cut to its precision, %q quoted for the shell), the format reused while arguments
+// remain, as bash and zsh do. Padding to a width is one space: as many spaces split the words the same way.
 func printfOutput(format string, args []string) string {
 	var out strings.Builder
 	all, positional := args, false
-	for out.Len() < 1<<20 { // a cap: a format can repeat once per argument
+	for {
 		used := 0
 		next := func() string {
 			if len(args) == 0 {
@@ -288,6 +288,9 @@ func printfOutput(format string, args []string) string {
 			return a
 		}
 		for i := 0; i < len(format); i++ {
+			if out.Len() > maxScriptBytes { // too long to parse as a script: read each argument as a line instead
+				return strings.Join(all, "\n")
+			}
 			switch c := format[i]; {
 			case c == '\\':
 				r, n := printfEscape(format[i+1:], false)
@@ -313,10 +316,10 @@ func printfOutput(format string, args []string) string {
 					if format[j] == '*' {
 						width, _ = strconv.Atoi(next())
 						if width < 0 { // a negative * width is the - flag
-							left, width = true, -width
+							left, width = true, -max(width, -1<<20)
 						}
 					} else {
-						width = width*10 + int(format[j]-'0')
+						width = min(width*10+int(format[j]-'0'), 1<<20)
 					}
 					j++
 				}
@@ -356,7 +359,10 @@ func printfOutput(format string, args []string) string {
 				if prec >= 0 && prec < len(a) && strings.IndexByte("sb", format[j]) >= 0 {
 					a = a[:prec]
 				}
-				pad := strings.Repeat(" ", max(min(width, 1<<16)-len(a), 0))
+				pad := ""
+				if width > len(a) { // one space splits words as any padding does
+					pad = " "
+				}
 				if left {
 					a += pad
 				} else {
@@ -375,7 +381,6 @@ func printfOutput(format string, args []string) string {
 			return out.String()
 		}
 	}
-	return out.String()
 }
 
 // printfEscapes reads every backslash escape in s, as %b does; stop: s had \c, which ends printf's output.

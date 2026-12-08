@@ -388,6 +388,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 			t.Errorf("printf's numeric conversion: %q prints chmod 777", line)
 		}
 	}
+	if zeros := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+0777\\b\naction:\n  type: require-skill\n  skill: s\n---\n"); !zeros.Matches("Bash", `printf 'chmod %04d /x' 777 | sh`) {
+		t.Error("printf's %04d pads with zeros")
+	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")

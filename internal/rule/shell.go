@@ -302,7 +302,7 @@ func printfOutput(format string, args []string) string {
 				out.WriteByte('%')
 				i++
 			case c == '%':
-				j, width, prec, left := i+1, 0, -1, false
+				j, width, prec, left, zero := i+1, 0, -1, false, false
 				a, taken := "", false
 				if m := printfPosition.FindString(format[j:]); m != "" { // zsh's %2$s: argument 2
 					if n, _ := strconv.Atoi(m[:len(m)-1]); n <= len(all) {
@@ -311,7 +311,7 @@ func printfOutput(format string, args []string) string {
 					j, taken, positional = j+len(m), true, true
 				}
 				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
-					left = left || format[j] == '-'
+					left, zero = left || format[j] == '-', zero || format[j] == '0'
 					j++
 				}
 				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
@@ -376,8 +376,11 @@ func printfOutput(format string, args []string) string {
 					a = a[:prec]
 				}
 				pad := ""
-				if width > len(a) { // one space splits words as any padding does
+				if width > len(a) { // one space splits words as any padding does; %05d's zeros are part of the number
 					pad = " "
+					if zero && !left && strings.IndexByte("diuoxX", format[j]) >= 0 {
+						pad = strings.Repeat("0", min(width, maxScriptBytes)-len(a))
+					}
 				}
 				if left {
 					a += pad

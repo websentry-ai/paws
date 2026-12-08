@@ -437,3 +437,36 @@ func loadScanState() scanState {
 	}
 	return st
 }
+
+// Scan takes as uploaded exactly the action records sync sends after the login's cursor, also when parallel hooks
+// logged a second out of order: both place a record by the same rule.
+func TestScanCountsTheRecordsSyncSends(t *testing.T) {
+	home, _ := syncEnv(t)
+	log := filepath.Join(home, "audit.log")
+	act := func(ts, name string) string {
+		return fmt.Sprintf(`{"v":2,"ts":%q,"event":"action","session":"s","tool":"Bash","action":%q,"command":%q}`, ts, name, name)
+	}
+	appendLines(t, log, act("2026-10-01T10:00:01Z", "a"), act("2026-10-01T10:00:00Z", "b"), act("2026-10-01T10:00:01Z", "c"),
+		act("2026-10-01T10:00:00Z", "d"), act("2026-10-01T10:00:02Z", "e"))
+	paths := []string{log + ".1", log}
+	cursors := []syncCursor{{}}
+	for _, p := range pendingSync(paths, syncCursor{}) {
+		cursors = append(cursors, p.after)
+	}
+	for _, cur := range cursors {
+		var sent, taken []string
+		for _, p := range pendingSync(paths, cur) {
+			sent = append(sent, p.rec.(actionUpload).Action)
+		}
+		logged, _, err := loggedCalls(cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range logged["s"] {
+			taken = append(taken, c.action)
+		}
+		if fmt.Sprint(taken) != fmt.Sprint(sent) {
+			t.Errorf("from %+v: scan takes %v as uploaded, sync sends %v", cur, taken, sent)
+		}
+	}
+}

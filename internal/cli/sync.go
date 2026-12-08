@@ -95,6 +95,22 @@ type syncCursor struct {
 	N  int    `json:"count_at_ts"`
 }
 
+// covers reports whether the record at position p is at or before the cursor: sent already.
+func (c syncCursor) covers(p syncCursor) bool { return p.TS < c.TS || p.TS == c.TS && p.N <= c.N }
+
+// syncPositions gives each uploadable record, read in log order, its position as sync's cursor counts it. Sync and
+// scan both place records with it, so scan takes as uploaded exactly the records sync sends.
+type syncPositions struct{ atTS map[string]int }
+
+// next is the position of the next uploadable record, logged at ts.
+func (p *syncPositions) next(ts string) syncCursor {
+	if p.atTS == nil {
+		p.atTS = map[string]int{}
+	}
+	p.atTS[ts]++
+	return syncCursor{TS: ts, N: p.atTS[ts]}
+}
+
 type pendingRecord struct {
 	rec   any
 	after syncCursor // the cursor once this record is uploaded
@@ -330,7 +346,7 @@ func pendingRecords() ([]pendingRecord, error) {
 func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
-	atTS := map[string]int{}
+	var pos syncPositions
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -357,9 +373,8 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isRule && r.Verdict == "deny" {
 				deniedIn[key] = true
 			}
-			atTS[r.TS]++
-			after := syncCursor{TS: r.TS, N: atTS[r.TS]}
-			if after.TS < cur.TS || after.TS == cur.TS && after.N <= cur.N {
+			after := pos.next(r.TS)
+			if cur.covers(after) {
 				continue
 			}
 			if isOutcome {

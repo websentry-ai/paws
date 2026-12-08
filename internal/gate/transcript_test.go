@@ -344,6 +344,16 @@ func TestPluginSkillReadCounts(t *testing.T) {
 			t.Errorf("read %s, rule skill %q: loaded = %v, want %v", c.file, c.rule, got, c.want)
 		}
 	}
+	// A user skill folder with a plugin.json beside it is not a plugin.
+	mustWrite(t, filepath.Join(home, ".claude", ".claude-plugin", "plugin.json"), `{"name":"mp"}`)
+	user := filepath.Join(home, ".claude", "skills", "tdd", "SKILL.md")
+	mustWrite(t, user, "---\nname: tdd\n---\n")
+	if skillLoaded(write(t, read(user)...), "mp:tdd", DefaultSkillWindow, "") {
+		t.Error("read of ~/.claude/skills/tdd beside a plugin.json naming mp: want not loaded for mp:tdd")
+	}
+	if !skillLoaded(write(t, read(user)...), "tdd", DefaultSkillWindow, "") {
+		t.Error("read of ~/.claude/skills/tdd: want loaded for tdd")
+	}
 }
 
 // A plugin load goes stale when that plugin's own SKILL.md changed after it.

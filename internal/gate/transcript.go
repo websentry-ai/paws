@@ -277,7 +277,7 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 				continue
 			}
 			for _, r := range ReadsOf(b.Name, target, b.Input, cmp.Or(m.Cwd, cwd), false) {
-				if !readLoads(r, skill) {
+				if !readLoads(r, skill, cmp.Or(m.Cwd, cwd)) {
 					continue
 				}
 				r.At = m.Timestamp
@@ -291,8 +291,9 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 }
 
 // readLoads reports whether a read of a SKILL.md loads skill: the skill its folder names (tdd), or, for a rule that
-// names a plugin's skill (mp:tdd), that folder in the plugin whose .claude-plugin/plugin.json names it mp.
-func readLoads(r FileRead, skill string) bool {
+// names a plugin's skill (mp:tdd), that folder in a plugin under Claude Code's plugins folder whose
+// .claude-plugin/plugin.json names it mp. A skill folder the user or the repo writes is never a plugin's.
+func readLoads(r FileRead, skill, cwd string) bool {
 	if r.Skill == skill {
 		return true
 	}
@@ -300,7 +301,22 @@ func readLoads(r FileRead, skill string) bool {
 	if i <= 0 || skill[i+1:] != r.Skill {
 		return false
 	}
-	return inPlugin(r.File, skill[:i])
+	return underPlugins(r.File, cwd) && inPlugin(r.File, skill[:i])
+}
+
+// underPlugins reports whether file is under Claude Code's plugins folder, with symlinks resolved or not.
+func underPlugins(file, cwd string) bool {
+	_, trees := SkillRoots(cwd)
+	for _, tree := range trees {
+		for _, t := range forms(tree) {
+			for _, f := range forms(file) {
+				if strings.HasPrefix(f, t+string(filepath.Separator)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // inPlugin reports whether file, a <plugin>/skills/<skill>/SKILL.md, is in the plugin whose

@@ -301,18 +301,19 @@ func readLoads(r FileRead, skill, cwd string) bool {
 	if i <= 0 || skill[i+1:] != r.Skill {
 		return false
 	}
-	return underPlugins(r.File, cwd) && inPlugin(r.File, skill[:i])
+	// One path for both checks, the file with its links resolved: a link in a skill folder the repo writes, to a
+	// plugin's file, can't borrow a plugin.json beside the link.
+	file, err := filepath.EvalSymlinks(r.File)
+	return err == nil && underPlugins(file, cwd) && inPlugin(file, skill[:i])
 }
 
-// underPlugins reports whether file is under Claude Code's plugins folder, with symlinks resolved or not.
+// underPlugins reports whether file, its links resolved, is under Claude Code's plugins folder.
 func underPlugins(file, cwd string) bool {
 	_, trees := SkillRoots(cwd)
 	for _, tree := range trees {
 		for _, t := range forms(tree) {
-			for _, f := range forms(file) {
-				if strings.HasPrefix(f, t+string(filepath.Separator)) {
-					return true
-				}
+			if strings.HasPrefix(file, t+string(filepath.Separator)) {
+				return true
 			}
 		}
 	}

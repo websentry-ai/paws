@@ -354,6 +354,15 @@ func TestPluginSkillReadCounts(t *testing.T) {
 	if !skillLoaded(write(t, read(user)...), "tdd", DefaultSkillWindow, "") {
 		t.Error("read of ~/.claude/skills/tdd: want loaded for tdd")
 	}
+	// Nor is a link there to another plugin's file.
+	linked := filepath.Join(home, ".claude", "skills", "linked", "SKILL.md")
+	mustMkdir(t, filepath.Dir(linked))
+	if err := os.Symlink(other, linked); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	if skillLoaded(write(t, read(linked)...), "mp:linked", DefaultSkillWindow, "") {
+		t.Error("read of a link to other's SKILL.md beside a plugin.json naming mp: want not loaded for mp:linked")
+	}
 }
 
 // A plugin load goes stale when that plugin's own SKILL.md changed after it.

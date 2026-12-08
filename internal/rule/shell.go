@@ -323,6 +323,7 @@ func printfOutput(format string, args []string) string {
 				i++
 			case c == '%':
 				j, width, prec, left, zero := i+1, 0, -1, false, false
+				alt, sign := false, "" // the # flag, and the + or space flag's sign for a positive %d
 				a, taken := "", false
 				if m := printfPosition.FindString(format[j:]); m != "" { // zsh's %2$s: argument 2
 					if n, _ := strconv.Atoi(m[:len(m)-1]); n <= len(all) {
@@ -331,7 +332,10 @@ func printfOutput(format string, args []string) string {
 					j, taken, positional = j+len(m), true, true
 				}
 				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
-					left, zero = left || format[j] == '-', zero || format[j] == '0'
+					left, zero, alt = left || format[j] == '-', zero || format[j] == '0', alt || format[j] == '#'
+					if format[j] == '+' || format[j] == ' ' && sign == "" {
+						sign = string(format[j])
+					}
 					j++
 				}
 				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
@@ -367,7 +371,7 @@ func printfOutput(format string, args []string) string {
 				if !taken {
 					a = next()
 				}
-				stop := false
+				stop, prefix := false, "" // prefix: a number's sign and 0x, which zero padding goes after
 				switch format[j] {
 				case 'b':
 					a, stop = printfEscapes(a, true)
@@ -386,10 +390,22 @@ func printfOutput(format string, args []string) string {
 						case 'x', 'X':
 							base = 16
 						}
-						a = strconv.FormatInt(n, base)
-						if digits := strings.TrimPrefix(a, "-"); prec > len(digits) { // %.4d 777 prints 0777
-							a = a[:len(a)-len(digits)] + strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
+						digits := strconv.FormatInt(n, base)
+						if n < 0 {
+							prefix, digits = "-", digits[1:]
+						} else if format[j] == 'd' || format[j] == 'i' {
+							prefix = sign // %+d 1 prints +1
 						}
+						if prec > len(digits) { // %.4d 777 prints 0777
+							digits = strings.Repeat("0", min(prec, maxScriptBytes)-len(digits)) + digits
+						}
+						switch {
+						case alt && format[j] == 'o' && digits[0] != '0': // %#o 511 prints 0777
+							digits = "0" + digits
+						case alt && n != 0 && format[j] != 'o' && base == 16: // %#x 255 prints 0xff
+							prefix += "0" + string(format[j])
+						}
+						a = prefix + digits
 						if format[j] == 'X' {
 							a = strings.ToUpper(a)
 						}
@@ -403,6 +419,7 @@ func printfOutput(format string, args []string) string {
 					pad = " "
 					if zero && !left && strings.IndexByte("diuoxX", format[j]) >= 0 {
 						pad = strings.Repeat("0", max(min(width, maxScriptBytes)-len(a), 0))
+						a, pad = a[:len(prefix)]+pad+a[len(prefix):], "" // %#06x 255 prints 0x00ff
 					}
 				}
 				if left {

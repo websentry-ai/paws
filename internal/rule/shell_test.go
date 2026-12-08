@@ -408,8 +408,29 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 			t.Errorf("printf's numeric conversion: %q prints chmod 777", line)
 		}
 	}
-	if zeros := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+0777\\b\naction:\n  type: require-skill\n  skill: s\n---\n"); !zeros.Matches("Bash", `printf 'chmod %04d /x' 777 | sh`) || !zeros.Matches("Bash", `printf 'chmod %.4d /x' 777 | sh`) {
+	zeros := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^chmod\\s+0777\\b\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !zeros.Matches("Bash", `printf 'chmod %04d /x' 777 | sh`) || !zeros.Matches("Bash", `printf 'chmod %.4d /x' 777 | sh`) {
 		t.Error("printf's %04d pads with zeros")
+	}
+	if !zeros.Matches("Bash", `printf 'chmod %#o /x' 511 | sh`) {
+		t.Error("printf's alternate-form octal prints a leading 0")
+	}
+	for format, want := range map[string]string{ // as bash's printf prints 511 and -5
+		"%#o": "0777", "%#.4o": "0777", "%#x": "0x1ff", "%#06x": "0x01ff", "%#X": "0X1FF", "%+d": "+511", "% d": " 511",
+		"%+05d": "+0511", "%05d": "00511", "%+o": "777",
+	} {
+		if got := printfOutput(format, []string{"511"}); got != want {
+			t.Errorf("printf %q 511: got %q, want %q", format, got, want)
+		}
+	}
+	for format, want := range map[string]string{"%+d": "-5", "%+05d": "-0005", "%05d": "-0005", "%#x": "0"} {
+		arg := "-5"
+		if format == "%#x" {
+			arg = "0"
+		}
+		if got := printfOutput(format, []string{arg}); got != want {
+			t.Errorf("printf %q %s: got %q, want %q", format, arg, got, want)
+		}
 	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
 	if !caret.Matches("Bash", "=npm install posthog-js") {

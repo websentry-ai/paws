@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -207,5 +208,36 @@ func TestAgentCountIgnoresHarnessUserRecords(t *testing.T) {
 	ev.Transcript = write(t, lnUserTyped, lnAgent, lnCmdOut, lnSummary, lnNotify, lnToolRes)
 	if !Applies(r, ev) {
 		t.Error("harness-written user records must not reset the count")
+	}
+}
+
+// A file rule matches the file a path reaches through a linked folder: apps/web/shared links to packages/shared.
+func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
+	root := repoWith(t, map[string]string{"packages/shared/x.ts": "x"})
+	mustMkdir(t, filepath.Join(root, "apps", "web"))
+	if err := os.Symlink(filepath.Join(root, "packages", "shared"), filepath.Join(root, "apps", "web", "shared")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	r, err := rule.Parse([]byte("---\nname: shared\nevent: pre-tool\nmatcher:\n  tool: Write|Edit\n  file_glob: 'packages/shared/**'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(root, "apps", "web", "shared", "x.ts"), true},
+		{filepath.Join(root, "apps", "web", "shared", "new", "y.ts"), true}, // a file not there yet, in a linked folder
+		{filepath.Join("apps", "web", "shared", "x.ts"), true},             // relative to the session's folder
+		{filepath.Join(root, "packages", "shared", "x.ts"), true},
+		{filepath.Join(root, "apps", "web", "x.ts"), false},
+	} {
+		ev := Event{Kind: rule.KindTool, Tool: "Edit", Target: c.path, Cwd: root}
+		if got := Applies(r, ev); got != c.want {
+			t.Errorf("Edit %s: applies = %v, want %v", c.path, got, c.want)
+		}
+	}
+	if Applies(r, Event{Kind: rule.KindTool, Tool: "Read", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
+		t.Error("a Read is not a tool the rule names")
 	}
 }

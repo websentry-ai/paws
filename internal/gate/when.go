@@ -15,7 +15,8 @@ import (
 
 // Applies reports whether r matches ev and every `when:` condition holds.
 func Applies(r *rule.Rule, ev Event) bool {
-	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) {
+	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) &&
+		!matchesRealPath(r, ev) {
 		return false
 	}
 	for _, c := range r.When {
@@ -24,6 +25,39 @@ func Applies(r *rule.Rule, ev Event) bool {
 		}
 	}
 	return true
+}
+
+// matchesRealPath reports whether a file rule matches the file a call's path leads to through symlinks: an edit of
+// apps/web/shared/x.ts, where shared links to packages/shared, is an edit of packages/shared/x.ts. A path whose
+// folders hold no link is the path itself, which Matches already read.
+func matchesRealPath(r *rule.Rule, ev Event) bool {
+	if r.Matcher.FileGlob == "" || !rule.FileTool(ev.Tool) || !rule.MatchToolSpec(r.Matcher.Tool, ev.Tool) || ev.Target == "" {
+		return false
+	}
+	p := ev.Target
+	if !filepath.IsAbs(p) {
+		if ev.Cwd == "" {
+			return false
+		}
+		p = filepath.Join(ev.Cwd, p)
+	}
+	real := realPath(filepath.Clean(p))
+	return real != filepath.Clean(p) && r.Matches(ev.Tool, real)
+}
+
+// realPath is p with the symlinks of its deepest folder that exists resolved, and the rest (not created yet) joined
+// back on. The file itself is resolved too when it is a link.
+func realPath(p string) string {
+	rest := ""
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if d, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(d, rest)
+		}
+		if filepath.Dir(dir) == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 func conditionHolds(c rule.Condition, ev Event) bool {

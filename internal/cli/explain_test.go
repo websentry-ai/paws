@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -117,5 +118,55 @@ func TestExplainCountsTowardOtherRulesAndTakesJSON(t *testing.T) {
 	})
 	if !regexp.MustCompile(`no-key\s+FAIL`).MatchString(out) {
 		t.Errorf("Write JSON: %q", out)
+	}
+}
+
+func TestExplainInput(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		event string
+		tool  string
+		input map[string]any
+		src   string
+	}{
+		{"bash by default", []string{"git", "commit", "-m", "x"}, "PreToolUse", "Bash", map[string]any{"command": "git commit -m x"}, ""},
+		{"bash keeps json as text", []string{`{"command":"ls"}`}, "PreToolUse", "Bash", map[string]any{"command": `{"command":"ls"}`}, ""},
+		{"tool field", []string{"--tool", "Read", "/etc/hosts"}, "PreToolUse", "Read", map[string]any{"file_path": "/etc/hosts"}, ""},
+		{"tool takes whole json", []string{"--tool", "Write", `{"file_path":"a.go","content":"x"}`}, "PreToolUse", "Write", map[string]any{"file_path": "a.go", "content": "x"}, ""},
+		{"tool field over bad json", []string{"--tool", "Write", "{not json"}, "PreToolUse", "Write", map[string]any{"file_path": "{not json"}, ""},
+		{"mcp json", []string{"--tool", "mcp__s__t", `{"q":"x"}`}, "PreToolUse", "mcp__s__t", map[string]any{"q": "x"}, ""},
+		{"mcp text", []string{"--tool", "mcp__s__t", "plain", "words"}, "PreToolUse", "mcp__s__t", map[string]any{"input": "plain words"}, ""},
+		{"pre-commit is pre-tool", []string{"--event", "pre-commit", "git commit"}, "PreToolUse", "Bash", map[string]any{"command": "git commit"}, ""},
+		{"session start", []string{"--event", "session-start", "resume"}, "SessionStart", "", nil, "resume"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in, err := explainInput(c.args, strings.NewReader(""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if in.HookEventName != c.event || in.ToolName != c.tool || in.Source != c.src || !reflect.DeepEqual(in.ToolInput, c.input) {
+				t.Errorf("got event %q tool %q source %q input %v", in.HookEventName, in.ToolName, in.Source, in.ToolInput)
+			}
+		})
+	}
+}
+
+func TestExplainInputFromStdin(t *testing.T) {
+	in, err := explainInput([]string{"-"}, strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"x"},"cwd":"/r"}`))
+	if err != nil || in.ToolName != "Edit" || in.CWD != "/r" || in.ToolInput["file_path"] != "x" {
+		t.Errorf("stdin event: %+v, %v", in, err)
+	}
+	if _, err := explainInput([]string{"-"}, strings.NewReader("{")); err == nil || !strings.HasPrefix(err.Error(), "bad event json:") {
+		t.Errorf("bad json: %v", err)
+	}
+}
+
+func TestExplainInputRejectsBadFlags(t *testing.T) {
+	for _, args := range [][]string{{"--tool"}, {"x", "--event"}, {"--event", "post-tool", "x"}} {
+		if _, err := explainInput(args, strings.NewReader("")); err == nil {
+			t.Errorf("%q: no error", args)
+		}
 	}
 }

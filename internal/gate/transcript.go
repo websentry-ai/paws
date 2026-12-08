@@ -308,12 +308,20 @@ var blobDenyPrefix = regexp.MustCompile(`^PreToolUse:\S+ hook error: `)
 // userRejected opens the tool_result Claude Code writes for a call the user rejected at the permission prompt.
 const userRejected = "The user doesn't want to proceed with this tool use"
 
-// NeverRan reports whether an error tool_result's content (a string, or text blocks) is for a call that never ran:
-// one a PreToolUse hook refused ("PreToolUse:<Tool> hook error: <reason>"), or one the user rejected at the
-// permission prompt. Anchored at the start, so a command that ran and printed these words isn't read as one that
-// didn't.
+// NeverRan reports whether an error tool_result's content (a string, or text blocks read as one text) is for a call
+// that never ran: one a PreToolUse hook refused ("PreToolUse:<Tool> hook error: <reason>"), or one the user rejected
+// at the permission prompt. Anchored at the start, so a command that ran and printed these words isn't read as one
+// that didn't.
 func NeverRan(content json.RawMessage) bool {
-	s := strings.TrimPrefix(block{Content: content}.text(), "<tool_use_error>")
+	var s string
+	if json.Unmarshal(content, &s) != nil {
+		var parts []block
+		json.Unmarshal(content, &parts)
+		for _, p := range parts {
+			s += p.Text // no separator: a prefix split across blocks still reads whole
+		}
+	}
+	s = strings.TrimPrefix(s, "<tool_use_error>")
 	return blobDenyPrefix.MatchString(s) || strings.HasPrefix(s, userRejected)
 }
 

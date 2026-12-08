@@ -58,6 +58,8 @@ func TestNeverRan(t *testing.T) {
 		{"hook deny as text blocks", `[{"type":"text","text":"PreToolUse:Bash hook error: "},{"type":"text","text":"paws (x): no"}]`, true},
 		{"user rejected", `"The user doesn't want to proceed with this tool use. The tool use was rejected."`, true},
 		{"user rejected as text blocks", `[{"type":"text","text":"The user doesn't want to proceed with this tool use."}]`, true},
+		{"prefix split across blocks", `[{"type":"text","text":"PreToolUse:Bash hook "},{"type":"text","text":"error: no"}]`, true},
+		{"rejection split across blocks", `[{"type":"text","text":"The user doesn't want "},{"type":"text","text":"to proceed with this tool use."}]`, true},
 		{"with Error: prefix", `"Error: PreToolUse:Bash hook error: x"`, false},
 		{"no tool name", `"PreToolUse: hook error: x"`, false},
 		{"PostToolUse", `"PostToolUse:Bash hook error: x"`, false},

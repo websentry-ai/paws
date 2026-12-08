@@ -386,6 +386,9 @@ var assignWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 // runs git push.
 func stripWrappers(w []string) []string {
 	for len(w) > 0 {
+		if len(w[0]) > 1 && w[0][0] == '=' { // zsh runs =git as git's full path
+			w = append([]string{w[0][1:]}, w[1:]...)
+		}
 		name := path.Base(w[0])
 		wr, ok := wrappers[name]
 		if !ok {

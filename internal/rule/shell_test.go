@@ -246,6 +246,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`repeat 3 { git push && echo done }`, false, true},
 		{`repeat 2 { echo a; git commit -m x }`, true, false},
 		{`- git push`, false, true},
+		{`repeat 2 do echo a; git commit -m x; done`, true, false},
+		{`=git push`, false, true}, // zsh expands =git to git's path
 		{`echo repeat 1 git push`, false, false},
 		{`echo '() { git push }'`, false, false},
 		{`f() { git push }`, false, false}, // a zsh function nobody calls

@@ -249,6 +249,18 @@ func printed(st *syntax.Stmt) (string, bool) {
 			args = args[1:]
 		}
 		return strings.Join(args, " "), true
+	case "printf": // its format, escapes read, then its arguments a line each (printf '%s\n' 'git push')
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") { // printf -v var assigns, prints nothing
+			return "", false
+		}
+		out := strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\\`, `\`).Replace(args[0])
+		for _, a := range args[1:] {
+			out += "\n" + a
+		}
+		return out, true
 	case "cat": // with no file operands, cat prints its stdin
 		for _, a := range args {
 			if !strings.HasPrefix(a, "-") {
@@ -358,6 +370,8 @@ var wrappers = map[string]wrapper{
 	"stdbuf":  {"eio", []string{"--error", "--input", "--output"}},
 	"time":    {"fo", []string{"--format", "--output"}}, // the time program; the time keyword parses as such
 	"xargs":   {"adEIJLnPRsS", []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}},
+	// macOS: caffeinate -i git push, arch -arm64 git push
+	"caffeinate": {"tw", nil}, "arch": {"ed", nil},
 }
 
 var assignWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -371,7 +385,19 @@ func stripWrappers(w []string) []string {
 		if !ok {
 			return w
 		}
-		w = skipFlags(w[1:], wr.short, wr.long...)
+		rest := w[1:]
+		if name == "arch" { // -arch takes the next word; arch's other flags are single letters
+			var flags []string
+			for len(rest) > 0 && strings.HasPrefix(rest[0], "-") && rest[0] != "--" {
+				if rest[0] == "-arch" && len(rest) > 1 {
+					rest = rest[2:]
+					continue
+				}
+				flags, rest = append(flags, rest[0]), rest[1:]
+			}
+			rest = append(flags, rest...)
+		}
+		w = skipFlags(rest, wr.short, wr.long...)
 		for len(w) > 0 && assignWord.MatchString(w[0]) {
 			w = w[1:]
 		}

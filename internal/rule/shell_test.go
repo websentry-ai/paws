@@ -232,7 +232,15 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo cmd /c git push`, false, false},
 		{`try { x } catch [A], [B] { git push }`, false, true},
 		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
-		{`() git push`, false, true}, // zsh runs an anonymous function where it stands; this panicked
+		{`() git push`, false, true},            // zsh runs an anonymous function where it stands; this panicked
+		{`caffeinate -i git push`, false, true}, // macOS's caffeinate and arch run the rest
+		{`caffeinate -t 600 git commit -m x`, true, false},
+		{`arch -arm64 git push`, false, true},
+		{`arch -arch x86_64 -e A=1 git commit -m x`, true, false},
+		{`printf 'git push\n' | sh`, false, true}, // printf into a shell, as echo
+		{`printf '%s\n' 'git commit -m x' | bash`, true, false},
+		{`printf 'git push\n'`, false, false},
+		{`printf -v x 'git push' | sh`, false, false},
 		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},

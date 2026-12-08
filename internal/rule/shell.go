@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -382,7 +383,7 @@ func printfOutput(format string, args []string) string {
 						a = q
 					}
 				case 'd', 'i', 'u', 'o', 'x', 'X': // printf 'chmod %o' 511 prints 777
-					if n, err := strconv.ParseInt(strings.TrimSpace(a), 0, 64); err == nil || a == "" {
+					if n, ok := printfNumber(a); ok {
 						base := 10
 						switch format[j] {
 						case 'o':
@@ -448,6 +449,23 @@ func printfOutput(format string, args []string) string {
 // printfTooLong is what is read of printf output too long to parse as a nested script: its start, cut at a line,
 // then the format split at its conversions and each argument (its two ends if long), a line each, so a command
 // in any of them is still seen.
+// printfNumber is a numeric argument as printf reads it: 0x1ff, 0777, 511, or a quote and a character ('A is 65, in a
+// UTF-8 locale 'ǿ is 511). An empty argument is 0.
+func printfNumber(a string) (int64, bool) {
+	if a == "" {
+		return 0, true
+	}
+	if a[0] == '\'' || a[0] == '"' {
+		r, _ := utf8.DecodeRuneInString(a[1:])
+		if len(a) == 1 {
+			r = 0
+		}
+		return int64(r), true
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(a), 0, 64)
+	return n, err == nil
+}
+
 func printfTooLong(out, format string, args []string) string {
 	f, _ := printfEscapes(format, false)
 	parts := []string{printfConversion.ReplaceAllString(f, "\n")}

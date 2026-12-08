@@ -2,6 +2,7 @@ package rule
 
 import (
 	"encoding/binary"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -229,5 +230,32 @@ func TestParseKeepsBody(t *testing.T) {
 	r := mustRule(t, "---\nname: x\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n\nFirst line.\nSecond.\n")
 	if r.Body != "First line.\nSecond." {
 		t.Errorf("body = %q", r.Body)
+	}
+}
+
+// A rule without a name takes its file's, so its deny, audit record and sync key name it.
+func TestParseNameDefaultsToFileName(t *testing.T) {
+	const noName = "---\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n"
+	for path, want := range map[string]string{
+		"/home/me/.paws/pre-tool/commit-style.md": "commit-style",
+		`C:\Users\me\.paws\no-push.md`:            "no-push",
+		"a.b.md":                                  "a.b",
+	} {
+		if path[0] == 'C' && filepath.Separator != '\\' {
+			continue
+		}
+		r, err := Parse([]byte(noName), path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if r.Name != want {
+			t.Errorf("%s: name = %q, want %q", path, r.Name, want)
+		}
+	}
+	if r := mustRule(t, strings.Replace(noName, "event:", "name: '  '\nevent:", 1)); r.Name != "test" {
+		t.Errorf("blank name: got %q, want the file's", r.Name)
+	}
+	if r := mustRule(t, strings.Replace(noName, "event:", "name: own\nevent:", 1)); r.Name != "own" {
+		t.Errorf("a set name is kept: got %q", r.Name)
 	}
 }

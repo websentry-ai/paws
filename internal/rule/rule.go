@@ -131,6 +131,10 @@ func Parse(data []byte, path string) (*Rule, error) {
 		r.Expect, r.ExpectErr = decodableChecks(fm), fmt.Errorf("expect: %v", err)
 	}
 	r.SourcePath = path
+	if strings.TrimSpace(r.Name) == "" && path != "" {
+		// The deny, the audit log and sync key on the name: a rule without one takes its file's.
+		r.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
 	r.Body = body(data)
 	if removedEvents[r.Event] {
 		return nil, fmt.Errorf("event %q is no longer supported (paws gates tool calls and session start)", r.Event)

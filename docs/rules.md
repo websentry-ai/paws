@@ -21,6 +21,9 @@ action:                           # the skill to load first
 Loads humanizer before a PR body goes out.
 ```
 
+A rule without `name:` takes its file name without `.md`: `.paws/no-push.md` is
+the rule `no-push`.
+
 ## Events
 
 | `event:` | Fires on | Target the regex sees |

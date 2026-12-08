@@ -251,10 +251,12 @@ func printed(st *syntax.Stmt) (string, bool) {
 		}
 		return strings.Join(args, " "), true
 	case "printf": // what printf prints: its format applied to the arguments (printf '%s\n' 'git push')
-		if len(args) > 0 && args[0] == "--" {
+		if len(args) > 0 && args[0] == "--" { // after --, a format that starts with - is printed
 			args = args[1:]
+		} else if len(args) > 0 && strings.HasPrefix(args[0], "-") { // printf -v var assigns, prints nothing
+			return "", false
 		}
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") { // printf -v var assigns, prints nothing
+		if len(args) == 0 {
 			return "", false
 		}
 		return printfOutput(args[0], args[1:]), true
@@ -270,8 +272,8 @@ func printed(st *syntax.Stmt) (string, bool) {
 }
 
 // printfOutput is what printf prints for format and args: the format's escapes read and each % conversion filled
-// from the next argument, the format reused while arguments remain, as bash and zsh do. Widths are dropped, since
-// padding only adds spaces; a precision cuts a string, as printf does.
+// from the next argument (padded to its width, cut to its precision, %q quoted for the shell), the format reused
+// while arguments remain, as bash and zsh do.
 func printfOutput(format string, args []string) string {
 	var out strings.Builder
 	for {
@@ -294,13 +296,16 @@ func printfOutput(format string, args []string) string {
 				out.WriteByte('%')
 				i++
 			case c == '%':
-				j, prec := i+1, -1
+				j, width, prec, left := i+1, 0, -1, false
 				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
+					left = left || format[j] == '-'
 					j++
 				}
 				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
 					if format[j] == '*' {
-						next()
+						width, _ = strconv.Atoi(next())
+					} else {
+						width = width*10 + int(format[j]-'0')
 					}
 					j++
 				}
@@ -326,9 +331,19 @@ func printfOutput(format string, args []string) string {
 					a = printfEscapes(a)
 				case 'c':
 					a = a[:min(len(a), 1)]
+				case 'q':
+					if q, err := syntax.Quote(a, syntax.LangBash); err == nil {
+						a = q
+					}
 				}
-				if prec >= 0 && prec < len(a) && strings.IndexByte("sbq", format[j]) >= 0 {
+				if prec >= 0 && prec < len(a) && strings.IndexByte("sb", format[j]) >= 0 {
 					a = a[:prec]
+				}
+				pad := strings.Repeat(" ", max(min(width, 1<<16)-len(a), 0))
+				if left {
+					a += pad
+				} else {
+					a = pad + a
 				}
 				out.WriteString(a)
 				i = j
@@ -364,13 +379,27 @@ func printfEscape(s string, inB bool) (string, int) {
 		return `\`, 0
 	}
 	if r, ok := map[byte]string{'n': "\n", 't': "\t", 'r': "\r", 'a': "\a", 'b': "\b", 'f': "\f", 'v': "\v",
-		'\\': `\`, '"': `"`, '\'': "'"}[s[0]]; ok {
+		'e': "\x1b", 'E': "\x1b", '\\': `\`, '"': `"`, '\'': "'"}[s[0]]; ok {
 		return r, 1
 	}
+	const hex = "0123456789abcdefABCDEF"
 	digits, base, start, most := "01234567", 8, 0, 3
 	switch {
 	case s[0] == 'x':
-		digits, base, start, most = "0123456789abcdefABCDEF", 16, 1, 2
+		digits, base, start, most = hex, 16, 1, 2
+	case s[0] == 'u' || s[0] == 'U': // \uHHHH, \UHHHHHHHH: a code point, written as UTF-8
+		end, last := 1, 5
+		if s[0] == 'U' {
+			last = 9
+		}
+		for end < len(s) && end < last && strings.IndexByte(hex, s[end]) >= 0 {
+			end++
+		}
+		if end == 1 {
+			return `\` + s[:1], 1
+		}
+		v, _ := strconv.ParseUint(s[1:end], 16, 32)
+		return string(rune(v)), end
 	case s[0] == '0' && inB:
 		start = 1
 	case s[0] < '0' || s[0] > '7':

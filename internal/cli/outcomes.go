@@ -166,10 +166,12 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 		if seen[key]++; seen[key] <= graded[key] {
 			continue
 		}
-		var applied func(outcome.Call) bool
+		var ids map[string]bool
 		if len(r.When) > 0 {
-			ids := appliedCalls(calls, allows, ruleKey)
-			applied = func(c outcome.Call) bool { return ids[c.ID] }
+			ids = appliedCalls(calls, allows, ruleKey)
+		}
+		applied := func(c outcome.Call) bool {
+			return gate.MatchesCall(r, c.Tool, c.Target, cwd) && (ids == nil || ids[c.ID])
 		}
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at

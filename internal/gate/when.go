@@ -15,8 +15,7 @@ import (
 
 // Applies reports whether r matches ev and every `when:` condition holds.
 func Applies(r *rule.Rule, ev Event) bool {
-	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) &&
-		!matchesRealPath(r, ev) {
+	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !MatchesCall(r, ev.Tool, ev.Target, ev.Cwd) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) {
 		return false
 	}
 	for _, c := range r.When {
@@ -25,6 +24,13 @@ func Applies(r *rule.Rule, ev Event) bool {
 		}
 	}
 	return true
+}
+
+// MatchesCall reports whether r's matcher matches a call: as Matches reads it, or through the symlinks in a file call's
+// path (see matchesRealPath). cwd is the session's, for a relative path. The gate and the outcome grader both use it,
+// so a retry of a call denied through a link is graded as the retry.
+func MatchesCall(r *rule.Rule, tool, target, cwd string) bool {
+	return r.Matches(tool, target) || matchesRealPath(r, Event{Tool: tool, Target: target, Cwd: cwd})
 }
 
 // matchesRealPath reports whether a file rule matches the file a call's path leads to through symlinks: an edit of
@@ -63,12 +69,17 @@ func realPath(p string, hops *int) string {
 		}
 		next := filepath.Join(cur, part)
 		st, err := os.Lstat(next)
-		if err != nil || st.Mode()&os.ModeSymlink == 0 { // a folder the call creates may hold a ".." on to a link
+		// A folder the call creates may hold a ".." on to a link. A Windows junction is irregular, not a symlink, since
+		// Go 1.23; Readlink reads both, and anything else irregular it can't read is taken as a folder.
+		var target string
+		if err == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			target, err = os.Readlink(next)
+		}
+		if err != nil || target == "" {
 			cur = next
 			continue
 		}
-		target, err := os.Readlink(next)
-		if *hops++; err != nil || *hops > 255 {
+		if *hops++; *hops > 255 {
 			return filepath.Join(append([]string{next}, parts[i+1:]...)...)
 		}
 		if !filepath.IsAbs(target) {

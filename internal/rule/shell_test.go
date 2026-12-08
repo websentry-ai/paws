@@ -257,6 +257,12 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`printf -- '-x\ngit push\n' | sh`, false, true},
 		{`printf '%q\n' 'git push' | sh`, false, false}, // %q quotes: the shell runs a program named "git push"
 		{`printf 'git %q\n' push | sh`, false, true},
+		{`printf 'git%*spush\n' -1 '' | sh`, false, true}, // a negative * width pads on the right
+		{`printf 'git\440push' | sh`, false, true},        // \440 wraps to a space
+		{`printf '%2$s %1$s\n' push git | sh`, false, true},
+		{`printf 'git %ls\n' push | sh`, false, true},
+		{`printf '%b' 'git push\c' | sh`, false, true},
+		{`printf '%b' 'echo x\c git push' | sh`, false, false},
 		{`arch -e A=1 -arch x86_64 git push`, false, true}, // arch's options in any order; -arm64e is an arch, not -e
 		{`arch -arm64e git push`, false, true},
 		{`arch -d FOO -x86_64 git commit -m x`, true, false},

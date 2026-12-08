@@ -276,7 +276,8 @@ func printed(st *syntax.Stmt) (string, bool) {
 // while arguments remain, as bash and zsh do.
 func printfOutput(format string, args []string) string {
 	var out strings.Builder
-	for {
+	all, positional := args, false
+	for out.Len() < 1<<20 { // a cap: a format can repeat once per argument
 		used := 0
 		next := func() string {
 			if len(args) == 0 {
@@ -297,6 +298,13 @@ func printfOutput(format string, args []string) string {
 				i++
 			case c == '%':
 				j, width, prec, left := i+1, 0, -1, false
+				a, taken := "", false
+				if m := printfPosition.FindString(format[j:]); m != "" { // zsh's %2$s: argument 2
+					if n, _ := strconv.Atoi(m[:len(m)-1]); n <= len(all) {
+						a = all[n-1]
+					}
+					j, taken, positional = j+len(m), true, true
+				}
 				for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
 					left = left || format[j] == '-'
 					j++
@@ -304,6 +312,9 @@ func printfOutput(format string, args []string) string {
 				for j < len(format) && (format[j] >= '0' && format[j] <= '9' || format[j] == '*') {
 					if format[j] == '*' {
 						width, _ = strconv.Atoi(next())
+						if width < 0 { // a negative * width is the - flag
+							left, width = true, -width
+						}
 					} else {
 						width = width*10 + int(format[j]-'0')
 					}
@@ -320,15 +331,21 @@ func printfOutput(format string, args []string) string {
 						j++
 					}
 				}
+				for j < len(format) && strings.IndexByte("hjlLtz", format[j]) >= 0 { // length modifiers: %ls is %s
+					j++
+				}
 				if j >= len(format) {
 					out.WriteString(format[i:])
 					i = j
 					break
 				}
-				a := next()
+				if !taken {
+					a = next()
+				}
+				stop := false
 				switch format[j] {
 				case 'b':
-					a = printfEscapes(a)
+					a, stop = printfEscapes(a)
 				case 'c':
 					a = a[:min(len(a), 1)]
 				case 'q':
@@ -346,31 +363,40 @@ func printfOutput(format string, args []string) string {
 					a = pad + a
 				}
 				out.WriteString(a)
+				if stop { // %b's \c: no more output
+					return out.String()
+				}
 				i = j
 			default:
 				out.WriteByte(c)
 			}
 		}
-		if used == 0 || len(args) == 0 {
+		if used == 0 || len(args) == 0 || positional {
 			return out.String()
 		}
 	}
+	return out.String()
 }
 
-// printfEscapes reads every backslash escape in s, as %b does.
-func printfEscapes(s string) string {
+// printfEscapes reads every backslash escape in s, as %b does; stop: s had \c, which ends printf's output.
+func printfEscapes(s string) (_ string, stop bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] != '\\' {
 			b.WriteByte(s[i])
 			continue
 		}
+		if strings.HasPrefix(s[i+1:], "c") {
+			return b.String(), true
+		}
 		r, n := printfEscape(s[i+1:], true)
 		b.WriteString(r)
 		i += n
 	}
-	return b.String()
+	return b.String(), false
 }
+
+var printfPosition = regexp.MustCompile(`^[1-9][0-9]*\$`)
 
 // printfEscape reads one backslash escape from s, the text after the backslash: what it prints and how many bytes
 // of s it used. inB: %b's octal escapes are \0NNN, the format's \NNN.
@@ -412,8 +438,8 @@ func printfEscape(s string, inB bool) (string, int) {
 	if end == start {
 		return `\` + s[:end], end
 	}
-	v, _ := strconv.ParseUint(s[start:end], base, 8)
-	return string([]byte{byte(v)}), end
+	v, _ := strconv.ParseUint(s[start:end], base, 32)
+	return string([]byte{byte(v)}), end // \440 wraps to a space, as in bash
 }
 
 // stdinText is the heredoc or here-string a command reads on stdin.

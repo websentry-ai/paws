@@ -232,7 +232,25 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`echo cmd /c git push`, false, false},
 		{`try { x } catch [A], [B] { git push }`, false, true},
 		{`& git --git-dir="C:\Program Files\repo\.git" push`, false, true},
-		{`() git push`, false, true}, // zsh runs an anonymous function where it stands; this panicked
+		{`() git push`, false, true},     // zsh runs an anonymous function where it stands; this panicked
+		{`() { git push }`, false, true}, // zsh's lines that bash refuses (macOS's default shell runs them)
+		{`(){ git commit -m x; }`, true, false},
+		{`function { git push; }`, false, true},
+		{`function () { git commit -m x }`, true, false},
+		{`{ git push }`, false, true},
+		{`cd app && { git commit -m x }`, true, false},
+		{`noglob git push`, false, true}, // zsh's precommand modifiers
+		{`nocorrect git commit -m x`, true, false},
+		{`repeat 1 git push`, false, true}, // bash parses these as one command named repeat or -; zsh runs git
+		{`repeat 3 { git commit -m x }`, true, false},
+		{`repeat 3 { git push && echo done }`, false, true},
+		{`repeat 2 { echo a; git commit -m x }`, true, false},
+		{`- git push`, false, true},
+		{`repeat 2 do echo a; git commit -m x; done`, true, false},
+		{`=git push`, false, true}, // zsh expands =git to git's path
+		{`echo repeat 1 git push`, false, false},
+		{`echo '() { git push }'`, false, false},
+		{`f() { git push }`, false, false}, // a zsh function nobody calls
 		{"()\\iex Start-Process   ", false, false},
 		{`cd app && git commit -m x && git push`, true, true},
 		{`bash --login -c "git commit -m x"`, true, false},
@@ -343,6 +361,9 @@ func TestCommandRegexMatchesEachCommand(t *testing.T) {
 		t.Error("a rule about sudo itself still sees it")
 	}
 	caret := mustRule(t, "---\nname: n\nevent: pre-tool\nmatcher:\n  tool: Bash\n  command_regex: ^npm\\s+install\naction:\n  type: require-skill\n  skill: s\n---\n")
+	if !caret.Matches("Bash", "=npm install posthog-js") {
+		t.Error("a ^ rule sees zsh's =npm as npm")
+	}
 	if !caret.Matches("Bash", "if ($ok) {\r\n  npm install posthog-js\r\n}") {
 		t.Error("a ^ rule sees the command on the line after a PowerShell block's {")
 	}

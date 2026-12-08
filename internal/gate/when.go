@@ -39,25 +39,47 @@ func matchesRealPath(r *rule.Rule, ev Event) bool {
 		if ev.Cwd == "" {
 			return false
 		}
-		p = filepath.Join(ev.Cwd, p)
+		p = ev.Cwd + string(filepath.Separator) + p // not Join: it would drop a ".." before the links are followed
 	}
-	real := realPath(filepath.Clean(p))
+	hops := 0
+	real := realPath(p, &hops)
 	return real != filepath.Clean(p) && r.Matches(ev.Tool, real)
 }
 
-// realPath is p with the symlinks of its deepest folder that exists resolved, and the rest (not created yet) joined
-// back on. The file itself is resolved too when it is a link.
-func realPath(p string) string {
-	rest := ""
-	for dir := p; ; dir = filepath.Dir(dir) {
-		if d, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(d, rest)
+// realPath is where the system takes p, part by part as open(2) does: a link is followed where it stands, also a
+// link to a file not there yet, and a ".." after it leaves the folder it led to. The parts from the first one that
+// doesn't exist (a file the call creates) are joined on as written. hops caps the links followed, against a loop.
+func realPath(p string, hops *int) string {
+	vol := filepath.VolumeName(p)
+	parts := strings.FieldsFunc(p[len(vol):], func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
+	cur := vol + string(filepath.Separator)
+	for i, part := range parts {
+		switch part {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
 		}
-		if filepath.Dir(dir) == dir {
-			return p
+		next := filepath.Join(cur, part)
+		st, err := os.Lstat(next)
+		if err != nil {
+			return filepath.Join(append([]string{cur}, parts[i:]...)...)
 		}
-		rest = filepath.Join(filepath.Base(dir), rest)
+		if st.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		target, err := os.Readlink(next)
+		if *hops++; err != nil || *hops > 255 {
+			return filepath.Join(append([]string{next}, parts[i+1:]...)...)
+		}
+		if !filepath.IsAbs(target) {
+			target = cur + string(filepath.Separator) + target
+		}
+		cur = realPath(target, hops)
 	}
+	return cur
 }
 
 func conditionHolds(c rule.Condition, ev Event) bool {

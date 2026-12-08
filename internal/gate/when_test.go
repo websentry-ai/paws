@@ -218,6 +218,16 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "packages", "shared"), filepath.Join(root, "apps", "web", "shared")); err != nil {
 		t.Skip("no symlinks here:", err)
 	}
+	mustMkdir(t, filepath.Join(root, "packages", "shared", "inner"))
+	for link, target := range map[string]string{
+		"evil.ts": filepath.Join("..", "..", "packages", "shared", "made.ts"), // a link to a file not there yet
+		"deep":    filepath.Join(root, "packages", "shared", "inner"),
+		"loop":    "loop",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, "apps", "web", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r, err := rule.Parse([]byte("---\nname: shared\nevent: pre-tool\nmatcher:\n  tool: Write|Edit\n  file_glob: 'packages/shared/**'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +241,9 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 		{filepath.Join("apps", "web", "shared", "x.ts"), true},              // relative to the session's folder
 		{filepath.Join(root, "packages", "shared", "x.ts"), true},
 		{filepath.Join(root, "apps", "web", "x.ts"), false},
+		{filepath.Join(root, "apps", "web", "evil.ts"), true},
+		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), true}, // ".." leaves the folder the link led to
+		{filepath.Join(root, "apps", "web", "loop", "x.ts"), false},
 	} {
 		ev := Event{Kind: rule.KindTool, Tool: "Edit", Target: c.path, Cwd: root}
 		if got := Applies(r, ev); got != c.want {

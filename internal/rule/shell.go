@@ -398,8 +398,11 @@ func stripWrappers(w []string) []string {
 		if (name == "timeout" || name == "repeat") && len(w) > 0 { // timeout 30 git push, repeat 3 git push
 			w = w[1:]
 		}
-		if name == "repeat" && len(w) > 1 && w[0] == "{" && w[len(w)-1] == "}" { // bash reads zsh's repeat 3 { ... } as words
-			w = w[1 : len(w)-1]
+		if name == "repeat" && len(w) > 0 && w[0] == "{" { // bash reads zsh's repeat 3 { git push; ... } as words up to the first ;
+			w = w[1:]
+			if len(w) > 0 && w[len(w)-1] == "}" {
+				w = w[:len(w)-1]
+			}
 		}
 	}
 	return w

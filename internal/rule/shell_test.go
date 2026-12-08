@@ -243,6 +243,8 @@ func TestGitFoundByTheShellParser(t *testing.T) {
 		{`nocorrect git commit -m x`, true, false},
 		{`repeat 1 git push`, false, true}, // bash parses these as one command named repeat or -; zsh runs git
 		{`repeat 3 { git commit -m x }`, true, false},
+		{`repeat 3 { git push && echo done }`, false, true},
+		{`repeat 2 { echo a; git commit -m x }`, true, false},
 		{`- git push`, false, true},
 		{`echo repeat 1 git push`, false, false},
 		{`echo '() { git push }'`, false, false},

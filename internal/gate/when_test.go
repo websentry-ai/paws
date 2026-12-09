@@ -261,6 +261,17 @@ func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
 	if !Applies(rx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
 		t.Error("command_regex apps.web. on the path as written, file_glob on the real path: want applies")
 	}
+	// And the other way round: file_glob on the path as written, command_regex on the real path.
+	gx, err := rule.Parse([]byte("---\nname: web-shared\nevent: pre-tool\nmatcher:\n  tool: Edit\n  file_glob: 'apps/web/**'\n  command_regex: 'packages.shared.'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Applies(gx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
+		t.Error("file_glob apps/web/** on the path as written, command_regex packages.shared. on the real path: want applies")
+	}
+	if Applies(gx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "x.ts"), Cwd: root}) {
+		t.Error("apps/web/x.ts: neither path names packages/shared: want not applies")
+	}
 	// when: new-file asks about the file the call writes: deep/../y.ts is packages/shared/y.ts, new though apps/web/y.ts exists.
 	mustWrite(t, filepath.Join(root, "apps", "web", "y.ts"), "y")
 	nf, err := rule.Parse([]byte("---\nname: shared-new\nevent: pre-tool\nmatcher:\n  tool: Write\n  file_glob: 'packages/shared/**'\nwhen:\n  - new-file\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")

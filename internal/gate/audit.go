@@ -171,27 +171,39 @@ func PositionsFrom(logStart, ts string) (from time.Time, ok bool) {
 }
 
 // newLogStart is the log_start of a new log file, whose first record a hook writes now: the time now, after any
-// rotation, so later than the ts of every record in the file before it (prev). It is never earlier than where prev's
-// positions start either, so the new file's positions all come after prev's, even if both files began in one second.
+// rotation, so later than the ts of every record in the file before it (prev), unless the clock went back. It is never
+// earlier than prev's latest ts, nor than where prev's positions start, so the new file's positions all come after
+// prev's. It reads the whole of prev, about 200 ms for a full 50 MB file, once per rotation.
 func newLogStart(prev string) time.Time {
-	now := time.Now().UTC()
+	start := time.Now().UTC()
 	f, err := os.Open(prev)
 	if err != nil {
-		return now
+		return start
 	}
 	defer f.Close()
-	line, _ := bufio.NewReader(f).ReadBytes('\n')
-	var first struct {
-		TS       string `json:"ts"`
-		LogStart string `json:"log_start"`
+	rd := bufio.NewReader(f)
+	first := true
+	for {
+		line, err := rd.ReadBytes('\n')
+		var r struct {
+			TS       string `json:"ts"`
+			LogStart string `json:"log_start"`
+		}
+		if json.Unmarshal(line, &r) == nil && r.TS != "" {
+			if first {
+				if from, ok := PositionsFrom(r.LogStart, r.TS); ok && from.After(start) {
+					start = from
+				}
+				first = false
+			}
+			if t, err := time.Parse(time.RFC3339, r.TS); err == nil && t.After(start) {
+				start = t // a ts the clock set back since: positions start the second after
+			}
+		}
+		if err != nil {
+			return start
+		}
 	}
-	if json.Unmarshal(line, &first) != nil {
-		return now
-	}
-	if from, ok := PositionsFrom(first.LogStart, first.TS); ok && from.After(now) {
-		return from
-	}
-	return now
 }
 
 // rotateLock takes the kernel lock on the lock file beside path (flock on unix, LockFileEx on Windows) without

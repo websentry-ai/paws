@@ -12,8 +12,8 @@ Every record has `v` (2), `ts`, `agent`, `event` and `session`, plus
 `agent_id` when a subagent made the call, `harness` (the harness that ran the hook: `claude-code` or `codex`; `agent`
 holds the same value, for older readers) and `model` when known (on Claude Code, the model of the session's last
 assistant message, so one response behind right after `/model`; on Codex, the model the hook names). The first record of each
-log file also has `log_start`: when paws began that file, to the nanosecond, and never earlier than the second where
-sync starts the positions of the file before it (sync uses it; it never leaves the machine).
+log file also has `log_start`: when paws began that file, to the nanosecond, and never earlier than the latest `ts` in
+the file before it or the second where sync starts that file's positions (sync uses it; it never leaves the machine).
 
 On Codex, paws also keeps a ledger per session thread, because Codex's own session files are not a stable format:
 `$PAWS_HOME/sessions/codex/<session>.jsonl` (`<session>.<agent>.jsonl` for a subagent), 0600. It holds each tool

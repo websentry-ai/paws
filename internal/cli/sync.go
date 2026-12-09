@@ -134,11 +134,11 @@ type syncPositions struct {
 func (p *syncPositions) file() { p.newFile = true }
 
 // read notes a record of any kind, with its log_start and ts. The first one of a file sets where its positions start
-// (gate.PositionsFrom): the second after log_start. The hook takes log_start after it opens the new file and no earlier
-// than where the file before starts its positions, so past the ts and the positions of every record in that file. A
-// file from a paws that wrote no log_start starts 2 s past its first record's ts: the file before it ends at most 1 s
-// past that, unless a hook took its ts over a second before it appended. Either way the file before keeps earlier
-// positions, whether it is still there or not. (A later end, after the clock was set back, still carries over while
+// (gate.PositionsFrom): the second after log_start. The hook takes log_start no earlier than the latest ts in the file
+// before, nor than where that file's positions start, so past every position in it. A file from a paws that wrote no
+// log_start starts 2 s past its first record's ts: the file before it ends at most 1 s past that, unless a hook took
+// its ts over a second before it appended or the clock was set back. Either way the file before keeps earlier
+// positions, whether it is still there or not. (A later end of a file with no log_start still carries over while
 // that file is there.)
 func (p *syncPositions) read(logStart, ts string) {
 	if !p.newFile {

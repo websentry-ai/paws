@@ -2,6 +2,7 @@ package gate
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,6 +212,28 @@ func TestAuditFilesBegunInOneSecondStartInOrder(t *testing.T) {
 		if after := from(log); !after.After(before) {
 			t.Fatalf("the new file's positions start at %v, not after the old file's %v", after, before)
 		}
+	}
+}
+
+// After the clock went back, the file before holds a ts later than now: a new file's log_start is no earlier, so its
+// positions still start after every one of that file's.
+func TestAuditNewFileStartsAfterAClockSetBack(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	log := filepath.Join(home, ".paws", "audit.log")
+	os.MkdirAll(filepath.Dir(log), 0o700)
+	ahead := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	os.WriteFile(log+".1", []byte(fmt.Sprintf("{\"ts\":%q,\"log_start\":%q}\n{\"ts\":%q}\n{\"ts\":%q}\n",
+		time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339Nano),
+		ahead.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))), 0o600)
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	data, _ := os.ReadFile(log)
+	var r struct {
+		LogStart string `json:"log_start"`
+	}
+	json.Unmarshal(data, &r)
+	if from, ok := PositionsFrom(r.LogStart, ""); !ok || !from.After(ahead) {
+		t.Errorf("the new file's positions start at %v, not after the old file's latest ts %v", from, ahead)
 	}
 }
 

@@ -51,7 +51,7 @@ Per tool, `pre-tool` matches against:
 |---|---|
 | `tool` | a name, a pattern where `*` stands for any characters (e.g. `mcp__slack__*`, `mcp__*__get_issue`), an `A\|B` list, or omitted for any |
 | `command_regex` | Go RE2 regex over the target; for Bash, over each command in it (see below) |
-| `file_glob` | `**`, `*`, `?`, `{a,b}` over the absolute path; Read/Write/Edit/NotebookEdit only; ignores case on macOS, on Windows and on a Windows drive in WSL (`/mnt/c/...`), whose file systems do (`secrets/**` matches `Secrets/a.env`); other Linux paths match by exact case, also on a mount that ignores case |
+| `file_glob` | `**`, `*`, `?`, `{a,b}` over the absolute path; Read/Write/Edit/NotebookEdit only; ignores case on macOS, on Windows and under WSL, where the repo is often on a Windows drive (`secrets/**` matches `Secrets/a.env`); other Linux paths match by exact case, also on a mount that ignores case |
 | `mcp_action` | `send`, `create`, `update`, `delete` (or `A\|B`): MCP tools whose name says so |
 
 ### Bash: one command at a time

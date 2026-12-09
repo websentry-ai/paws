@@ -411,8 +411,14 @@ func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
 	os.Rename(log, log+".1")
 	appendLines(t, log, rec("2026-10-01T11:00:00Z", "c1"))
 	after := pendingSync([]string{log + ".1", log}, syncCursor{})
-	if fmt.Sprint(before[2:]) != fmt.Sprint(after[:4]) {
-		t.Errorf("b0-b3 moved when the old log went: %v, then %v", before[2:], after[:4])
+	positions := func(recs []pendingRecord) (p []syncCursor) {
+		for _, r := range recs {
+			p = append(p, r.after)
+		}
+		return p
+	}
+	if b, a := positions(before[2:]), positions(after[:4]); fmt.Sprint(b) != fmt.Sprint(a) {
+		t.Errorf("b0-b3 moved when the old log went: %v, then %v", b, a)
 	}
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync: exit %d %q", code, out)
@@ -425,6 +431,31 @@ func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
 	}
 	if want := "[a1 a2 b0 b1 b2 b3 c1]"; fmt.Sprint(got) != want {
 		t.Errorf("uploaded %v, want %s", got, want)
+	}
+}
+
+// A cursor an older paws saved holds its last record's own ts and count. The first sync after the upgrade takes it as
+// that record's position now, so the records it uploaded are not sent again, and the cursor it saves is a position.
+func TestSyncTakesTheCursorAnOlderPawsSaved(t *testing.T) {
+	home, srv := syncEnv(t)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"),
+		rec("2026-10-01T10:00:00Z", "a"), rec("2026-10-01T10:00:00Z", "b"), rec("2026-10-01T10:00:01Z", "c"))
+	writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-10-01T10:00:00Z", N: 2}) // a and b went up
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	var got []string
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			got = append(got, r["skill"].(string))
+		}
+	}
+	if fmt.Sprint(got) != "[c]" {
+		t.Errorf("uploaded %v, want [c]", got)
+	}
+	if cur, _ := loadSyncCursor(filepath.Join(home, "sync-state.json")); cur != (syncCursor{TS: "2026-10-01T10:00:02Z", N: 3, V: 2}) {
+		t.Errorf("saved %+v, want c's position", cur)
 	}
 }
 

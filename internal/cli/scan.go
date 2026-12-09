@@ -164,6 +164,9 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 	if log == "" {
 		return out, kept, nil
 	}
+	if from.V == 0 && from.TS != "" {
+		from = currentCursor(pendingSync([]string{log + ".1", log}, syncCursor{}), from) // a login from an older paws
+	}
 	var pos syncPositions // as pendingSync places them
 	for i, p := range []string{log + ".1", log} {
 		f, err := os.Open(p)
@@ -375,7 +378,7 @@ func buildScan(creds *credentials, days int) ([]byte, history.Summary, error) {
 	if creds != nil {
 		// This login's syncs uploaded only the records after creds.SyncFrom (sync's cursor outlives a logout, so an
 		// earlier account may have received the older ones).
-		src = skipSynced{Source: src, from: syncCursor{TS: creds.SyncFrom, N: creds.SyncFromN}}
+		src = skipSynced{Source: src, from: syncCursor{TS: creds.SyncFrom, N: creds.SyncFromN, V: creds.SyncFromV}}
 	}
 	fmt.Fprintf(os.Stderr, "Reading the %s sessions in %s from %s to %s...\n", a.Title(), dir, since.Format(time.DateOnly), until.Format(time.DateOnly))
 	sum, err := history.Summarize(src, since, until, days, catalog)

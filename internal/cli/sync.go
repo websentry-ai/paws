@@ -98,6 +98,24 @@ type syncResponse struct {
 type syncCursor struct {
 	TS string `json:"last_ts"`
 	N  int    `json:"count_at_ts"`
+	// V is 2 for a position syncPositions gave. A cursor an older paws saved has none: its record's own ts, and its
+	// count among the records logged in that second (see currentCursor).
+	V int `json:"v,omitempty"`
+}
+
+// currentCursor is cur as a position of today, given every record the logs hold (pendingSync from the start). A
+// cursor an older paws saved marks its last uploaded record by its own ts and count. It becomes the position that
+// record has now, so the records it covered are not sent again. One whose record is gone from the logs stays.
+func currentCursor(all []pendingRecord, cur syncCursor) syncCursor {
+	if cur.V != 0 || cur.TS == "" {
+		return cur
+	}
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].own == cur {
+			return all[i].after
+		}
+	}
+	return cur
 }
 
 // covers reports whether the record at position p is at or before the cursor: sent already.
@@ -144,12 +162,13 @@ func (p *syncPositions) next(ts string) syncCursor {
 	ts = max(ts, p.last)
 	p.last = ts
 	p.atTS[ts]++
-	return syncCursor{TS: ts, N: p.atTS[ts]}
+	return syncCursor{TS: ts, N: p.atTS[ts], V: 2}
 }
 
 type pendingRecord struct {
 	rec   any
 	after syncCursor // the cursor once this record is uploaded
+	own   syncCursor // its own ts and count in that second: the cursor an older paws saved (see currentCursor)
 }
 
 const (
@@ -374,7 +393,11 @@ func pendingRecords() ([]pendingRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pendingSync([]string{log + ".1", log}, cur), nil
+	paths := []string{log + ".1", log}
+	if cur.V == 0 && cur.TS != "" {
+		cur = currentCursor(pendingSync(paths, syncCursor{}), cur)
+	}
+	return pendingSync(paths, cur), nil
 }
 
 // pendingSync reads the audit logs in order (rotated file first) and returns the rule and
@@ -383,6 +406,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
 	var pos syncPositions
+	own := map[string]int{} // records per own ts, for currentCursor
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -411,6 +435,8 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isRule && r.Verdict == "deny" {
 				deniedIn[key] = true
 			}
+			own[r.TS]++
+			mine := syncCursor{TS: r.TS, N: own[r.TS]}
 			after := pos.next(r.TS)
 			r.TS = after.TS // a record logged out of order, or early in its file, goes up at its position (see syncPositions)
 			if cur.covers(after) {
@@ -419,14 +445,14 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isOutcome {
 				rec := toOutcomeUpload(r)
 				rec.Seq = after.N
-				out = append(out, pendingRecord{rec: rec, after: after})
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			} else if !isRule {
 				rec := toActionUpload(r)
 				rec.Seq = after.N
-				out = append(out, pendingRecord{rec: rec, after: after})
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			} else if rec, ok := toRuleUpload(r, already, rules); ok {
 				rec.Seq = after.N
-				out = append(out, pendingRecord{rec: rec, after: after})
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			}
 		}
 		f.Close()

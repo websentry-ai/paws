@@ -471,3 +471,25 @@ func TestScanCountsTheRecordsSyncSends(t *testing.T) {
 		}
 	}
 }
+
+// A login from an older paws saved sync's cursor as its last record's own ts and count: scan takes it as that record's
+// position now, as sync does, and leaves out only what went up before the login.
+func TestScanTakesTheLoginCursorAnOlderPawsSaved(t *testing.T) {
+	home, _ := syncEnv(t)
+	act := func(ts, name string) string {
+		return fmt.Sprintf(`{"v":2,"ts":%q,"event":"action","session":"s","tool":"Bash","action":%q,"command":%q}`, ts, name, name)
+	}
+	appendLines(t, filepath.Join(home, "audit.log"),
+		act("2026-10-01T10:00:00Z", "a"), act("2026-10-01T10:00:00Z", "b"), act("2026-10-01T10:00:01Z", "c"))
+	logged, _, err := loggedCalls(syncCursor{TS: "2026-10-01T10:00:00Z", N: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taken []string
+	for _, c := range logged["s"] {
+		taken = append(taken, c.action)
+	}
+	if fmt.Sprint(taken) != "[c]" {
+		t.Errorf("scan takes %v as this login's uploads, want [c]", taken)
+	}
+}

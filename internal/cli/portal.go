@@ -74,6 +74,7 @@ type credentials struct {
 	// Empty when nothing had been synced, or for a login from before scan.
 	SyncFrom  string `json:"sync_from,omitempty"`
 	SyncFromN int    `json:"sync_from_count,omitempty"` // with SyncFrom, sync's cursor: records at that second up to here
+	SyncFromV int    `json:"sync_from_v,omitempty"`     // with SyncFrom, the cursor's V (see syncCursor)
 	// Replaces is the token of this laptop's old device of the same account when handing it over to this login
 	// (POST /device/replace) failed: `paws sync` tries once more.
 	Replaces string `json:"replaces,omitempty"`
@@ -319,7 +320,7 @@ func Login(args []string) int {
 			// the save. Taken here, under the lock the old login's uploads move the cursor under, so none lands
 			// between the two (say while login waited on a question).
 			cur, record := accountSyncFrom(api, c.AccountEmail)
-			c.SyncFrom, c.SyncFromN = cur.TS, cur.N
+			c.SyncFrom, c.SyncFromN, c.SyncFromV = cur.TS, cur.N, cur.V
 			if err := writeCredentials(path, c); err != nil {
 				if aside != "" {
 					restoreErr = putPortalBack(aside)

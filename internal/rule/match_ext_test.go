@@ -249,6 +249,9 @@ func TestFileGlobCaseFollowsFileSystem(t *testing.T) {
 	if !r.Matches("Write", "../../../mnt/c/repo/Secrets/a.env") || !r.Matches("Write", "/home/me/../../mnt/c/repo/Secrets/a.env") {
 		t.Error("under WSL a path that reaches /mnt/c through .. is on drive C and ignores case")
 	}
+	if !r.MatchesIn("Write", "Secrets/a.env", "/mnt/d/repo") || r.MatchesIn("Write", "Secrets/a.env", "/srv/repo") != fold {
+		t.Error("under WSL a relative path resolves from the call's folder, not this process's")
+	}
 	if r.Matches("Write", "/mnt/c/../data/Secrets/a.env") != fold {
 		t.Error("under WSL /mnt/c/../data leaves drive C and keeps case")
 	}

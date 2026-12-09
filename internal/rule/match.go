@@ -769,14 +769,18 @@ func (r *Rule) MatchesAnyFile(tool string) bool {
 	return r.fileRe != nil && fileTools[tool] && matchTool(r.Matcher.Tool, tool) && r.Event != "pre-commit" && r.Event != "pre-push"
 }
 
-func (r *Rule) Matches(tool, target string) bool {
+func (r *Rule) Matches(tool, target string) bool { return r.MatchesIn(tool, target, "") }
+
+// MatchesIn is Matches for a call made in folder cwd: a relative file path is resolved from it where that decides
+// whether the path ignores case (a Windows drive in WSL). An empty cwd is the process's working folder.
+func (r *Rule) MatchesIn(tool, target, cwd string) bool {
 	if !matchTool(r.Matcher.Tool, tool) {
 		return false
 	}
 	if r.Matcher.MCPAction != "" && !matchMCPAction(r.Matcher.MCPAction, tool) {
 		return false
 	}
-	if r.fileRe != nil && (!fileTools[tool] || !r.matchesFile(SlashPath(target))) {
+	if r.fileRe != nil && (!fileTools[tool] || !r.matchesFile(SlashPath(target), cwd)) {
 		return false
 	}
 	if tool != "Bash" {

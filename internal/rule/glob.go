@@ -33,23 +33,26 @@ func SlashPath(p string) string {
 // matchesFile reports whether file_glob names path p. Where the file system ignores case (macOS, Windows, a Windows
 // drive in WSL), a path that differs only in case is the same file, so it matches too: Secrets/a.env is in secrets/**.
 // Only file_glob folds: a when: no-edit-matching glob that matched more would lift a gate on an edit of another file.
-func (r *Rule) matchesFile(p string) bool {
-	return r.fileRe.MatchString(p) || (foldCase || onWSL && onWSLDrive(p)) && r.fileFoldRe.MatchString(p)
+func (r *Rule) matchesFile(p, cwd string) bool {
+	return r.fileRe.MatchString(p) || (foldCase || onWSL && onWSLDrive(p, cwd)) && r.fileFoldRe.MatchString(p)
 }
 
 // getwd is os.Getwd, swapped in tests.
 var getwd = os.Getwd
 
-// onWSLDrive reports whether p, under WSL, is on a Windows drive. A relative p is resolved from the working folder, the
-// session's folder the hook runs in, and .. is taken out: from /mnt/c/repo, Secrets/a.env is on drive C, and so is
+// onWSLDrive reports whether p, under WSL, is on a Windows drive. A relative p is resolved from cwd (the call's folder;
+// empty for this process's), and .. is taken out: from /mnt/c/repo, Secrets/a.env is on drive C, and so is
 // ../../mnt/c/repo/Secrets/a.env from /home/me.
-func onWSLDrive(p string) bool {
+func onWSLDrive(p, cwd string) bool {
 	if !strings.HasPrefix(p, "/") {
-		wd, err := getwd()
-		if err != nil {
-			return true // unknown folder: match more and gate, rather than let a case variant through
+		if cwd == "" {
+			wd, err := getwd()
+			if err != nil {
+				return true // unknown folder: match more and gate, rather than let a case variant through
+			}
+			cwd = wd
 		}
-		p = wd + "/" + p
+		p = cwd + "/" + p
 	}
 	return wslDrive.MatchString(path.Clean(p) + "/")
 }

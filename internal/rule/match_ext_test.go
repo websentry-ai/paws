@@ -1,7 +1,6 @@
 package rule
 
 import (
-	"runtime"
 	"testing"
 )
 
@@ -213,47 +212,32 @@ func TestFileGlobMatchesWindowsPaths(t *testing.T) {
 }
 
 // macOS and Windows file systems ignore case by default, so a Write to Secrets/a.env lands in the folder secrets/**
-// names: there a file glob ignores case, and so it does on a Windows drive in WSL. Linux file systems keep case, and
-// so does the glob. A no-edit-matching glob keeps case everywhere: matching more there would lift a gate.
+// names: there a file glob ignores case, and so it does under WSL, where the repo is often on a Windows drive. Linux
+// file systems keep case, and so does the glob. A no-edit-matching glob keeps case everywhere: matching more there
+// would lift a gate.
 func TestFileGlobCaseFollowsFileSystem(t *testing.T) {
 	r := mustRule(t, "---\nname: x\nevent: pre-tool\nmatcher:\n  file_glob: \"secrets/**/*.env\"\naction:\n  type: require-skill\n  skill: s\n---\n")
-	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	fold := foldCase
 	for path, want := range map[string]bool{
 		"/repo/secrets/a.env":             true,
 		"/repo/Secrets/a.env":             fold,
 		"/repo/SECRETS/prod/A.ENV":        fold,
 		`C:\Users\dev\repo\Secrets\a.env`: fold,
-		"/mnt/c/repo/Secrets/a.env":       fold || onWSL, // a folder like any other outside WSL
-		"/mnt/data/repo/Secrets/a.env":    fold,
+		"/mnt/c/repo/Secrets/a.env":       fold,
+		"Secrets/a.env":                   fold,
+		"../../mnt/c/repo/Secrets/a.env":  fold,
 		"/repo/secretsx/a.env":            false,
 	} {
 		if got := r.Matches("Write", path); got != want {
 			t.Errorf("Matches(Write, %q) = %v, want %v", path, got, want)
 		}
 	}
-	defer func(was bool) { onWSL = was }(onWSL)
-	onWSL = true
-	if !r.Matches("Write", "/mnt/c/repo/Secrets/a.env") || r.Matches("Write", "/mnt/data/repo/Secrets/a.env") != fold {
-		t.Error("under WSL only a Windows drive (/mnt/c/...) ignores case")
-	}
-	// A relative path is on the drive its working folder is on.
-	defer func(was func() (string, error)) { getwd = was }(getwd)
-	getwd = func() (string, error) { return "/mnt/c/repo", nil }
-	if !r.Matches("Write", "Secrets/a.env") {
-		t.Error("under WSL from /mnt/c/repo, the relative Secrets/a.env is on drive C and ignores case")
-	}
-	getwd = func() (string, error) { return "/home/me/repo", nil }
-	if r.Matches("Write", "Secrets/a.env") != fold {
-		t.Error("under WSL from /home/me/repo, the relative Secrets/a.env keeps case")
-	}
-	if !r.Matches("Write", "../../../mnt/c/repo/Secrets/a.env") || !r.Matches("Write", "/home/me/../../mnt/c/repo/Secrets/a.env") {
-		t.Error("under WSL a path that reaches /mnt/c through .. is on drive C and ignores case")
-	}
-	if !r.MatchesIn("Write", "Secrets/a.env", "/mnt/d/repo") || r.MatchesIn("Write", "Secrets/a.env", "/srv/repo") != fold {
-		t.Error("under WSL a relative path resolves from the call's folder, not this process's")
-	}
-	if r.Matches("Write", "/mnt/c/../data/Secrets/a.env") != fold {
-		t.Error("under WSL /mnt/c/../data leaves drive C and keeps case")
+	defer func(was bool) { foldCase = was }(foldCase)
+	foldCase = true // as under WSL: every path, relative, through .. or a link, ignores case
+	for _, path := range []string{"/mnt/c/repo/Secrets/a.env", "Secrets/a.env", "../../mnt/c/x/SECRETS/a.env", "/home/me/win/Secrets/a.env"} {
+		if !r.Matches("Write", path) {
+			t.Errorf("folding: Matches(Write, %q) = false", path)
+		}
 	}
 	c, err := parseCondition("no-edit-matching:**/*.test.ts")
 	if err != nil {

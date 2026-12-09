@@ -109,27 +109,37 @@ func (c syncCursor) covers(p syncCursor) bool { return p.TS < c.TS || p.TS == c.
 type syncPositions struct {
 	atTS    map[string]int
 	last    string // the ts of the last position given
-	newFile bool   // the next record is the first of its file
+	newFile bool   // no record of the current file read yet
 }
 
 // file starts the next log file.
 func (p *syncPositions) file() { p.newFile = true }
 
+// read notes a record of any kind, with its log_start and ts. The first one of a file sets where its positions start:
+// a ts at least 1 s past log_start. The hook takes log_start after it opens the new file, so later than the ts of
+// every record in the file before it. A file from a paws that wrote no log_start starts 2 s past its first record's
+// ts: the file before it ends at most 1 s past that, unless a hook took its ts over a second before it appended.
+// Either way the file before keeps earlier positions, whether it is still there or not. (A later end, after the clock
+// was set back, still carries over while that file is there.)
+func (p *syncPositions) read(logStart, ts string) {
+	if !p.newFile {
+		return
+	}
+	p.newFile = false
+	start, after := ts, 2*time.Second
+	if logStart != "" {
+		start, after = logStart, time.Second
+	}
+	if t, err := time.Parse(time.RFC3339, start); err == nil {
+		p.last = max(p.last, t.Truncate(time.Second).Add(after).UTC().Format(time.RFC3339))
+	}
+}
+
 // next is the position of the next uploadable record, logged at ts. A hook takes its ts before it appends, so
-// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts. A file's
-// records take a ts at least 2 s past its first record's. The file before it ends at most 1 s past that (the hook
-// that rotates the log appends after every record of the old file, within a second of taking its ts), so all of that
-// file's positions are earlier, whether it is still there or not. (A later end, after the clock was set back, still
-// carries over while that file is there.)
+// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts.
 func (p *syncPositions) next(ts string) syncCursor {
 	if p.atTS == nil {
 		p.atTS = map[string]int{}
-	}
-	if p.newFile {
-		p.newFile = false
-		if t, err := time.Parse(time.RFC3339, ts); err == nil {
-			ts = t.Add(2 * time.Second).UTC().Format(time.RFC3339)
-		}
 	}
 	ts = max(ts, p.last)
 	p.last = ts
@@ -390,6 +400,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if json.Unmarshal(line, &r) != nil || r.TS == "" {
 				continue
 			}
+			pos.read(r.LogStart, r.TS)
 			isRule := r.Rule != "" && (r.Verdict == "allow" || r.Verdict == "deny")
 			isOutcome := r.Event == "outcome" && r.Outcome != "" && r.Skill != ""
 			if !isRule && !isOutcome && (r.Event != "action" || r.Action == "") {

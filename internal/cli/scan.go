@@ -194,22 +194,24 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 				}
 			}
 			var r struct {
-				TS      string `json:"ts"`
-				Event   string `json:"event"`
-				Rule    string `json:"rule"`
-				Outcome string `json:"outcome"`
-				Skill   string `json:"skill"`
-				Verdict string `json:"verdict"`
-				Session string `json:"session"`
-				Tool    string `json:"tool"`
-				Command string `json:"command"`
-				File    string `json:"file"`
-				Action  string `json:"action"`
-				Hash    string `json:"target_hash"`
+				TS       string `json:"ts"`
+				LogStart string `json:"log_start"`
+				Event    string `json:"event"`
+				Rule     string `json:"rule"`
+				Outcome  string `json:"outcome"`
+				Skill    string `json:"skill"`
+				Verdict  string `json:"verdict"`
+				Session  string `json:"session"`
+				Tool     string `json:"tool"`
+				Command  string `json:"command"`
+				File     string `json:"file"`
+				Action   string `json:"action"`
+				Hash     string `json:"target_hash"`
 			}
 			if json.Unmarshal(line, &r) != nil || r.TS == "" {
 				continue
 			}
+			pos.read(r.LogStart, r.TS)
 			isRule := r.Rule != "" && (r.Verdict == "allow" || r.Verdict == "deny")
 			isOutcome := r.Event == "outcome" && r.Outcome != "" && r.Skill != ""
 			if !isRule && !isOutcome && (r.Event != "action" || r.Action == "") {

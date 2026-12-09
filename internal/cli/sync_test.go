@@ -391,7 +391,8 @@ func TestSyncKeepsRecordsLoggedOutOfOrder(t *testing.T) {
 }
 
 // A record keeps its position when the log rotates and the file before its own is gone: a sync that could not run
-// while a whole log filled (logged out, offline) still sends every record its last round had not.
+// while a whole log filled (logged out, offline) still sends every record its last round had not. A file from an older
+// paws, with no log_start, starts 2 s past its first record.
 func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
 	home, srv := syncEnv(t)
 	log := filepath.Join(home, "audit.log")
@@ -400,16 +401,18 @@ func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync: exit %d %q", code, out)
 	}
-	// The log rotates. b1's hook took its ts before a2's hook appended; nothing syncs while the new log fills.
+	// The log rotates. b0's hook took its ts 5 s before it appended, b1's before a2's hook appended; the hook that
+	// opened the new file wrote when it began (log_start). Nothing syncs while the new log fills.
 	os.Rename(log, log+".1")
-	appendLines(t, log, rec("2026-10-01T10:00:00Z", "b1"), rec("2026-10-01T10:00:01Z", "b2"), rec("2026-10-01T10:00:05Z", "b3"))
+	b0 := strings.Replace(rec("2026-10-01T09:59:56Z", "b0"), "{", `{"log_start":"2026-10-01T10:00:01.5Z",`, 1)
+	appendLines(t, log, b0, rec("2026-10-01T10:00:00Z", "b1"), rec("2026-10-01T10:00:01Z", "b2"), rec("2026-10-01T10:00:05Z", "b3"))
 	before := pendingSync([]string{log + ".1", log}, syncCursor{})
 	// It rotates again: the file with a1 and a2 is gone.
 	os.Rename(log, log+".1")
 	appendLines(t, log, rec("2026-10-01T11:00:00Z", "c1"))
 	after := pendingSync([]string{log + ".1", log}, syncCursor{})
-	if fmt.Sprint(before[2:]) != fmt.Sprint(after[:3]) {
-		t.Errorf("b1-b3 moved when the old log went: %v, then %v", before[2:], after[:3])
+	if fmt.Sprint(before[2:]) != fmt.Sprint(after[:4]) {
+		t.Errorf("b0-b3 moved when the old log went: %v, then %v", before[2:], after[:4])
 	}
 	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
 		t.Fatalf("sync: exit %d %q", code, out)
@@ -420,7 +423,7 @@ func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
 			got = append(got, r["skill"].(string))
 		}
 	}
-	if want := "[a1 a2 b1 b2 b3 c1]"; fmt.Sprint(got) != want {
+	if want := "[a1 a2 b0 b1 b2 b3 c1]"; fmt.Sprint(got) != want {
 		t.Errorf("uploaded %v, want %s", got, want)
 	}
 }

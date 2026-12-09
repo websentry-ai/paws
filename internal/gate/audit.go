@@ -118,9 +118,8 @@ func LogTelemetry(event string, ev Event, fields map[string]any) {
 
 func appendAudit(path string, rec map[string]any) {
 	rec["v"] = AuditSchema
-	line, err := json.Marshal(rec)
 	// 0600/0700: the log holds raw matched command/prompt text, which can carry secrets.
-	if err != nil || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -144,6 +143,15 @@ func appendAudit(path string, rec map[string]any) {
 		}
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() == 0 {
+		// The file's first record says when the file began, read after any rotation: later than the ts of every record
+		// in the file before it. Sync starts this file's positions past it (see cli.syncPositions).
+		rec["log_start"] = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
 	f.Chmod(0o600) // O_CREATE only sets mode on first creation, not on an existing looser file.
 	f.Write(append(line, '\n'))
 }

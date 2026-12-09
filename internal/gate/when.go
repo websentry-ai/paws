@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -16,8 +15,7 @@ import (
 
 // Applies reports whether r matches ev and every `when:` condition holds.
 func Applies(r *rule.Rule, ev Event) bool {
-	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) &&
-		!matchesRealPath(r, ev) {
+	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) {
 		return false
 	}
 	for _, c := range r.When {
@@ -26,65 +24,6 @@ func Applies(r *rule.Rule, ev Event) bool {
 		}
 	}
 	return true
-}
-
-// matchesRealPath reports whether a file rule matches the file a call's path leads to, with its links and ".." resolved
-// as the system resolves them: an edit of apps/web/shared/x.ts, where shared links to packages/shared, is an edit of
-// packages/shared/x.ts.
-func matchesRealPath(r *rule.Rule, ev Event) bool {
-	if r.Matcher.FileGlob == "" || !rule.FileTool(ev.Tool) || !rule.MatchToolSpec(r.Matcher.Tool, ev.Tool) || ev.Target == "" {
-		return false
-	}
-	p := ev.Target
-	if !filepath.IsAbs(p) {
-		if ev.Cwd == "" {
-			return false
-		}
-		p = ev.Cwd + string(filepath.Separator) + p // not Join: it would drop a ".." before the links are followed
-	}
-	if runtime.GOOS == "windows" {
-		p = filepath.Clean(p) // Windows itself drops a ".." by text, before the file system follows any link
-	}
-	hops := 0
-	return r.MatchesFileAt(ev.Tool, ev.Target, realPath(p, &hops))
-}
-
-// realPath is where the system takes p, part by part as open(2) does: a link is followed where it stands, also a
-// link to a file not there yet, and a ".." after it leaves the folder it led to. A part that doesn't exist yet (a
-// folder or file the call creates) is taken as written. hops caps the links followed, against a loop.
-func realPath(p string, hops *int) string {
-	vol := filepath.VolumeName(p)
-	parts := strings.FieldsFunc(p[len(vol):], func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
-	cur := vol + string(filepath.Separator)
-	for i, part := range parts {
-		switch part {
-		case ".":
-			continue
-		case "..":
-			cur = filepath.Dir(cur)
-			continue
-		}
-		next := filepath.Join(cur, part)
-		st, err := os.Lstat(next)
-		// A folder the call creates may hold a ".." on to a link. A Windows junction is irregular, not a symlink, since
-		// Go 1.23; Readlink reads both, and anything else irregular it can't read is taken as a folder.
-		var target string
-		if err == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			target, err = os.Readlink(next)
-		}
-		if err != nil || target == "" {
-			cur = next
-			continue
-		}
-		if *hops++; *hops > 255 {
-			return filepath.Join(append([]string{next}, parts[i+1:]...)...)
-		}
-		if !filepath.IsAbs(target) {
-			target = cur + string(filepath.Separator) + target
-		}
-		cur = realPath(target, hops)
-	}
-	return cur
 }
 
 func conditionHolds(c rule.Condition, ev Event) bool {
@@ -100,7 +39,7 @@ func conditionHolds(c rule.Condition, ev Event) bool {
 			return false
 		}
 		if !filepath.IsAbs(path) {
-			path = ev.Cwd + string(filepath.Separator) + path // not Join: Stat takes a ".." after a link as the system does
+			path = filepath.Join(ev.Cwd, path)
 		}
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)

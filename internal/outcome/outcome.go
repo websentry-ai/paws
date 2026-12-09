@@ -90,14 +90,10 @@ type Result struct {
 // Grade grades the block of calls[blocked] by rule r. calls is the whole turn in time order, every agent's calls
 // together; prior is the main conversation's calls from the turns before (see Lookback), which only before checks of a
 // main-conversation block read. Only the blocked agent's later calls count, plus, for a block in the main
-// conversation, subagents it started after the block: a subagent already running is a separate task. applies, when
-// set, decides which calls the rule applied to in place of r.Matches. A rule's `when` conditions depend on the moment
-// of the call (whether the file existed, say), so they can't be checked afterwards: the caller answers from what the
-// gate logged.
-func Grade(r *rule.Rule, prior, calls []Call, blocked int, applies func(Call) bool) Result {
-	if applies == nil {
-		applies = func(c Call) bool { return r.Matches(c.Tool, c.Target) }
-	}
+// conversation, subagents it started after the block: a subagent already running is a separate task. applied, when
+// set, also decides which calls the rule applied to. A rule's `when` conditions depend on the moment of the call
+// (whether the file existed, say), so they can't be checked afterwards: the caller answers from what the gate logged.
+func Grade(r *rule.Rule, prior, calls []Call, blocked int, applied func(Call) bool) Result {
 	b := calls[blocked]
 	scope := inScope(calls, blocked)
 	// The blocked agent's own calls before the block, and for the main conversation its calls in the turns before.
@@ -115,7 +111,7 @@ func Grade(r *rule.Rule, prior, calls []Call, blocked int, applies func(Call) bo
 	retry := -1
 	for i, c := range scope {
 		// A skill load is how the agent answers the deny (the gate never holds one), not a retry of the blocked call.
-		if !c.Denied && !c.loadsSkill() && applies(c) {
+		if !c.Denied && !c.loadsSkill() && r.Matches(c.Tool, c.Target) && (applied == nil || applied(c)) {
 			retry = i
 			break
 		}

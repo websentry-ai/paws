@@ -57,12 +57,6 @@ Per tool, `pre-tool` matches against:
 | `file_glob` | `**`, `*`, `?`, `{a,b}` over the absolute path; Read/Write/Edit/NotebookEdit only; ignores case on macOS, on Windows and under WSL, where the repo is often on a Windows drive (`secrets/**` matches `Secrets/a.env`); other Linux paths match by exact case, also on a mount that ignores case |
 | `mcp_action` | `send`, `create`, `update`, `delete` (or `A\|B`): MCP tools whose name says so |
 
-A `file_glob` also matches the file a path leads to through symlinks (and
-Windows junctions), as they stand when the hook runs: an edit of
-`apps/web/shared/x.ts`, where `shared` links to `packages/shared`, matches
-`packages/shared/**`. A link changed between the hook and the write is not
-seen.
-
 ### Bash: one command at a time
 
 A `command_regex` is matched against the whole Bash call, and also against

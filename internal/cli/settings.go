@@ -266,6 +266,9 @@ func hooksBlock(doc settingsDoc) (map[string]json.RawMessage, error) {
 			return nil, fmt.Errorf("hooks block: %w", err)
 		}
 	}
+	if hooks == nil { // "hooks": null unmarshals to a nil map: no hooks yet
+		hooks = map[string]json.RawMessage{}
+	}
 	return hooks, nil
 }
 

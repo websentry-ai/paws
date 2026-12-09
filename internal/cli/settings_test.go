@@ -62,6 +62,17 @@ func TestEnsureHooksFromEmpty(t *testing.T) {
 	}
 }
 
+func TestEnsureHooksFromNullHooks(t *testing.T) {
+	doc := settingsDoc{"hooks": json.RawMessage("null")}
+	if changed, err := ensureHooks(doc, pawsCmd, false); err != nil || !changed {
+		t.Fatalf("should add hooks to settings with \"hooks\": null: %v %v", changed, err)
+	}
+	hooks, _ := hooksBlock(doc)
+	if _, ok := hooks["PreToolUse"]; !ok {
+		t.Fatal("PreToolUse not created")
+	}
+}
+
 func TestEnsureHooksRepointsMovedBinary(t *testing.T) {
 	doc := settingsDoc{}
 	if _, err := ensureHooks(doc, `'/old/path/paws' gate`, false); err != nil {

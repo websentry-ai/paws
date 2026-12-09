@@ -405,6 +405,15 @@ func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Loading it."}]}}`,
 		`{"type":"api-request-blob","hash":"h11","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_11","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
 		`{"type":"api-request-blob","hash":"h12","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_11","content":"Launching skill: mp:tdd"}]}}`)
+	// And with no timed record before them, nothing bounds the time.
+	untimed := write(t,
+		`{"type":"api-request-blob","hash":"h13","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_13","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
+		`{"type":"api-request-blob","hash":"h14","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_13","content":"Launching skill: mp:tdd"}]}}`)
+	for _, rule := range []string{"tdd", "mp:tdd"} {
+		if skillLoaded(untimed, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: a blob-only load with no time, mp's tdd on disk: want not loaded", rule)
+		}
+	}
 	for _, rule := range []string{"tdd", "mp:tdd"} {
 		if skillLoaded(log, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd changed after the load: want not loaded", rule)

@@ -137,10 +137,10 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			// by id is what keeps a command that prints "Launching skill: x" from counting.
 			for _, b := range e.blocks() {
 				// A blob has no time: the record of the call, just before its result, gives one when written. Each
-				// result takes its own call's time.
+				// result takes its own call's time. With none known, the load counts only if its SKILL.md never changed.
 				c, ok := calls[b.ToolUseID]
 				at := e
-				at.Timestamp = cmp.Or(e.Timestamp, c.at)
+				at.Timestamp = cmp.Or(e.Timestamp, c.at, unknownTime)
 				if ok && b.Type == "tool_result" && !b.IsError && fresh(at, c.name) {
 					return true
 				}
@@ -262,6 +262,9 @@ func skillCalls(lines [][]byte, path, skill string) map[string]skillCall {
 }
 
 var timestampKey = []byte(`"timestamp":"`)
+
+// unknownTime stands for a load whose time paws can't bound: earlier than any change to a SKILL.md.
+const unknownTime = "0001-01-01T00:00:00Z"
 
 // timeBefore is the time of the last record before lines[i] in the file that has one, "" when none does. lines are
 // newest first (windowLines).

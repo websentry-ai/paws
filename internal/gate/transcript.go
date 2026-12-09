@@ -136,7 +136,10 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			// A tool_result answering a Skill tool_use for this skill, not an error. The pairing
 			// by id is what keeps a command that prints "Launching skill: x" from counting.
 			for _, b := range e.blocks() {
-				if name, ok := calls[b.ToolUseID]; ok && b.Type == "tool_result" && !b.IsError && fresh(e, name) {
+				// A blob has no time: the record of the call, just before its result, gives one when written.
+				c, ok := calls[b.ToolUseID]
+				e.Timestamp = cmp.Or(e.Timestamp, c.at)
+				if ok && b.Type == "tool_result" && !b.IsError && fresh(e, c.name) {
 					return true
 				}
 			}
@@ -225,9 +228,13 @@ func pluginNeedle(skill string) []byte {
 	return append([]byte(":"), name[1:]...)
 }
 
-// skillCalls returns the ids of the log's own Skill tool_use blocks that invoke skill, each with the name it loaded.
-func skillCalls(lines [][]byte, path, skill string) map[string]string {
-	calls := map[string]string{}
+// skillCall is a Skill tool_use: the name it loaded, and the time of the record that made it ("" when only a request
+// blob holds it).
+type skillCall struct{ name, at string }
+
+// skillCalls returns the log's own Skill tool_use blocks that invoke skill, by id.
+func skillCalls(lines [][]byte, path, skill string) map[string]skillCall {
+	calls := map[string]skillCall{}
 	name, _ := json.Marshal(skill)
 	input := append([]byte(`"skill":`), name...) // skips the huge tool-definition lines cheaply
 	plugin := pluginNeedle(skill)
@@ -239,7 +246,7 @@ func skillCalls(lines [][]byte, path, skill string) map[string]string {
 		e.raw = l
 		for _, b := range e.blocks() {
 			if b.Type == "tool_use" && b.Name == "Skill" && skillNamed(b.Input.Skill, skill) {
-				calls[b.ID] = b.Input.Skill
+				calls[b.ID] = skillCall{b.Input.Skill, cmp.Or(e.Timestamp, calls[b.ID].at)}
 			}
 		}
 	}

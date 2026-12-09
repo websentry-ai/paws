@@ -91,8 +91,8 @@ type syncResponse struct {
 	ConfigHash string `json:"config_hash"`
 }
 
-// syncCursor marks the last uploaded record: its ts, and how many uploadable (rule or action)
-// records carry that ts up to and including it (ts has one-second resolution). Survives log rotation.
+// syncCursor marks the last uploaded record: its position, the ts and how many uploadable (rule, action or outcome)
+// records carry that ts up to and including it (ts has one-second resolution; see syncPositions). Survives log rotation.
 // Each record goes up with its own ts and count (seq): a batch sent again, because its answer never came, carries the
 // same pairs, and the portal stores those records once.
 type syncCursor struct {
@@ -104,18 +104,32 @@ type syncCursor struct {
 func (c syncCursor) covers(p syncCursor) bool { return p.TS < c.TS || p.TS == c.TS && p.N <= c.N }
 
 // syncPositions gives each uploadable record, read in log order, its position as sync's cursor counts it. Sync and
-// scan both place records with it, so scan takes as uploaded exactly the records sync sends.
+// scan both place records with it, so scan takes as uploaded exactly the records sync sends. A record's position
+// depends only on the log file that holds it, so it stays the same when the log rotates and the file before is gone.
 type syncPositions struct {
-	atTS map[string]int
-	last string // the ts of the last position given
+	atTS    map[string]int
+	last    string // the ts of the last position given
+	newFile bool   // the next record is the first of its file
 }
 
+// file starts the next log file.
+func (p *syncPositions) file() { p.newFile = true }
+
 // next is the position of the next uploadable record, logged at ts. A hook takes its ts before it appends, so
-// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts. Positions then
-// only grow in log order, and a record appended after a sync is never behind the cursor it saved.
+// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts. A file's
+// records take a ts at least 2 s past its first record's. The file before it ends at most 1 s past that (the hook
+// that rotates the log appends after every record of the old file, within a second of taking its ts), so all of that
+// file's positions are earlier, whether it is still there or not. (A later end, after the clock was set back, still
+// carries over while that file is there.)
 func (p *syncPositions) next(ts string) syncCursor {
 	if p.atTS == nil {
 		p.atTS = map[string]int{}
+	}
+	if p.newFile {
+		p.newFile = false
+		if t, err := time.Parse(time.RFC3339, ts); err == nil {
+			ts = t.Add(2 * time.Second).UTC().Format(time.RFC3339)
+		}
 	}
 	ts = max(ts, p.last)
 	p.last = ts
@@ -365,6 +379,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 		if err != nil {
 			continue
 		}
+		pos.file()
 		rd := bufio.NewReader(f)
 		for {
 			line, err := rd.ReadBytes('\n')
@@ -386,7 +401,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 				deniedIn[key] = true
 			}
 			after := pos.next(r.TS)
-			r.TS = after.TS // a record logged out of order goes up with the later ts (see syncPositions)
+			r.TS = after.TS // a record logged out of order, or early in its file, goes up at its position (see syncPositions)
 			if cur.covers(after) {
 				continue
 			}

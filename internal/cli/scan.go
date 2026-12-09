@@ -173,6 +173,7 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 		if err != nil {
 			return nil, kept, err
 		}
+		pos.file()
 		rotated := i == 0
 		rd := bufio.NewReader(f) // no line limit: a long record must not end the read early
 		for {

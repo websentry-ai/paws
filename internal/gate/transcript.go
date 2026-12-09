@@ -114,20 +114,34 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 	calls := skillCalls(lines, path, skill)
 	// Only a line with the skill's result record or one of its calls' ids (a blob answering it) can match.
 	name, _ := json.Marshal(skill)
-	needles := [][]byte{append([]byte(`"commandName":`), name...)}
+	needles := [][]byte{append([]byte(`"commandName":`), name...), pluginNeedle(skill)}
 	for id := range calls {
 		needles = append(needles, []byte(id))
 	}
 	changed := skillChanged(skill, cwd)
-	loaded := scanLines(lines, path, needles, func(e transcriptEntry) bool {
-		if !loadedSince(e, changed) {
-			return false // the SKILL.md changed after this load: the agent saw an older skill
+	// A load that came before its SKILL.md changed gave the agent an older skill. A plugin's skill of that name (mp:tdd)
+	// is another file: its own copy in the plugins folder decides.
+	pluginChanged := map[string]time.Time{}
+	fresh := func(e transcriptEntry, name string) bool {
+		if !strings.Contains(name, ":") {
+			return loadedSince(e, changed)
 		}
+		if _, ok := pluginChanged[name]; !ok {
+			pluginChanged[name] = pluginSkillChanged(name, cwd)
+		}
+		return loadedSince(e, pluginChanged[name])
+	}
+	loaded := scanLines(lines, path, needles, func(e transcriptEntry) bool {
 		if e.Type == requestBlob {
 			// A tool_result answering a Skill tool_use for this skill, not an error. The pairing
 			// by id is what keeps a command that prints "Launching skill: x" from counting.
 			for _, b := range e.blocks() {
-				if b.Type == "tool_result" && !b.IsError && calls[b.ToolUseID] {
+				// A blob has no time: the record of the call, just before its result, gives one when written. Each
+				// result takes its own call's time. With none known, the load counts only if its SKILL.md never changed.
+				c, ok := calls[b.ToolUseID]
+				at := e
+				at.Timestamp = cmp.Or(e.Timestamp, c.at, unknownTime)
+				if ok && b.Type == "tool_result" && !b.IsError && fresh(at, c.name) {
 					return true
 				}
 			}
@@ -137,14 +151,19 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			return false
 		}
 		var sr skillResult
-		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && sr.CommandName == skill
+		return json.Unmarshal(e.ToolUseResult, &sr) == nil && sr.Success && skillNamed(sr.CommandName, skill) && fresh(e, sr.CommandName)
 	})
 	if loaded {
 		return true
 	}
-	// Reads of the skill's SKILL.md load it once those that succeeded cover the whole file.
+	// Reads of the skill's SKILL.md load it once those that succeeded cover the whole file. A plugin's skill (mp:tdd)
+	// never resolves to a skill folder of that name: readCalls kept only reads in plugin mp.
 	reads := readCalls(lines, path, skill, cwd)
-	return len(reads) > 0 && Covered(OfResolved(succeededReads(lines, path, reads), SkillTool.SkillDirs(cwd), skill))
+	dirs := SkillTool.SkillDirs(cwd)
+	if strings.Contains(skill, ":") {
+		dirs = nil
+	}
+	return len(reads) > 0 && Covered(OfResolved(succeededReads(lines, path, reads), dirs, skill))
 }
 
 // skillChanged is when skill's SKILL.md in Claude Code's skill folders last changed, or zero when paws finds none
@@ -191,24 +210,74 @@ func succeededReads(lines [][]byte, path string, reads map[string]FileRead) []Fi
 
 var skillToolName = []byte(`"name":"Skill"`)
 
-// skillCalls returns the ids of the log's own Skill tool_use blocks that invoke skill.
-func skillCalls(lines [][]byte, path, skill string) map[string]bool {
-	calls := map[string]bool{}
+// skillNamed reports whether a Skill tool load of name loads skill: the same name, or a plugin's skill of that name.
+// Claude Code names a skill that comes with a plugin <plugin>:<skill> (mp:tdd), in the call and in its result, while
+// a rule names the skill as its SKILL.md does (tdd). So a rule naming tdd accepts the tdd skill of any plugin the user
+// installed, as it accepts any tdd skill in the user's or the repo's skill folders. A rule that names the plugin too
+// (mp:tdd) needs that plugin's skill.
+func skillNamed(name, skill string) bool {
+	if name == skill {
+		return true
+	}
+	i := strings.LastIndexByte(name, ':')
+	return i > 0 && !strings.Contains(skill, ":") && name[i+1:] == skill
+}
+
+// pluginNeedle is the end of a plugin's load of skill as the log writes it, `:tdd"` in "mp:tdd": a line without it or
+// the plain name holds no load of skill.
+func pluginNeedle(skill string) []byte {
+	name, _ := json.Marshal(skill)
+	return append([]byte(":"), name[1:]...)
+}
+
+// skillCall is a Skill tool_use: the name it loaded, and when it was made. That is the time of the record that made
+// it, or, while only a request blob holds the call, the time of the last timed record before that blob: the call came
+// after it, so a SKILL.md changed since then makes the load stale, at the cost of one more load. "" when neither is in
+// the window.
+type skillCall struct{ name, at string }
+
+// skillCalls returns the log's own Skill tool_use blocks that invoke skill, by id.
+func skillCalls(lines [][]byte, path, skill string) map[string]skillCall {
+	calls := map[string]skillCall{}
 	name, _ := json.Marshal(skill)
 	input := append([]byte(`"skill":`), name...) // skips the huge tool-definition lines cheaply
-	for _, l := range lines {
+	plugin := pluginNeedle(skill)
+	for i, l := range lines {
 		var e transcriptEntry
-		if !bytes.Contains(l, input) || !bytes.Contains(l, skillToolName) || json.Unmarshal(l, &e) != nil || foreign(e, path) || (e.Type != "assistant" && e.Type != requestBlob) {
+		if !bytes.Contains(l, input) && !bytes.Contains(l, plugin) || !bytes.Contains(l, skillToolName) || json.Unmarshal(l, &e) != nil || foreign(e, path) || (e.Type != "assistant" && e.Type != requestBlob) {
 			continue
 		}
 		e.raw = l
 		for _, b := range e.blocks() {
-			if b.Type == "tool_use" && b.Name == "Skill" && b.Input.Skill == skill {
-				calls[b.ID] = true
+			if b.Type == "tool_use" && b.Name == "Skill" && skillNamed(b.Input.Skill, skill) {
+				at := e.Timestamp
+				if at == "" {
+					at = cmp.Or(calls[b.ID].at, timeBefore(lines, i))
+				}
+				calls[b.ID] = skillCall{b.Input.Skill, at}
 			}
 		}
 	}
 	return calls
+}
+
+var timestampKey = []byte(`"timestamp":"`)
+
+// unknownTime stands for a load whose time paws can't bound: earlier than any change to a SKILL.md.
+const unknownTime = "0001-01-01T00:00:00Z"
+
+// timeBefore is the time of the last record before lines[i] in the file that has one, "" when none does. lines are
+// newest first (windowLines).
+func timeBefore(lines [][]byte, i int) string {
+	for j := i + 1; j < len(lines); j++ {
+		var r struct {
+			Timestamp string `json:"timestamp"`
+		}
+		if bytes.Contains(lines[j], timestampKey) && json.Unmarshal(lines[j], &r) == nil && r.Timestamp != "" {
+			return r.Timestamp
+		}
+	}
+	return ""
 }
 
 // readCalls returns the log's own Read and Bash tool_use blocks that read skill's SKILL.md, by id, with the lines
@@ -247,7 +316,7 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 				continue
 			}
 			for _, r := range ReadsOf(b.Name, target, b.Input, cmp.Or(m.Cwd, cwd), false) {
-				if r.Skill != skill {
+				if !readLoads(r, skill, cmp.Or(m.Cwd, cwd)) {
 					continue
 				}
 				r.At = m.Timestamp
@@ -258,6 +327,73 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 		}
 	}
 	return calls
+}
+
+// readLoads reports whether a read of a SKILL.md loads skill: the skill its folder names (tdd), or, for a rule that
+// names a plugin's skill (mp:tdd), that folder in a plugin under Claude Code's plugins folder whose
+// .claude-plugin/plugin.json names it mp. A skill folder the user or the repo writes is never a plugin's, even one
+// named mp:tdd.
+func readLoads(r FileRead, skill, cwd string) bool {
+	i := strings.LastIndexByte(skill, ':')
+	if i <= 0 {
+		return r.Skill == skill
+	}
+	if skill[i+1:] != r.Skill {
+		return false
+	}
+	// One path for both checks, the file with its links resolved: a link in a skill folder the repo writes, to a
+	// plugin's file, can't borrow a plugin.json beside the link.
+	file, err := filepath.EvalSymlinks(r.File)
+	return err == nil && underPlugins(file, cwd) && inPlugin(file, skill[:i])
+}
+
+// underPlugins reports whether file, its links resolved, is under Claude Code's plugins folder.
+func underPlugins(file, cwd string) bool {
+	_, trees := SkillRoots(cwd)
+	for _, tree := range trees {
+		for _, t := range forms(tree) {
+			if strings.HasPrefix(file, t+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inPlugin reports whether file, a <plugin>/skills/<skill>/SKILL.md, is in the plugin whose
+// .claude-plugin/plugin.json names it plugin.
+func inPlugin(file, plugin string) bool {
+	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	data, err := os.ReadFile(filepath.Join(root, ".claude-plugin", "plugin.json"))
+	var p struct {
+		Name string `json:"name"`
+	}
+	return err == nil && json.Unmarshal(data, &p) == nil && p.Name == plugin
+}
+
+// pluginSkillChanged is when the newest copy of a plugin's skill (mp:tdd) under Claude Code's plugins folder last
+// changed: a cache/<marketplace>/<plugin>/<version> or marketplaces/<marketplace>/plugins/<plugin> folder, say. Zero
+// when paws finds none (a --plugin-dir plugin).
+func pluginSkillChanged(name, cwd string) time.Time {
+	i := strings.LastIndexByte(name, ':')
+	if i <= 0 || strings.ContainsAny(name, "*?[\\/") {
+		return time.Time{}
+	}
+	var newest time.Time
+	_, trees := SkillRoots(cwd)
+	for _, tree := range trees {
+		pattern := tree
+		for range 4 { // the plugin folder is 1 to 4 levels below the plugins folder
+			pattern = filepath.Join(pattern, "*")
+			files, _ := filepath.Glob(filepath.Join(pattern, "skills", name[i+1:], "SKILL.md"))
+			for _, f := range files {
+				if st, err := os.Stat(f); err == nil && st.ModTime().After(newest) && inPlugin(f, name[:i]) {
+					newest = st.ModTime()
+				}
+			}
+		}
+	}
+	return newest
 }
 
 var toolUseType = []byte(`"type":"tool_use"`)

@@ -125,6 +125,13 @@ sends and everything the agent does to answer it, however many tool calls.
 On `session-start`, which can't be denied, it adds context naming the skill
 instead (`message` replaces that text).
 
+A plugin's skill loads as `<plugin>:<skill>` in Claude Code. A rule naming
+`tdd` counts a load of any plugin's `tdd` skill (`mp:tdd`); write
+`skill: mp:tdd` to require that plugin's skill. A read of its SKILL.md counts
+for `mp:tdd` when the plugin is under Claude Code's plugins folder and its
+`.claude-plugin/plugin.json` names it `mp`; for a `--plugin-dir` plugin, only
+the Skill tool's load counts.
+
 A skill is loaded by the Skill tool, or by reading its `SKILL.md` in a
 folder a harness loads skills from (`~/.claude/skills`, the project's
 `.claude/skills`, a Claude Code plugin's `skills/`): the Read tool on the

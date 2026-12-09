@@ -230,8 +230,10 @@ func pluginNeedle(skill string) []byte {
 	return append([]byte(":"), name[1:]...)
 }
 
-// skillCall is a Skill tool_use: the name it loaded, and the time of the record that made it ("" when only a request
-// blob holds it).
+// skillCall is a Skill tool_use: the name it loaded, and when it was made. That is the time of the record that made
+// it, or, while only a request blob holds the call, the time of the last timed record before that blob: the call came
+// after it, so a SKILL.md changed since then makes the load stale, at the cost of one more load. "" when neither is in
+// the window.
 type skillCall struct{ name, at string }
 
 // skillCalls returns the log's own Skill tool_use blocks that invoke skill, by id.
@@ -240,7 +242,7 @@ func skillCalls(lines [][]byte, path, skill string) map[string]skillCall {
 	name, _ := json.Marshal(skill)
 	input := append([]byte(`"skill":`), name...) // skips the huge tool-definition lines cheaply
 	plugin := pluginNeedle(skill)
-	for _, l := range lines {
+	for i, l := range lines {
 		var e transcriptEntry
 		if !bytes.Contains(l, input) && !bytes.Contains(l, plugin) || !bytes.Contains(l, skillToolName) || json.Unmarshal(l, &e) != nil || foreign(e, path) || (e.Type != "assistant" && e.Type != requestBlob) {
 			continue
@@ -248,11 +250,31 @@ func skillCalls(lines [][]byte, path, skill string) map[string]skillCall {
 		e.raw = l
 		for _, b := range e.blocks() {
 			if b.Type == "tool_use" && b.Name == "Skill" && skillNamed(b.Input.Skill, skill) {
-				calls[b.ID] = skillCall{b.Input.Skill, cmp.Or(e.Timestamp, calls[b.ID].at)}
+				at := e.Timestamp
+				if at == "" {
+					at = cmp.Or(calls[b.ID].at, timeBefore(lines, i))
+				}
+				calls[b.ID] = skillCall{b.Input.Skill, at}
 			}
 		}
 	}
 	return calls
+}
+
+var timestampKey = []byte(`"timestamp":"`)
+
+// timeBefore is the time of the last record before lines[i] in the file that has one, "" when none does. lines are
+// newest first (windowLines).
+func timeBefore(lines [][]byte, i int) string {
+	for j := i + 1; j < len(lines); j++ {
+		var r struct {
+			Timestamp string `json:"timestamp"`
+		}
+		if bytes.Contains(lines[j], timestampKey) && json.Unmarshal(lines[j], &r) == nil && r.Timestamp != "" {
+			return r.Timestamp
+		}
+	}
+	return ""
 }
 
 // readCalls returns the log's own Read and Bash tool_use blocks that read skill's SKILL.md, by id, with the lines

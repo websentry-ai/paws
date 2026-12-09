@@ -400,9 +400,17 @@ func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
 		`{"type":"assistant","timestamp":"2099-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_10","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
 		`{"type":"api-request-blob","hash":"h10","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: mp:tdd"},{"type":"tool_result","tool_use_id":"toolu_10","content":"Launching skill: mp:tdd"}]}}`)
+	// The call and its result only in blobs: the timed record before them gives the time.
+	blobs := write(t,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Loading it."}]}}`,
+		`{"type":"api-request-blob","hash":"h11","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_11","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
+		`{"type":"api-request-blob","hash":"h12","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_11","content":"Launching skill: mp:tdd"}]}}`)
 	for _, rule := range []string{"tdd", "mp:tdd"} {
 		if skillLoaded(log, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd changed after the load: want not loaded", rule)
+		}
+		if skillLoaded(blobs, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: mp's tdd changed after the record before the blob-only call: want not loaded", rule)
 		}
 		if skillLoaded(blob, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd changed after the call whose result is in a blob: want not loaded", rule)
@@ -421,6 +429,9 @@ func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
 		}
 		if !skillLoaded(blob, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd unchanged since the call whose result is in a blob: want loaded", rule)
+		}
+		if !skillLoaded(blobs, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: mp's tdd unchanged since the record before the blob-only call: want loaded", rule)
 		}
 	}
 }

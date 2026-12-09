@@ -236,6 +236,16 @@ func TestFileGlobCaseFollowsFileSystem(t *testing.T) {
 	if !r.Matches("Write", "/mnt/c/repo/Secrets/a.env") || r.Matches("Write", "/mnt/data/repo/Secrets/a.env") != fold {
 		t.Error("under WSL only a Windows drive (/mnt/c/...) ignores case")
 	}
+	// A relative path is on the drive its working folder is on.
+	defer func(was func() (string, error)) { getwd = was }(getwd)
+	getwd = func() (string, error) { return "/mnt/c/repo", nil }
+	if !r.Matches("Write", "Secrets/a.env") {
+		t.Error("under WSL from /mnt/c/repo, the relative Secrets/a.env is on drive C and ignores case")
+	}
+	getwd = func() (string, error) { return "/home/me/repo", nil }
+	if r.Matches("Write", "Secrets/a.env") != fold {
+		t.Error("under WSL from /home/me/repo, the relative Secrets/a.env keeps case")
+	}
 	c, err := parseCondition("no-edit-matching:**/*.test.ts")
 	if err != nil {
 		t.Fatal(err)

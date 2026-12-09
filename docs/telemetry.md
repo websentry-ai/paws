@@ -11,7 +11,9 @@ Files are 0600 in a 0700 directory. Past 50 MB the log moves to
 Every record has `v` (2), `ts`, `agent`, `event` and `session`, plus
 `agent_id` when a subagent made the call, `harness` (the harness that ran the hook: `claude-code` or `codex`; `agent`
 holds the same value, for older readers) and `model` when known (on Claude Code, the model of the session's last
-assistant message, so one response behind right after `/model`; on Codex, the model the hook names).
+assistant message, so one response behind right after `/model`; on Codex, the model the hook names). The first record of each
+log file also has `log_start`: when paws began that file, to the nanosecond, and never earlier than the latest `ts` in
+the file before it or the second where sync starts that file's positions (sync uses it; it never leaves the machine).
 
 On Codex, paws also keeps a ledger per session thread, because Codex's own session files are not a stable format:
 `$PAWS_HOME/sessions/codex/<session>.jsonl` (`<session>.<agent>.jsonl` for a subagent), 0600. It holds each tool
@@ -217,7 +219,8 @@ most 1,000 records and 1 MB. `unbound-paws sync --dry-run` prints the request bo
 | Field | Value |
 |---|---|
 | `kind` | `rule` |
-| `ts` | the record's timestamp |
+| `ts` | the record's timestamp. Parallel hooks can log a second out of order: a record logged after a later one goes up with that one's timestamp. A log file's records go up no earlier than the whole second after its `log_start` (2 s after its first record, for a file from an older paws), so a record's `ts` and `seq` stay the same when the log rotates |
+| `seq` | its place among the uploaded kinds of record (rule, action, outcome) logged in that second, from 1. With `ts` it marks the record, so a request sent again after its answer was lost is stored once |
 | `event` | the rule's event (`pre-tool`, `pre-commit`, `pre-push`, `session-start`) |
 | `skill` | the skill the rule requires |
 | `action_label` | rules from the portal only: the action's label |
@@ -229,10 +232,10 @@ most 1,000 records and 1 MB. `unbound-paws sync --dry-run` prints the request bo
 | `satisfied_by` | `skill-load` or `digest-delivered`, when set |
 | `harness`, `model` | as in the audit log, when the record has them; a record without `harness` is from Claude Code |
 
-**Action record:** `kind: action`, `ts`, `tool`, `action`, and `command`,
+**Action record:** `kind: action`, `ts`, `seq`, `tool`, `action`, and `command`,
 `file`, `mcp`, `harness`, `model` as in the audit log (above).
 
-**Outcome record:** `kind: outcome`, `ts`, `blocked_at`, `skill`, `action_id` (catalog and portal rules: the
+**Outcome record:** `kind: outcome`, `ts`, `seq`, `blocked_at`, `skill`, `action_id` (catalog and portal rules: the
 trigger's id), `tool`, `outcome`, `checks`, `check_defs` (only from a record with `checks_from_portal`: of a
 catalog rule, your own rule or a portal rule you edited, only each check's pass or fail goes up) and `retry_command` (the call Claude ran after the block, whether it retried or went
 another route; a Bash command, redacted and cut to 4 KB, else the tool with its repo-relative file or MCP tool; empty

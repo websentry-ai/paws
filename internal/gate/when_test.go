@@ -153,7 +153,7 @@ func TestWhenAgentCount(t *testing.T) {
 	}
 }
 
-// A spawn a hook denied started no agent: its retry is still the first spawn.
+// A spawn a hook denied or the user rejected started no agent: its retry is still the first spawn.
 func TestWhenAgentCountSkipsDeniedSpawns(t *testing.T) {
 	r := mustRule(t, agentCountRule)
 	lnDenied := `{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"PreToolUse:Agent hook error: paws (x): load s first","is_error":true}]}}`
@@ -163,6 +163,19 @@ func TestWhenAgentCountSkipsDeniedSpawns(t *testing.T) {
 	ev.Transcript = write(t, lnUserTyped, lnOne, lnDenied, lnRetry)
 	if Applies(r, ev) {
 		t.Error("a denied spawn and its retry are one agent, not two")
+	}
+	lnRejected := `{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"The user doesn't want to proceed with this tool use. The tool use was rejected.","is_error":true}]}}`
+	ev.Transcript = write(t, lnUserTyped, lnOne, lnRejected, lnRetry)
+	if Applies(r, ev) {
+		t.Error("a spawn the user rejected at the permission prompt started no agent")
+	}
+	// The rejection reached the log only as the request blob that sent it, before or after the spawn's own record.
+	blobRejected := `{"type":"api-request-blob","hash":"h1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"The user doesn't want to proceed with this tool use. The tool use was rejected.","is_error":true}]}}`
+	for _, lines := range [][]string{{lnUserTyped, lnOne, blobRejected, lnRetry}, {lnUserTyped, blobRejected, lnOne, lnRetry}} {
+		ev.Transcript = write(t, lines...)
+		if Applies(r, ev) {
+			t.Error("a spawn rejected in a request blob started no agent")
+		}
 	}
 	lnFailed := `{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a1","content":"agent crashed","is_error":true}]}}`
 	ev.Transcript = write(t, lnUserTyped, lnOne, lnFailed, lnRetry)

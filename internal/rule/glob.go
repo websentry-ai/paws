@@ -3,6 +3,7 @@ package rule
 import (
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"runtime"
 	"strings"
@@ -40,16 +41,17 @@ func (r *Rule) matchesFile(p string) bool {
 var getwd = os.Getwd
 
 // onWSLDrive reports whether p, under WSL, is on a Windows drive. A relative p is resolved from the working folder, the
-// session's folder the hook runs in: from /mnt/c/repo, Secrets/a.env is on drive C.
+// session's folder the hook runs in, and .. is taken out: from /mnt/c/repo, Secrets/a.env is on drive C, and so is
+// ../../mnt/c/repo/Secrets/a.env from /home/me.
 func onWSLDrive(p string) bool {
 	if !strings.HasPrefix(p, "/") {
 		wd, err := getwd()
 		if err != nil {
 			return true // unknown folder: match more and gate, rather than let a case variant through
 		}
-		p = strings.TrimSuffix(wd, "/") + "/" + p
+		p = wd + "/" + p
 	}
-	return wslDrive.MatchString(p)
+	return wslDrive.MatchString(path.Clean(p) + "/")
 }
 
 // globRegexp compiles a file glob into a regexp over an absolute path.

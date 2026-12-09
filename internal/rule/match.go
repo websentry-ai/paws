@@ -67,9 +67,16 @@ var (
 //     An if's condition may span lines. A function's body runs where it is called, so `function f {` isn't one.
 //   - a script pwsh -Command, powershell -c, iex / Invoke-Expression or cmd /c runs, or one made into a script block
 //     by [scriptblock]::Create('...'), which & or .Invoke() runs.
-var psStart = regexp.MustCompile(`(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do|begin|process|end|clean)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
+const psStart = `(?i:(\b(if|elseif|foreach|for|while|switch(\s+-\w+)*)\s*\(([^{]|@\{[^{}]*\})*\)|\b(else|try|finally|do|begin|process|end|clean)|\bcatch(\s*\[[^\]\n]*\](\s*,)?)*|` +
 	`\b(foreach-object|foreach|where-object|where|invoke-command|icm|start-job|start-threadjob|measure-command)(\s+-\w+(\s+("[^"]*"|'[^']*'|\([^(){}\n]*\)|@\{[^{}\n]*\}\S*|[^-\s{][^\s{]*))?)*|\$[\w:]+\s*=|-\w+|[%?&.])\s*\{|` +
-	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|\[scriptblock\]::create\(\s*["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`)
+	`(["']([^"'\n]*[\\/])?(pwsh|powershell)(\.exe)?["']|([^\s;&|]*[\\/])?(pwsh|powershell)(\.exe)?)(\s+-\w+(\s+[^-\s'"]\S*)?)*\s+-(c|command)\s+["'{]?|\b(iex|invoke-expression)(\s+-command)?\s+["']?|\[scriptblock\]::create\(\s*["']?|(["']([^"'\n]*[\\/])?cmd(\.exe)?["']|([^\s;&|]*[\\/])?cmd(\.exe)?)\s+/[ck]\s+["']?)`
+
+// psStartHead and psStartAfter find psStart only where a command starts (see psStarts): at the line's start, or after
+// ; & | a newline { } ( or = and any spaces. Group 1 is psStart's own match.
+var (
+	psStartHead  = regexp.MustCompile(`^[ \t]*(` + psStart + `)`)
+	psStartAfter = regexp.MustCompile(`[;&|\n{}(=][ \t]*(` + psStart + `)`)
+)
 
 // pipedScript is a quoted string that starts a command and is piped to iex or Invoke-Expression, which runs it.
 var pipedScript = regexp.MustCompile(`(^|[;&|\n{}(])\s*("[^"\n]*"|'[^'\n]*')\s*\|\s*(?i:iex|invoke-expression)\b`)
@@ -97,17 +104,14 @@ func psTexts(line string, depth int) []string {
 	inBody, inParen := &cursor{ranges: bodies}, &cursor{ranges: bodies}
 	var found [][]int
 	if brace || hasScriptWord(u) {
-		found = psStart.FindAllStringIndex(u, -1)
+		found = psStarts(u)
 	}
 	var starts [][]int
 	for _, m := range found {
 		if inBody.at(m[0]) {
 			continue // a function's body runs where it is called, not where it is defined
 		}
-		before := strings.TrimRight(u[:m[0]], " \t")
-		if before == "" || strings.ContainsRune(";&|\n{}(=", rune(before[len(before)-1])) {
-			starts = append(starts, m)
-		}
+		starts = append(starts, m)
 	}
 	var out []string
 	for _, c := range called { // a body that runs where the line calls it, read again for what it defines and calls
@@ -172,6 +176,28 @@ func psTexts(line string, depth int) []string {
 		if t := strings.TrimLeft(line[p+1:end], " \t\r\n"); t != "" && (isLetter(t[0]) || strings.IndexByte("&./\\", t[0]) >= 0) {
 			out = append(out, t)
 		}
+	}
+	return out
+}
+
+// psStarts are the [start, end) of each psStart on u that starts a command: at the start, or after ; & | a newline
+// { } ( or = and spaces. The regexes look for one only after such a byte: searching for psStart at every byte took
+// about 15 s on a 20 MB line, past the harness's hook timeout. The { that opens a block also starts the next command
+// (if ($a) { if ($b) { git push } }), so the next search starts on it.
+func psStarts(u string) [][]int {
+	var out [][]int
+	from := 0
+	m := psStartHead.FindStringSubmatchIndex(u)
+	if m == nil {
+		m = psStartAfter.FindStringSubmatchIndex(u)
+	}
+	for m != nil {
+		out = append(out, []int{from + m[2], from + m[3]})
+		from += m[1]
+		if end := len(strings.TrimRight(u[:from], " \t")); end > 0 && strings.IndexByte(";&|\n{}(=", u[end-1]) >= 0 {
+			from = end - 1
+		}
+		m = psStartAfter.FindStringSubmatchIndex(u[from:])
 	}
 	return out
 }
@@ -465,9 +491,9 @@ func psCommands(text string) []string {
 	return parts
 }
 
-// splitOutsideQuotes is text cut at each match of sep outside quotes (see unquoted), each part trimmed, empty ones
-// dropped.
-func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
+// splitOutsideQuotes is text cut at each && and || and each byte of seps outside quotes (see unquoted), each part
+// trimmed, empty ones dropped. A byte loop, not a regex: a regex search costs about a second on a 20 MB line.
+func splitOutsideQuotes(text, seps string) []string {
 	var out []string
 	from := 0
 	add := func(part string) {
@@ -475,9 +501,19 @@ func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
 			out = append(out, part)
 		}
 	}
-	for _, m := range sep.FindAllStringIndex(unquoted(text), -1) {
-		add(text[from:m[0]])
-		from = m[1]
+	u := unquoted(text)
+	for i := 0; i < len(u); i++ {
+		n := 0
+		if i+1 < len(u) && (u[i] == '&' && u[i+1] == '&' || u[i] == '|' && u[i+1] == '|') {
+			n = 2
+		} else if strings.IndexByte(seps, u[i]) >= 0 {
+			n = 1
+		}
+		if n > 0 {
+			add(text[from:i])
+			from = i + n
+			i += n - 1
+		}
 	}
 	add(text[from:])
 	return out
@@ -485,6 +521,10 @@ func splitOutsideQuotes(text string, sep *regexp.Regexp) []string {
 
 // funcStart opens a function's body: function name { (PowerShell, Bash) or name() { (Bash).
 var funcStart = regexp.MustCompile(`(?i:\bfunction\s+[\w:.-]+(\s*\([^)\n]*\))?|[\w.:-]+\s*\(\s*\))\s*\{`)
+
+// emptyParens is what a name() { needs. funcBodies looks for funcStart only on a line that has it or the word function:
+// the search costs seconds on a 20 MB line, past the harness's hook timeout.
+var emptyParens = regexp.MustCompile(`\(\s*\)`)
 
 // funcBodies are the [open, close] byte ranges of the function bodies on u (a line with its quoted braces blanked),
 // from each body's { to the } that closes it, or to the end of the line: idle, the bodies of functions the line
@@ -494,6 +534,9 @@ func funcBodies(u string) (idle, called [][2]int) {
 		name       string
 		start, end int // the definition, from its first byte to the body's }
 		body       [2]int
+	}
+	if !emptyParens.MatchString(u) && !strings.Contains(strings.ToLower(u), "function") {
+		return nil, nil
 	}
 	var defs []def
 	var all [][2]int

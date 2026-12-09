@@ -182,6 +182,38 @@ func TestAuditMarksWhenEachFileBegan(t *testing.T) {
 	}
 }
 
+// Files that rotate within one second still start their sync positions in order: a new file's log_start is never
+// earlier than where the file before starts its positions.
+func TestAuditFilesBegunInOneSecondStartInOrder(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	log := filepath.Join(home, ".paws", "audit.log")
+	old := maxAuditBytes
+	maxAuditBytes = 10
+	defer func() { maxAuditBytes = old }()
+	from := func(path string) time.Time {
+		data, _ := os.ReadFile(path)
+		var r struct {
+			TS       string `json:"ts"`
+			LogStart string `json:"log_start"`
+		}
+		json.Unmarshal([]byte(strings.SplitN(string(data), "\n", 2)[0]), &r)
+		f, ok := PositionsFrom(r.LogStart, r.TS)
+		if !ok {
+			t.Fatalf("%s: no log_start or ts in %q", path, data)
+		}
+		return f
+	}
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	for range 3 {
+		before := from(log)
+		LogTelemetry("turn_end", Event{Session: "s"}, nil) // rotates: the file just begun becomes audit.log.1
+		if after := from(log); !after.After(before) {
+			t.Fatalf("the new file's positions start at %v, not after the old file's %v", after, before)
+		}
+	}
+}
+
 func mustTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	v, err := time.Parse(time.RFC3339Nano, s)

@@ -133,23 +133,20 @@ type syncPositions struct {
 // file starts the next log file.
 func (p *syncPositions) file() { p.newFile = true }
 
-// read notes a record of any kind, with its log_start and ts. The first one of a file sets where its positions start:
-// a ts at least 1 s past log_start. The hook takes log_start after it opens the new file, so later than the ts of
-// every record in the file before it. A file from a paws that wrote no log_start starts 2 s past its first record's
-// ts: the file before it ends at most 1 s past that, unless a hook took its ts over a second before it appended.
-// Either way the file before keeps earlier positions, whether it is still there or not. (A later end, after the clock
-// was set back, still carries over while that file is there.)
+// read notes a record of any kind, with its log_start and ts. The first one of a file sets where its positions start
+// (gate.PositionsFrom): the second after log_start. The hook takes log_start after it opens the new file and no earlier
+// than where the file before starts its positions, so past the ts and the positions of every record in that file. A
+// file from a paws that wrote no log_start starts 2 s past its first record's ts: the file before it ends at most 1 s
+// past that, unless a hook took its ts over a second before it appended. Either way the file before keeps earlier
+// positions, whether it is still there or not. (A later end, after the clock was set back, still carries over while
+// that file is there.)
 func (p *syncPositions) read(logStart, ts string) {
 	if !p.newFile {
 		return
 	}
 	p.newFile = false
-	start, after := ts, 2*time.Second
-	if logStart != "" {
-		start, after = logStart, time.Second
-	}
-	if t, err := time.Parse(time.RFC3339, start); err == nil {
-		p.last = max(p.last, t.Truncate(time.Second).Add(after).UTC().Format(time.RFC3339))
+	if from, ok := gate.PositionsFrom(logStart, ts); ok {
+		p.last = max(p.last, from.Format(time.RFC3339))
 	}
 }
 

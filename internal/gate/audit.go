@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -144,9 +145,7 @@ func appendAudit(path string, rec map[string]any) {
 	}
 	defer f.Close()
 	if st, err := f.Stat(); err == nil && st.Size() == 0 {
-		// The file's first record says when the file began, read after any rotation: later than the ts of every record
-		// in the file before it. Sync starts this file's positions past it (see cli.syncPositions).
-		rec["log_start"] = time.Now().UTC().Format(time.RFC3339Nano)
+		rec["log_start"] = newLogStart(path + ".1").Format(time.RFC3339Nano)
 	}
 	line, err := json.Marshal(rec)
 	if err != nil {
@@ -154,6 +153,45 @@ func appendAudit(path string, rec map[string]any) {
 	}
 	f.Chmod(0o600) // O_CREATE only sets mode on first creation, not on an existing looser file.
 	f.Write(append(line, '\n'))
+}
+
+// PositionsFrom is the second where sync starts the positions of a log file (see cli.syncPositions), given the
+// log_start and ts of its first record: the second after log_start, or 2 s past ts for a file from a paws that wrote
+// no log_start. ok is false when that time doesn't parse.
+func PositionsFrom(logStart, ts string) (from time.Time, ok bool) {
+	start, after := ts, 2*time.Second
+	if logStart != "" {
+		start, after = logStart, time.Second
+	}
+	t, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC().Truncate(time.Second).Add(after), true
+}
+
+// newLogStart is the log_start of a new log file, whose first record a hook writes now: the time now, after any
+// rotation, so later than the ts of every record in the file before it (prev). It is never earlier than where prev's
+// positions start either, so the new file's positions all come after prev's, even if both files began in one second.
+func newLogStart(prev string) time.Time {
+	now := time.Now().UTC()
+	f, err := os.Open(prev)
+	if err != nil {
+		return now
+	}
+	defer f.Close()
+	line, _ := bufio.NewReader(f).ReadBytes('\n')
+	var first struct {
+		TS       string `json:"ts"`
+		LogStart string `json:"log_start"`
+	}
+	if json.Unmarshal(line, &first) != nil {
+		return now
+	}
+	if from, ok := PositionsFrom(first.LogStart, first.TS); ok && from.After(now) {
+		return from
+	}
+	return now
 }
 
 // rotateLock takes the kernel lock on the lock file beside path (flock on unix, LockFileEx on Windows) without

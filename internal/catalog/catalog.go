@@ -208,9 +208,6 @@ func ValidateFS(fsys fs.FS, display string) (*Catalog, []Problem) {
 			add(p, "binding name %q already used by %s", b.Name, c.Display(prev))
 		}
 		names[b.Name] = p
-		if b.Name == "" {
-			add(p, "binding needs a name")
-		}
 		if len(b.Tags) == 0 {
 			add(p, "binding needs at least one tag")
 		}

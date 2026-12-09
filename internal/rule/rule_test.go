@@ -231,3 +231,16 @@ func TestParseKeepsBody(t *testing.T) {
 		t.Errorf("body = %q", r.Body)
 	}
 }
+
+// A rule without a name doesn't load: its deny, audit record and sync key need one.
+func TestParseNeedsName(t *testing.T) {
+	const noName = "---\nevent: pre-tool\naction:\n  type: require-skill\n  skill: s\n---\n"
+	for _, fm := range []string{noName, strings.Replace(noName, "event:", "name: '  '\nevent:", 1)} {
+		if _, err := Parse([]byte(fm), "/home/me/.paws/no-push.md"); err == nil || !strings.Contains(err.Error(), "missing name") {
+			t.Errorf("%q: err = %v, want missing name", fm, err)
+		}
+	}
+	if r := mustRule(t, strings.Replace(noName, "event:", "name: own\nevent:", 1)); r.Name != "own" {
+		t.Errorf("a set name is kept: got %q", r.Name)
+	}
+}

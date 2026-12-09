@@ -107,7 +107,7 @@ func (res Result) markShadowed() {
 		}
 	}
 	for r, from := range res.from {
-		if from != "packs" || r.Name == "" || r.Action.Type != rule.ActionRequireSkill {
+		if from != "packs" || r.Action.Type != rule.ActionRequireSkill {
 			continue
 		}
 		if p := portal[r.Action.Skill+"\x00"+PortalRuleName(r.Action.Skill, r.Name, 0)]; p != nil && p.Event == r.Event && p.Matcher == r.Matcher {

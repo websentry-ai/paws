@@ -21,6 +21,9 @@ action:                           # the skill to load first
 Loads humanizer before a PR body goes out.
 ```
 
+`name:` is required. A rule file without it doesn't load, and `unbound-paws explain`
+names the file.
+
 ## Events
 
 | `event:` | Fires on | Target the regex sees |

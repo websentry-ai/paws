@@ -151,17 +151,18 @@ func TestScanLeavesOutWhatTheHooksUploaded(t *testing.T) {
 	// The hook logged the Notion call (t4) and the git commit (t5) after the login, and terraform apply (t2) before
 	// it; not the terraform edit (t3) or the later calls (t8, t9). Only the three it logged were uploaded, so only
 	// they go.
+	// In log order, as the hook appends them: sync places a record by where it sits in the log.
 	appendLines(t, filepath.Join(home, "audit.log"),
-		`{"v":2,"ts":"2026-11-03T09:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"mcp__claude_ai_Notion__notion-create-pages","action":"notion create-pages"}`,
-		// Logged two hours after the call began: a permission prompt was left open.
-		`{"v":2,"ts":"2026-11-03T11:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Bash","action":"git commit","command":"git commit -m 'acme: rotate ***'"}`,
-		// A Bash record whose command is another call's: it must not take t8.
-		`{"v":2,"ts":"2026-11-04T09:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Bash","action":"ls","command":"ls"}`,
 		`{"v":2,"ts":"2026-10-30T10:00:00Z","agent":"claude-code","event":"action","session":"sess-other","tool":"Bash","action":"ls"}`,
 		// The hook logged t2 before the login; the first sync uploaded it with the rest of the log.
 		`{"v":2,"ts":"2026-11-02T09:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Bash","action":"terraform apply","command":"terraform apply -var db_password=***"}`,
 		// An Edit outside the repo, logged without a path: it can't be told apart, so it takes no call.
-		`{"v":2,"ts":"2026-11-02T09:00:02Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Edit","action":"edit"}`)
+		`{"v":2,"ts":"2026-11-02T09:00:02Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Edit","action":"edit"}`,
+		`{"v":2,"ts":"2026-11-03T09:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"mcp__claude_ai_Notion__notion-create-pages","action":"notion create-pages"}`,
+		// Logged two hours after the call began: a permission prompt was left open.
+		`{"v":2,"ts":"2026-11-03T11:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Bash","action":"git commit","command":"git commit -m 'acme: rotate ***'"}`,
+		// A Bash record whose command is another call's: it must not take t8.
+		`{"v":2,"ts":"2026-11-04T09:00:01Z","agent":"claude-code","event":"action","session":"sess-1","tool":"Bash","action":"ls","command":"ls"}`)
 	if got := scanCalls(); got.ToolCalls != 4 {
 		t.Errorf("hook logged 3 of sess-1's calls (one before the login): %d calls, want 7-3=4", got.ToolCalls)
 	}
@@ -436,4 +437,37 @@ func loadScanState() scanState {
 		json.Unmarshal(data, &st)
 	}
 	return st
+}
+
+// Scan takes as uploaded exactly the action records sync sends after the login's cursor, also when parallel hooks
+// logged a second out of order: both place a record by the same rule.
+func TestScanCountsTheRecordsSyncSends(t *testing.T) {
+	home, _ := syncEnv(t)
+	log := filepath.Join(home, "audit.log")
+	act := func(ts, name string) string {
+		return fmt.Sprintf(`{"v":2,"ts":%q,"event":"action","session":"s","tool":"Bash","action":%q,"command":%q}`, ts, name, name)
+	}
+	appendLines(t, log, act("2026-10-01T10:00:01Z", "a"), act("2026-10-01T10:00:00Z", "b"), act("2026-10-01T10:00:01Z", "c"),
+		act("2026-10-01T10:00:00Z", "d"), act("2026-10-01T10:00:02Z", "e"))
+	paths := []string{log + ".1", log}
+	cursors := []syncCursor{{}}
+	for _, p := range pendingSync(paths, syncCursor{}) {
+		cursors = append(cursors, p.after)
+	}
+	for _, cur := range cursors {
+		var sent, taken []string
+		for _, p := range pendingSync(paths, cur) {
+			sent = append(sent, p.rec.(actionUpload).Action)
+		}
+		logged, _, err := loggedCalls(cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range logged["s"] {
+			taken = append(taken, c.action)
+		}
+		if fmt.Sprint(taken) != fmt.Sprint(sent) {
+			t.Errorf("from %+v: scan takes %v as uploaded, sync sends %v", cur, taken, sent)
+		}
+	}
 }

@@ -100,6 +100,29 @@ type syncCursor struct {
 	N  int    `json:"count_at_ts"`
 }
 
+// covers reports whether the record at position p is at or before the cursor: sent already.
+func (c syncCursor) covers(p syncCursor) bool { return p.TS < c.TS || p.TS == c.TS && p.N <= c.N }
+
+// syncPositions gives each uploadable record, read in log order, its position as sync's cursor counts it. Sync and
+// scan both place records with it, so scan takes as uploaded exactly the records sync sends.
+type syncPositions struct {
+	atTS map[string]int
+	last string // the ts of the last position given
+}
+
+// next is the position of the next uploadable record, logged at ts. A hook takes its ts before it appends, so
+// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts. Positions then
+// only grow in log order, and a record appended after a sync is never behind the cursor it saved.
+func (p *syncPositions) next(ts string) syncCursor {
+	if p.atTS == nil {
+		p.atTS = map[string]int{}
+	}
+	ts = max(ts, p.last)
+	p.last = ts
+	p.atTS[ts]++
+	return syncCursor{TS: ts, N: p.atTS[ts]}
+}
+
 type pendingRecord struct {
 	rec   any
 	after syncCursor // the cursor once this record is uploaded
@@ -335,8 +358,7 @@ func pendingRecords() ([]pendingRecord, error) {
 func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
-	atTS := map[string]int{}
-	lastTS := ""
+	var pos syncPositions
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -363,16 +385,9 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isRule && r.Verdict == "deny" {
 				deniedIn[key] = true
 			}
-			// A hook takes its ts before it appends, so parallel hooks can log a second out of order. A record logged
-			// after a later one goes up with that one's ts: positions then only grow in log order, and a record
-			// appended after a sync is never behind the cursor it saved.
-			if r.TS < lastTS {
-				r.TS = lastTS
-			}
-			lastTS = r.TS
-			atTS[r.TS]++
-			after := syncCursor{TS: r.TS, N: atTS[r.TS]}
-			if after.TS < cur.TS || after.TS == cur.TS && after.N <= cur.N {
+			after := pos.next(r.TS)
+			r.TS = after.TS // a record logged out of order goes up with the later ts (see syncPositions)
+			if cur.covers(after) {
 				continue
 			}
 			if isOutcome {

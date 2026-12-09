@@ -259,7 +259,7 @@ func readTurnLog(path, agent string, since, until time.Time) ([]outcome.Call, ti
 					}
 				case rec.Type == "user":
 					for _, b := range blocks {
-						if i, ok := byID[b.ToolUseID]; ok && b.Type == "tool_result" && b.IsError && hookDenied(b.Content) {
+						if i, ok := byID[b.ToolUseID]; ok && b.Type == "tool_result" && b.IsError && gate.NeverRan(b.Content) {
 							calls[i].Denied = true
 						}
 					}
@@ -285,26 +285,6 @@ func contentBlocks(content json.RawMessage) []turnBlock {
 	var blocks []turnBlock
 	json.Unmarshal(content, &blocks)
 	return blocks
-}
-
-// hookDenied: a call that never ran. Claude Code reports one a PreToolUse hook refused as "PreToolUse:<Tool> hook
-// error: <reason>", and one the user rejected at the permission prompt as "The user doesn't want to proceed with
-// this tool use".
-func hookDenied(content json.RawMessage) bool {
-	var s string
-	if json.Unmarshal(content, &s) != nil {
-		var parts []struct {
-			Text string `json:"text"`
-		}
-		json.Unmarshal(content, &parts)
-		for _, p := range parts {
-			s += p.Text
-		}
-	}
-	// Refused by a hook, or rejected by the user at the permission prompt: either way the call never ran. Anchored
-	// at the start, so a command that ran and printed these words isn't read as one that didn't.
-	s = strings.TrimPrefix(s, "<tool_use_error>")
-	return gate.IsHookDeny(s) || strings.HasPrefix(s, "The user doesn't want to proceed with this tool use")
 }
 
 // CallOf is a tool call as expect checks see it, from its name and input (unbound-paws explain tries checks on one).

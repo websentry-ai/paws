@@ -37,7 +37,8 @@ type Stats struct {
 
 type auditRecord struct {
 	TS          string `json:"ts"`
-	At          string `json:"at"` // ts to the nanosecond, on fired-rule records (local only)
+	At          string `json:"at"`        // ts to the nanosecond, on fired-rule records (local only)
+	LogStart    string `json:"log_start"` // on a log file's first record: when the file began (see syncPositions)
 	Event       string `json:"event"`
 	Rule        string `json:"rule"`
 	Verdict     string `json:"verdict"`

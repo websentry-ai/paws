@@ -1,10 +1,13 @@
 package gate
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/websentry-ai/paws/internal/rule"
 )
@@ -140,6 +143,107 @@ func TestAuditRotates(t *testing.T) {
 	if st, _ := os.Stat(log); st.Size() > 200 {
 		t.Errorf("current log should have restarted small, is %d bytes", st.Size())
 	}
+}
+
+// Each log file's first record says when the file began, later than every record of the file before it: sync starts
+// the file's positions past it, so they stay the same once that file rotates away.
+func TestAuditMarksWhenEachFileBegan(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	log := filepath.Join(home, ".paws", "audit.log")
+	starts := func(path string) []string {
+		data, _ := os.ReadFile(path)
+		var out []string
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			var r struct {
+				LogStart string `json:"log_start"`
+			}
+			json.Unmarshal([]byte(line), &r)
+			out = append(out, r.LogStart)
+		}
+		return out
+	}
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	first := starts(log)
+	if len(first) != 2 || first[0] == "" || first[1] != "" {
+		t.Fatalf("log_start on the first record only, got %q", first)
+	}
+	old := maxAuditBytes
+	maxAuditBytes = 10
+	defer func() { maxAuditBytes = old }()
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	if got := starts(log + ".1"); len(got) != 2 || got[0] != first[0] {
+		t.Fatalf("the rotated file keeps its own start, got %q", got)
+	}
+	next := starts(log)
+	began := mustTime(t, first[0])
+	if len(next) != 1 || next[0] == "" || !mustTime(t, next[0]).After(began) {
+		t.Errorf("the new file's first record starts it after the old one: %q after %q", next, first[0])
+	}
+}
+
+// Files that rotate within one second still start their sync positions in order: a new file's log_start is never
+// earlier than where the file before starts its positions.
+func TestAuditFilesBegunInOneSecondStartInOrder(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	log := filepath.Join(home, ".paws", "audit.log")
+	old := maxAuditBytes
+	maxAuditBytes = 10
+	defer func() { maxAuditBytes = old }()
+	from := func(path string) time.Time {
+		data, _ := os.ReadFile(path)
+		var r struct {
+			TS       string `json:"ts"`
+			LogStart string `json:"log_start"`
+		}
+		json.Unmarshal([]byte(strings.SplitN(string(data), "\n", 2)[0]), &r)
+		f, ok := PositionsFrom(r.LogStart, r.TS)
+		if !ok {
+			t.Fatalf("%s: no log_start or ts in %q", path, data)
+		}
+		return f
+	}
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	for range 3 {
+		before := from(log)
+		LogTelemetry("turn_end", Event{Session: "s"}, nil) // rotates: the file just begun becomes audit.log.1
+		if after := from(log); !after.After(before) {
+			t.Fatalf("the new file's positions start at %v, not after the old file's %v", after, before)
+		}
+	}
+}
+
+// After the clock went back, the file before holds a ts later than now: a new file's log_start is no earlier, so its
+// positions still start after every one of that file's.
+func TestAuditNewFileStartsAfterAClockSetBack(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	log := filepath.Join(home, ".paws", "audit.log")
+	os.MkdirAll(filepath.Dir(log), 0o700)
+	ahead := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	os.WriteFile(log+".1", []byte(fmt.Sprintf("{\"ts\":%q,\"log_start\":%q}\n{\"ts\":%q}\n{\"ts\":%q}\n",
+		time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339Nano),
+		ahead.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))), 0o600)
+	LogTelemetry("turn_end", Event{Session: "s"}, nil)
+	data, _ := os.ReadFile(log)
+	var r struct {
+		LogStart string `json:"log_start"`
+	}
+	json.Unmarshal(data, &r)
+	if from, ok := PositionsFrom(r.LogStart, ""); !ok || !from.After(ahead) {
+		t.Errorf("the new file's positions start at %v, not after the old file's latest ts %v", from, ahead)
+	}
+}
+
+func mustTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }
 
 func TestAuditCapsTarget(t *testing.T) {

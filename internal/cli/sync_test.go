@@ -243,18 +243,19 @@ func TestSyncUploadsRuleAndActionRecords(t *testing.T) {
 		t.Errorf("a user rule's matcher was uploaded with its records: %s", records)
 	}
 	bash := `"command":"gh pr create --body 'SECRET-TEXT'","tool":"Bash"`
+	// The log's first record goes up 2 s late, at the start of its file's positions (see syncPositions).
 	want := []string{
-		`{"kind":"rule","ts":"2026-10-01T10:00:00Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"deny","already_loaded":false}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:02Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:03Z","event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:04Z","event":"pre-tool","skill":"tdd",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:06Z","event":"pre-tool","skill":"aws-s3",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"digest-delivered"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:08Z","tool":"Bash","action":"git commit","command":"git commit -m 'x'"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"Edit","action":"edit migrations/**","file":"migrations/0001.sql"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"Read","action":"read"}`,
-		`{"kind":"action","ts":"2026-10-01T10:00:09Z","tool":"mcp__claude_ai_Gmail__create_draft","action":"gmail create-draft","mcp":{"server":"claude_ai_Gmail","tool":"create_draft","class":"send"}}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:10Z","event":"pre-tool","skill":"tdd","tool":"Read","verdict":"deny","already_loaded":false}`,
-		`{"kind":"rule","ts":"2026-10-01T10:00:11Z","event":"pre-tool","skill":"git","action_label":"Make a commit","matcher":"tool=Bash command_regex=git commit",` + bash + `,"verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:02Z","seq":1,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:02Z","seq":2,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:03Z","seq":1,"event":"pre-tool","skill":"humanizer","matcher":"tool=Bash command_regex=\\bgh\\s+pr\\s+create\\b",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:04Z","seq":1,"event":"pre-tool","skill":"tdd",` + bash + `,"verdict":"allow","already_loaded":true,"satisfied_by":"skill-load"}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:06Z","seq":1,"event":"pre-tool","skill":"aws-s3",` + bash + `,"verdict":"allow","already_loaded":false,"satisfied_by":"digest-delivered"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:08Z","seq":1,"tool":"Bash","action":"git commit","command":"git commit -m 'x'"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":1,"tool":"Edit","action":"edit migrations/**","file":"migrations/0001.sql"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":2,"tool":"Read","action":"read"}`,
+		`{"kind":"action","ts":"2026-10-01T10:00:09Z","seq":3,"tool":"mcp__claude_ai_Gmail__create_draft","action":"gmail create-draft","mcp":{"server":"claude_ai_Gmail","tool":"create_draft","class":"send"}}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:10Z","seq":1,"event":"pre-tool","skill":"tdd","tool":"Read","verdict":"deny","already_loaded":false}`,
+		`{"kind":"rule","ts":"2026-10-01T10:00:11Z","seq":1,"event":"pre-tool","skill":"git","action_label":"Make a commit","matcher":"tool=Bash command_regex=git commit",` + bash + `,"verdict":"deny","already_loaded":false}`,
 	}
 	got := decodeSync(t, body)
 	if len(got) != len(want) {
@@ -330,6 +331,131 @@ func TestSyncUploadsEachRecordOnce(t *testing.T) {
 	// Every sync posts (an empty one carries the inventory); only record-carrying ones count here.
 	if sent := sentRecords(t, srv.bodies); fmt.Sprint(sent) != "[[a b] [c d] [e]]" {
 		t.Errorf("requests carried %v, want [[a b] [c d] [e]]", sent)
+	}
+}
+
+// A batch whose answer never came goes up again with the same ts and seq on each record, so the portal, which may have
+// stored it already, can store it once.
+func TestSyncResendsAFailedBatchWithTheSamePositions(t *testing.T) {
+	home, srv := syncEnv(t, http.StatusBadGateway)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"), rec("2026-10-01T09:00:00Z", "first"),
+		rec("2026-10-01T10:00:00Z", "a"), rec("2026-10-01T10:00:00Z", "b"), rec("2026-10-01T10:00:01Z", "c"))
+	if code, _ := capture(t, &os.Stderr, func() int { return Sync(nil) }); code == 0 {
+		t.Fatal("a 502 must fail the sync")
+	}
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("second sync: exit %d %q", code, out)
+	}
+	positions := func(body string) string {
+		var p []string
+		for _, r := range decodeSync(t, body) {
+			p = append(p, fmt.Sprintf("%s#%v", r["ts"], r["seq"]))
+		}
+		return strings.Join(p, " ")
+	}
+	want := "2026-10-01T09:00:02Z#1 2026-10-01T10:00:00Z#1 2026-10-01T10:00:00Z#2 2026-10-01T10:00:01Z#1"
+	for i, b := range srv.bodies[:2] {
+		if got := positions(b); got != want {
+			t.Errorf("request %d carried %s, want %s", i, got, want)
+		}
+	}
+}
+
+// Parallel hooks can log a second out of order. A record logged after a later one goes up with that one's ts, so
+// positions only grow in log order: nothing is sent twice, and a straggler appended after a sync still goes up.
+func TestSyncKeepsRecordsLoggedOutOfOrder(t *testing.T) {
+	home, srv := syncEnv(t)
+	log := filepath.Join(home, "audit.log")
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, log, rec("2026-10-01T09:00:00Z", "first"), rec("2026-10-01T10:00:01Z", "late"), rec("2026-10-01T10:00:00Z", "early"))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	appendLines(t, log, rec("2026-10-01T10:00:00Z", "straggler"))
+	for range 2 {
+		if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+			t.Fatalf("sync: exit %d %q", code, out)
+		}
+	}
+	var got []string
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			got = append(got, fmt.Sprintf("%s@%s#%v", r["skill"], r["ts"], r["seq"]))
+		}
+	}
+	want := "[first@2026-10-01T09:00:02Z#1 late@2026-10-01T10:00:01Z#1 early@2026-10-01T10:00:01Z#2 straggler@2026-10-01T10:00:01Z#3]"
+	if fmt.Sprint(got) != want {
+		t.Errorf("uploaded %v, want %s", got, want)
+	}
+}
+
+// A record keeps its position when the log rotates and the file before its own is gone: a sync that could not run
+// while a whole log filled (logged out, offline) still sends every record its last round had not. A file from an older
+// paws, with no log_start, starts 2 s past its first record.
+func TestSyncKeepsPositionsWhenTheOldLogRotatesAway(t *testing.T) {
+	home, srv := syncEnv(t)
+	log := filepath.Join(home, "audit.log")
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, log, rec("2026-10-01T09:00:00Z", "a1"), rec("2026-10-01T10:00:01Z", "a2"))
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	// The log rotates. b0's hook took its ts 5 s before it appended, b1's before a2's hook appended; the hook that
+	// opened the new file wrote when it began (log_start). Nothing syncs while the new log fills.
+	os.Rename(log, log+".1")
+	b0 := strings.Replace(rec("2026-10-01T09:59:56Z", "b0"), "{", `{"log_start":"2026-10-01T10:00:01.5Z",`, 1)
+	appendLines(t, log, b0, rec("2026-10-01T10:00:00Z", "b1"), rec("2026-10-01T10:00:01Z", "b2"), rec("2026-10-01T10:00:05Z", "b3"))
+	before := pendingSync([]string{log + ".1", log}, syncCursor{})
+	// It rotates again: the file with a1 and a2 is gone.
+	os.Rename(log, log+".1")
+	appendLines(t, log, rec("2026-10-01T11:00:00Z", "c1"))
+	after := pendingSync([]string{log + ".1", log}, syncCursor{})
+	positions := func(recs []pendingRecord) (p []syncCursor) {
+		for _, r := range recs {
+			p = append(p, r.after)
+		}
+		return p
+	}
+	if b, a := positions(before[2:]), positions(after[:4]); fmt.Sprint(b) != fmt.Sprint(a) {
+		t.Errorf("b0-b3 moved when the old log went: %v, then %v", b, a)
+	}
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	var got []string
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			got = append(got, r["skill"].(string))
+		}
+	}
+	if want := "[a1 a2 b0 b1 b2 b3 c1]"; fmt.Sprint(got) != want {
+		t.Errorf("uploaded %v, want %s", got, want)
+	}
+}
+
+// A cursor an older paws saved holds its last record's own ts and count. The first sync after the upgrade takes it as
+// that record's position now, so the records it uploaded are not sent again, and the cursor it saves is a position.
+func TestSyncTakesTheCursorAnOlderPawsSaved(t *testing.T) {
+	home, srv := syncEnv(t)
+	rec := func(ts, name string) string { return ruleRecord(ts, name, "deny", "", "s", "", name) }
+	appendLines(t, filepath.Join(home, "audit.log"),
+		rec("2026-10-01T10:00:00Z", "a"), rec("2026-10-01T10:00:00Z", "b"), rec("2026-10-01T10:00:01Z", "c"))
+	writePrivate(filepath.Join(home, "sync-state.json"), syncCursor{TS: "2026-10-01T10:00:00Z", N: 2}) // a and b went up
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	var got []string
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			got = append(got, r["skill"].(string))
+		}
+	}
+	if fmt.Sprint(got) != "[c]" {
+		t.Errorf("uploaded %v, want [c]", got)
+	}
+	if cur, _ := loadSyncCursor(filepath.Join(home, "sync-state.json")); cur != (syncCursor{TS: "2026-10-01T10:00:02Z", N: 3, V: 2}) {
+		t.Errorf("saved %+v, want c's position", cur)
 	}
 }
 

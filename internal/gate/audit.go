@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -118,9 +119,8 @@ func LogTelemetry(event string, ev Event, fields map[string]any) {
 
 func appendAudit(path string, rec map[string]any) {
 	rec["v"] = AuditSchema
-	line, err := json.Marshal(rec)
 	// 0600/0700: the log holds raw matched command/prompt text, which can carry secrets.
-	if err != nil || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -144,8 +144,66 @@ func appendAudit(path string, rec map[string]any) {
 		}
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() == 0 {
+		rec["log_start"] = newLogStart(path + ".1").Format(time.RFC3339Nano)
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
 	f.Chmod(0o600) // O_CREATE only sets mode on first creation, not on an existing looser file.
 	f.Write(append(line, '\n'))
+}
+
+// PositionsFrom is the second where sync starts the positions of a log file (see cli.syncPositions), given the
+// log_start and ts of its first record: the second after log_start, or 2 s past ts for a file from a paws that wrote
+// no log_start. ok is false when that time doesn't parse.
+func PositionsFrom(logStart, ts string) (from time.Time, ok bool) {
+	start, after := ts, 2*time.Second
+	if logStart != "" {
+		start, after = logStart, time.Second
+	}
+	t, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC().Truncate(time.Second).Add(after), true
+}
+
+// newLogStart is the log_start of a new log file, whose first record a hook writes now: the time now, after any
+// rotation, so later than the ts of every record in the file before it (prev), unless the clock went back. It is never
+// earlier than prev's latest ts, nor than where prev's positions start, so the new file's positions all come after
+// prev's. It reads the whole of prev, about 200 ms for a full 50 MB file, once per rotation.
+func newLogStart(prev string) time.Time {
+	start := time.Now().UTC()
+	f, err := os.Open(prev)
+	if err != nil {
+		return start
+	}
+	defer f.Close()
+	rd := bufio.NewReader(f)
+	first := true
+	for {
+		line, err := rd.ReadBytes('\n')
+		var r struct {
+			TS       string `json:"ts"`
+			LogStart string `json:"log_start"`
+		}
+		if json.Unmarshal(line, &r) == nil && r.TS != "" {
+			if first {
+				if from, ok := PositionsFrom(r.LogStart, r.TS); ok && from.After(start) {
+					start = from
+				}
+				first = false
+			}
+			if t, err := time.Parse(time.RFC3339, r.TS); err == nil && t.After(start) {
+				start = t // a ts the clock set back since: positions start the second after
+			}
+		}
+		if err != nil {
+			return start
+		}
+	}
 }
 
 // rotateLock takes the kernel lock on the lock file beside path (flock on unix, LockFileEx on Windows) without

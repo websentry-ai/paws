@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -15,7 +16,8 @@ import (
 
 // Applies reports whether r matches ev and every `when:` condition holds.
 func Applies(r *rule.Rule, ev Event) bool {
-	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) {
+	if ev.Kind == "" || rule.Kind(r.Event) != ev.Kind || !r.Matches(ev.Tool, ev.Target) && !(ev.AnyFile && r.MatchesAnyFile(ev.Tool)) &&
+		!matchesRealPath(r, ev) {
 		return false
 	}
 	for _, c := range r.When {
@@ -24,6 +26,65 @@ func Applies(r *rule.Rule, ev Event) bool {
 		}
 	}
 	return true
+}
+
+// matchesRealPath reports whether a file rule matches the file a call's path leads to, with its links and ".." resolved
+// as the system resolves them: an edit of apps/web/shared/x.ts, where shared links to packages/shared, is an edit of
+// packages/shared/x.ts.
+func matchesRealPath(r *rule.Rule, ev Event) bool {
+	if r.Matcher.FileGlob == "" || !rule.FileTool(ev.Tool) || !rule.MatchToolSpec(r.Matcher.Tool, ev.Tool) || ev.Target == "" {
+		return false
+	}
+	p := ev.Target
+	if !filepath.IsAbs(p) {
+		if ev.Cwd == "" {
+			return false
+		}
+		p = ev.Cwd + string(filepath.Separator) + p // not Join: it would drop a ".." before the links are followed
+	}
+	if runtime.GOOS == "windows" {
+		p = filepath.Clean(p) // Windows itself drops a ".." by text, before the file system follows any link
+	}
+	hops := 0
+	return r.MatchesFileAt(ev.Tool, ev.Target, realPath(p, &hops))
+}
+
+// realPath is where the system takes p, part by part as open(2) does: a link is followed where it stands, also a
+// link to a file not there yet, and a ".." after it leaves the folder it led to. A part that doesn't exist yet (a
+// folder or file the call creates) is taken as written. hops caps the links followed, against a loop.
+func realPath(p string, hops *int) string {
+	vol := filepath.VolumeName(p)
+	parts := strings.FieldsFunc(p[len(vol):], func(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) })
+	cur := vol + string(filepath.Separator)
+	for i, part := range parts {
+		switch part {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		st, err := os.Lstat(next)
+		// A folder the call creates may hold a ".." on to a link. A Windows junction is irregular, not a symlink, since
+		// Go 1.23; Readlink reads both, and anything else irregular it can't read is taken as a folder.
+		var target string
+		if err == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			target, err = os.Readlink(next)
+		}
+		if err != nil || target == "" {
+			cur = next
+			continue
+		}
+		if *hops++; *hops > 255 {
+			return filepath.Join(append([]string{next}, parts[i+1:]...)...)
+		}
+		if !filepath.IsAbs(target) {
+			target = cur + string(filepath.Separator) + target
+		}
+		cur = realPath(target, hops)
+	}
+	return cur
 }
 
 func conditionHolds(c rule.Condition, ev Event) bool {
@@ -39,7 +100,7 @@ func conditionHolds(c rule.Condition, ev Event) bool {
 			return false
 		}
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(ev.Cwd, path)
+			path = ev.Cwd + string(filepath.Separator) + path // not Join: Stat takes a ".." after a link as the system does
 		}
 		_, err := os.Stat(path)
 		return os.IsNotExist(err)
@@ -276,11 +337,8 @@ type toolResult struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// hookDenied reports whether a tool_result is a PreToolUse hook's deny: the call never ran.
-func (r toolResult) hookDenied() bool {
-	var text string
-	return r.IsError && json.Unmarshal(r.Content, &text) == nil && blobDenyPrefix.MatchString(text)
-}
+// neverRan reports whether a tool_result is for a call that never ran: a hook denied it or the user rejected it.
+func (r toolResult) neverRan() bool { return r.IsError && NeverRan(r.Content) }
 
 type contentMessage struct {
 	Content json.RawMessage `json:"content"`
@@ -336,14 +394,14 @@ func editedMatching(path string, glob *regexp.Regexp) bool {
 }
 
 // agentsSinceUserTurn counts Agent (formerly Task) spawns after the last prompt the user typed. A spawn a hook
-// denied started no agent and isn't counted.
+// denied or the user rejected started no agent and isn't counted. Its result can sit only in a request blob, or come
+// before the spawn's own record (see requestBlob), so every result in the turn is read before any spawn is counted.
 func agentsSinceUserTurn(path string) int {
 	lines, err := tailLines(path)
 	if err != nil {
 		return 0
 	}
-	n := 0
-	denied := map[string]bool{} // read backwards, a call's result comes before the call
+	var turn []mainEntry
 	for i := len(lines) - 1; i >= 0; i-- {
 		var e mainEntry
 		if json.Unmarshal(lines[i], &e) != nil || e.IsSidechain {
@@ -352,24 +410,32 @@ func agentsSinceUserTurn(path string) int {
 		if isUserPrompt(e) {
 			break
 		}
-		switch e.Type {
-		case "user":
+		turn = append(turn, e)
+	}
+	denied := map[string]bool{}
+	for _, e := range turn {
+		if e.Type == "user" || e.Type == requestBlob {
 			markDenied(e, denied)
-		case "assistant":
+		}
+	}
+	n := 0
+	for _, e := range turn {
+		if e.Type == "assistant" {
 			n += agentSpawns(e, denied)
 		}
 	}
 	return n
 }
 
-// markDenied adds the tool_use ids of a user entry's hook-denied results to denied.
+// markDenied adds the tool_use ids of a user entry's or request blob's never-run results (hook-denied or
+// user-rejected) to denied.
 func markDenied(e mainEntry, denied map[string]bool) {
 	var blocks []toolResult
 	if json.Unmarshal(e.Message.Content, &blocks) != nil {
 		return
 	}
 	for _, b := range blocks {
-		if b.Type == "tool_result" && b.hookDenied() {
+		if b.Type == "tool_result" && b.neverRan() {
 			denied[b.ToolUseID] = true
 		}
 	}

@@ -449,11 +449,13 @@ func withoutHeredocs(s string) string {
 }
 
 // patchCalls are a patch's files as canonical calls: a Write for a new file, an Edit for any other, relative paths
-// taken from cwd.
+// taken from cwd. Codex takes a ".." in a patch path by text before it opens the file, relative or absolute:
+// apps/shared/../x is apps/x even when apps/shared is a link. So the path is cleaned here, and the gate checks the file
+// Codex writes.
 func patchCalls(patch, cwd string) []call {
 	var calls []call
 	for _, f := range parsePatch(patch) {
-		path := f.Path
+		path := filepath.Clean(f.Path)
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(cwd, path)
 		}

@@ -20,6 +20,7 @@ import (
 type ruleUpload struct {
 	Kind          string `json:"kind"` // "rule"
 	TS            string `json:"ts"`
+	Seq           int    `json:"seq"` // with ts, the record's sync position (see syncCursor)
 	Event         string `json:"event"`
 	Skill         string `json:"skill"`
 	ActionLabel   string `json:"action_label,omitempty"` // portal-managed rules only
@@ -37,6 +38,7 @@ type ruleUpload struct {
 type actionUpload struct {
 	Kind    string        `json:"kind"` // "action"
 	TS      string        `json:"ts"`
+	Seq     int           `json:"seq"`
 	Tool    string        `json:"tool"`
 	Action  string        `json:"action"`
 	Command string        `json:"command,omitempty"`
@@ -51,6 +53,7 @@ type actionUpload struct {
 type outcomeUpload struct {
 	Kind      string          `json:"kind"` // "outcome"
 	TS        string          `json:"ts"`
+	Seq       int             `json:"seq"`
 	BlockedAt string          `json:"blocked_at"`
 	Skill     string          `json:"skill"`
 	Action    string          `json:"action_id,omitempty"` // the catalog or portal action, from a managed rule's name
@@ -88,16 +91,81 @@ type syncResponse struct {
 	ConfigHash string `json:"config_hash"`
 }
 
-// syncCursor marks the last uploaded record: its ts, and how many uploadable (rule or action)
-// records carry that ts up to and including it (ts has one-second resolution). Survives log rotation.
+// syncCursor marks the last uploaded record: its position, the ts and how many uploadable (rule, action or outcome)
+// records carry that ts up to and including it (ts has one-second resolution; see syncPositions). Survives log rotation.
+// Each record goes up with its own ts and count (seq): a batch sent again, because its answer never came, carries the
+// same pairs, and the portal stores those records once.
 type syncCursor struct {
 	TS string `json:"last_ts"`
 	N  int    `json:"count_at_ts"`
+	// V is 2 for a position syncPositions gave. A cursor an older paws saved has none: its record's own ts, and its
+	// count among the records logged in that second (see currentCursor).
+	V int `json:"v,omitempty"`
+}
+
+// currentCursor is cur as a position of today, given every record the logs hold (pendingSync from the start). A
+// cursor an older paws saved marks its last uploaded record by its own ts and count. It becomes the position that
+// record has now, so the records it covered are not sent again. One whose record is gone from the logs stays.
+func currentCursor(all []pendingRecord, cur syncCursor) syncCursor {
+	if cur.V != 0 || cur.TS == "" {
+		return cur
+	}
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].own == cur {
+			return all[i].after
+		}
+	}
+	return cur
+}
+
+// covers reports whether the record at position p is at or before the cursor: sent already.
+func (c syncCursor) covers(p syncCursor) bool { return p.TS < c.TS || p.TS == c.TS && p.N <= c.N }
+
+// syncPositions gives each uploadable record, read in log order, its position as sync's cursor counts it. Sync and
+// scan both place records with it, so scan takes as uploaded exactly the records sync sends. A record's position
+// depends only on the log file that holds it, so it stays the same when the log rotates and the file before is gone.
+type syncPositions struct {
+	atTS    map[string]int
+	last    string // the ts of the last position given
+	newFile bool   // no record of the current file read yet
+}
+
+// file starts the next log file.
+func (p *syncPositions) file() { p.newFile = true }
+
+// read notes a record of any kind, with its log_start and ts. The first one of a file sets where its positions start
+// (gate.PositionsFrom): the second after log_start. The hook takes log_start no earlier than the latest ts in the file
+// before, nor than where that file's positions start, so past every position in it. A file from a paws that wrote no
+// log_start starts 2 s past its first record's ts: the file before it ends at most 1 s past that, unless a hook took
+// its ts over a second before it appended or the clock was set back. Either way the file before keeps earlier
+// positions, whether it is still there or not. (A later end of a file with no log_start still carries over while
+// that file is there.)
+func (p *syncPositions) read(logStart, ts string) {
+	if !p.newFile {
+		return
+	}
+	p.newFile = false
+	if from, ok := gate.PositionsFrom(logStart, ts); ok {
+		p.last = max(p.last, from.Format(time.RFC3339))
+	}
+}
+
+// next is the position of the next uploadable record, logged at ts. A hook takes its ts before it appends, so
+// parallel hooks can log a second out of order: a record logged after a later one takes that one's ts.
+func (p *syncPositions) next(ts string) syncCursor {
+	if p.atTS == nil {
+		p.atTS = map[string]int{}
+	}
+	ts = max(ts, p.last)
+	p.last = ts
+	p.atTS[ts]++
+	return syncCursor{TS: ts, N: p.atTS[ts], V: 2}
 }
 
 type pendingRecord struct {
 	rec   any
 	after syncCursor // the cursor once this record is uploaded
+	own   syncCursor // its own ts and count in that second: the cursor an older paws saved (see currentCursor)
 }
 
 const (
@@ -322,7 +390,11 @@ func pendingRecords() ([]pendingRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pendingSync([]string{log + ".1", log}, cur), nil
+	paths := []string{log + ".1", log}
+	if cur.V == 0 && cur.TS != "" {
+		cur = currentCursor(pendingSync(paths, syncCursor{}), cur)
+	}
+	return pendingSync(paths, cur), nil
 }
 
 // pendingSync reads the audit logs in order (rotated file first) and returns the rule and
@@ -330,13 +402,15 @@ func pendingRecords() ([]pendingRecord, error) {
 func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
-	atTS := map[string]int{}
+	var pos syncPositions
+	own := map[string]int{} // records per own ts, for currentCursor
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
 		if err != nil {
 			continue
 		}
+		pos.file()
 		rd := bufio.NewReader(f)
 		for {
 			line, err := rd.ReadBytes('\n')
@@ -347,6 +421,7 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if json.Unmarshal(line, &r) != nil || r.TS == "" {
 				continue
 			}
+			pos.read(r.LogStart, r.TS)
 			isRule := r.Rule != "" && (r.Verdict == "allow" || r.Verdict == "deny")
 			isOutcome := r.Event == "outcome" && r.Outcome != "" && r.Skill != ""
 			if !isRule && !isOutcome && (r.Event != "action" || r.Action == "") {
@@ -357,17 +432,24 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			if isRule && r.Verdict == "deny" {
 				deniedIn[key] = true
 			}
-			atTS[r.TS]++
-			after := syncCursor{TS: r.TS, N: atTS[r.TS]}
-			if after.TS < cur.TS || after.TS == cur.TS && after.N <= cur.N {
+			own[r.TS]++
+			mine := syncCursor{TS: r.TS, N: own[r.TS]}
+			after := pos.next(r.TS)
+			r.TS = after.TS // a record logged out of order, or early in its file, goes up at its position (see syncPositions)
+			if cur.covers(after) {
 				continue
 			}
 			if isOutcome {
-				out = append(out, pendingRecord{rec: toOutcomeUpload(r), after: after})
+				rec := toOutcomeUpload(r)
+				rec.Seq = after.N
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			} else if !isRule {
-				out = append(out, pendingRecord{rec: toActionUpload(r), after: after})
+				rec := toActionUpload(r)
+				rec.Seq = after.N
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			} else if rec, ok := toRuleUpload(r, already, rules); ok {
-				out = append(out, pendingRecord{rec: rec, after: after})
+				rec.Seq = after.N
+				out = append(out, pendingRecord{rec: rec, after: after, own: mine})
 			}
 		}
 		f.Close()

@@ -153,8 +153,8 @@ func (s skipSynced) take(c history.Call) bool {
 	return false
 }
 
-// loggedCalls are the audit log's action records after the cursor `from` (the ones this login's syncs uploaded, counted
-// exactly as pendingSync counts them), by session, and,
+// loggedCalls are the audit log's action records after the cursor `from` (the ones this login's syncs uploaded, placed
+// by the same syncPositions as pendingSync), by session, and,
 // when the log has rotated (audit.log.1 exists), the time of the oldest record it kept: anything the hook logged
 // before that may be gone. A log file that doesn't exist is empty; one that exists but can't be read is an error.
 func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
@@ -164,7 +164,10 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 	if log == "" {
 		return out, kept, nil
 	}
-	atTS := map[string]int{} // uploadable records per second, as pendingSync counts them
+	if from.V == 0 && from.TS != "" {
+		from = currentCursor(pendingSync([]string{log + ".1", log}, syncCursor{}), from) // a login from an older paws
+	}
+	var pos syncPositions // as pendingSync places them
 	for i, p := range []string{log + ".1", log} {
 		f, err := os.Open(p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -173,6 +176,7 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 		if err != nil {
 			return nil, kept, err
 		}
+		pos.file()
 		rotated := i == 0
 		rd := bufio.NewReader(f) // no line limit: a long record must not end the read early
 		for {
@@ -193,29 +197,30 @@ func loggedCalls(from syncCursor) (map[string][]*loggedCall, time.Time, error) {
 				}
 			}
 			var r struct {
-				TS      string `json:"ts"`
-				Event   string `json:"event"`
-				Rule    string `json:"rule"`
-				Outcome string `json:"outcome"`
-				Skill   string `json:"skill"`
-				Verdict string `json:"verdict"`
-				Session string `json:"session"`
-				Tool    string `json:"tool"`
-				Command string `json:"command"`
-				File    string `json:"file"`
-				Action  string `json:"action"`
-				Hash    string `json:"target_hash"`
+				TS       string `json:"ts"`
+				LogStart string `json:"log_start"`
+				Event    string `json:"event"`
+				Rule     string `json:"rule"`
+				Outcome  string `json:"outcome"`
+				Skill    string `json:"skill"`
+				Verdict  string `json:"verdict"`
+				Session  string `json:"session"`
+				Tool     string `json:"tool"`
+				Command  string `json:"command"`
+				File     string `json:"file"`
+				Action   string `json:"action"`
+				Hash     string `json:"target_hash"`
 			}
 			if json.Unmarshal(line, &r) != nil || r.TS == "" {
 				continue
 			}
+			pos.read(r.LogStart, r.TS)
 			isRule := r.Rule != "" && (r.Verdict == "allow" || r.Verdict == "deny")
 			isOutcome := r.Event == "outcome" && r.Outcome != "" && r.Skill != ""
 			if !isRule && !isOutcome && (r.Event != "action" || r.Action == "") {
 				continue // pendingSync neither counts nor sends it
 			}
-			atTS[r.TS]++
-			if r.TS < from.TS || r.TS == from.TS && atTS[r.TS] <= from.N || isRule || isOutcome || r.Session == "" {
+			if from.covers(pos.next(r.TS)) || isRule || isOutcome || r.Session == "" {
 				continue // sent before this login, or not a call
 			}
 			if ts, err := time.Parse(time.RFC3339, r.TS); err == nil {
@@ -373,7 +378,7 @@ func buildScan(creds *credentials, days int) ([]byte, history.Summary, error) {
 	if creds != nil {
 		// This login's syncs uploaded only the records after creds.SyncFrom (sync's cursor outlives a logout, so an
 		// earlier account may have received the older ones).
-		src = skipSynced{Source: src, from: syncCursor{TS: creds.SyncFrom, N: creds.SyncFromN}}
+		src = skipSynced{Source: src, from: syncCursor{TS: creds.SyncFrom, N: creds.SyncFromN, V: creds.SyncFromV}}
 	}
 	fmt.Fprintf(os.Stderr, "Reading the %s sessions in %s from %s to %s...\n", a.Title(), dir, since.Format(time.DateOnly), until.Format(time.DateOnly))
 	sum, err := history.Summarize(src, since, until, days, catalog)

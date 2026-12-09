@@ -51,7 +51,7 @@ action:
 PR bodies read like a person wrote them.
 ```
 
-`name` is unique, lowercase, dashes. `skill` is the skill's `name:` exactly.
+`name` is required, unique, lowercase, dashes. `skill` is the skill's `name:` exactly.
 
 ## Events
 

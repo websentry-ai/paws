@@ -131,9 +131,9 @@ func Parse(data []byte, path string) (*Rule, error) {
 		r.Expect, r.ExpectErr = decodableChecks(fm), fmt.Errorf("expect: %v", err)
 	}
 	r.SourcePath = path
-	if strings.TrimSpace(r.Name) == "" && path != "" {
-		// The deny, the audit log and sync key on the name: a rule without one takes its file's.
-		r.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if strings.TrimSpace(r.Name) == "" {
+		// The deny, the audit log and sync key on the name, so a rule without one doesn't load.
+		return nil, fmt.Errorf("missing name: add name: to the frontmatter")
 	}
 	r.Body = body(data)
 	if removedEvents[r.Event] {

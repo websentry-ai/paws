@@ -151,9 +151,14 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 	if loaded {
 		return true
 	}
-	// Reads of the skill's SKILL.md load it once those that succeeded cover the whole file.
+	// Reads of the skill's SKILL.md load it once those that succeeded cover the whole file. A plugin's skill (mp:tdd)
+	// never resolves to a skill folder of that name: readCalls kept only reads in plugin mp.
 	reads := readCalls(lines, path, skill, cwd)
-	return len(reads) > 0 && Covered(OfResolved(succeededReads(lines, path, reads), SkillTool.SkillDirs(cwd), skill))
+	dirs := SkillTool.SkillDirs(cwd)
+	if strings.Contains(skill, ":") {
+		dirs = nil
+	}
+	return len(reads) > 0 && Covered(OfResolved(succeededReads(lines, path, reads), dirs, skill))
 }
 
 // skillChanged is when skill's SKILL.md in Claude Code's skill folders last changed, or zero when paws finds none
@@ -292,13 +297,14 @@ func readCalls(lines [][]byte, path, skill, cwd string) map[string]FileRead {
 
 // readLoads reports whether a read of a SKILL.md loads skill: the skill its folder names (tdd), or, for a rule that
 // names a plugin's skill (mp:tdd), that folder in a plugin under Claude Code's plugins folder whose
-// .claude-plugin/plugin.json names it mp. A skill folder the user or the repo writes is never a plugin's.
+// .claude-plugin/plugin.json names it mp. A skill folder the user or the repo writes is never a plugin's, even one
+// named mp:tdd.
 func readLoads(r FileRead, skill, cwd string) bool {
-	if r.Skill == skill {
-		return true
-	}
 	i := strings.LastIndexByte(skill, ':')
-	if i <= 0 || skill[i+1:] != r.Skill {
+	if i <= 0 {
+		return r.Skill == skill
+	}
+	if skill[i+1:] != r.Skill {
 		return false
 	}
 	// One path for both checks, the file with its links resolved: a link in a skill folder the repo writes, to a

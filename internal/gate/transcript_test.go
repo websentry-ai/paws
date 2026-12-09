@@ -354,6 +354,18 @@ func TestPluginSkillReadCounts(t *testing.T) {
 	if !skillLoaded(write(t, read(user)...), "tdd", DefaultSkillWindow, "") {
 		t.Error("read of ~/.claude/skills/tdd: want loaded for tdd")
 	}
+	// Nor is a user skill folder named after the plugin's skill.
+	named := filepath.Join(home, ".claude", "skills", "mp:tdd", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(named), 0o755); err != nil {
+		t.Skip("no ':' in folder names here:", err)
+	}
+	mustWrite(t, named, "---\nname: mp:tdd\n---\n")
+	if skillLoaded(write(t, read(named)...), "mp:tdd", DefaultSkillWindow, "") {
+		t.Error("read of ~/.claude/skills/mp:tdd: want not loaded for mp:tdd")
+	}
+	if !skillLoaded(write(t, read(mp)...), "mp:tdd", DefaultSkillWindow, "") {
+		t.Error("read of mp's tdd beside ~/.claude/skills/mp:tdd: want loaded for mp:tdd")
+	}
 	// Nor is a link there to another plugin's file.
 	linked := filepath.Join(home, ".claude", "skills", "linked", "SKILL.md")
 	mustMkdir(t, filepath.Dir(linked))

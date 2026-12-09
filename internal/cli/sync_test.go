@@ -654,3 +654,29 @@ func TestSyncGivesUpOnARoundThatKeepsTheLock(t *testing.T) {
 		t.Errorf("exit %d, stderr %q, requests %v", code, errOut, srv.requests)
 	}
 }
+
+// A deny early in a new log file goes up a second past its own ts (its position). Its outcome's blocked_at moves with
+// it, so the portal, which pairs the two by the second, still finds the deny.
+func TestSyncMovesBlockedAtWithItsDeny(t *testing.T) {
+	home, srv := syncEnv(t)
+	deny := strings.Replace(ruleRecord("2026-10-01T10:00:00Z", "rm-gate", "deny", "", "s", "", "coreutils"), "{",
+		`{"log_start":"2026-10-01T10:00:00.4Z",`, 1)
+	outcome := `{"v":2,"ts":"2026-10-01T10:00:09Z","event":"outcome","rule":"rm-gate","outcome":"fixed","session":"s","skill":"coreutils","tool":"Bash","blocked_at":"2026-10-01T10:00:00Z"}`
+	appendLines(t, filepath.Join(home, "audit.log"), deny, outcome)
+	if code, out := captureStdout(t, func() int { return Sync(nil) }); code != 0 {
+		t.Fatalf("sync: exit %d %q", code, out)
+	}
+	var denyTS, blockedAt any
+	for _, b := range srv.bodies {
+		for _, r := range decodeSync(t, b) {
+			if r["kind"] == "outcome" {
+				blockedAt = r["blocked_at"]
+			} else {
+				denyTS = r["ts"]
+			}
+		}
+	}
+	if denyTS != "2026-10-01T10:00:01Z" || blockedAt != denyTS {
+		t.Errorf("deny went up at %v, its outcome's blocked_at %v: want both 2026-10-01T10:00:01Z", denyTS, blockedAt)
+	}
+}

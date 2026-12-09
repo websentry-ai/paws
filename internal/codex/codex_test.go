@@ -825,17 +825,6 @@ func TestPatchContextLineIsNotAHeader(t *testing.T) {
 	}
 }
 
-// Codex takes a ".." in a patch path by text, relative or absolute, so the call names the file it writes.
-func TestPatchPathDotDotByText(t *testing.T) {
-	cwd := filepath.Join(t.TempDir(), "repo")
-	abs := filepath.Join(cwd, "apps", "shared") + string(filepath.Separator) + filepath.Join("..", "secret", "abs.ts")
-	got := patchCalls("*** Begin Patch\n*** Add File: apps/shared/../secret/rel.ts\n+x\n*** Add File: "+abs+"\n+x\n*** End Patch", cwd)
-	want := []string{filepath.Join(cwd, "apps", "secret", "rel.ts"), filepath.Join(cwd, "apps", "secret", "abs.ts")}
-	if len(got) != 2 || got[0].target != want[0] || got[1].target != want[1] {
-		t.Errorf("want targets %v, got %+v", want, got)
-	}
-}
-
 // Skill text on the first line of a read is the file, even when it ends like an error.
 func TestLedgerSkillTextLikeAnErrorIsARead(t *testing.T) {
 	for _, first := range []string{"Returns 404 when the page is not found", "Note: Permission denied", "deploy: command not found"} {

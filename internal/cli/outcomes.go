@@ -166,10 +166,11 @@ func gradeCalls(cwd string, ev gate.Event, calls []outcome.Call, prior func() ([
 		if seen[key]++; seen[key] <= graded[key] {
 			continue
 		}
-		// A call the gate logged an allow of this rule for is one the rule applied to, as the gate saw it then (through
-		// a link, say). Without one, a rule with no `when` applies where its matcher matches.
-		ids := appliedCalls(calls, allows, ruleKey)
-		applied := func(c outcome.Call) bool { return ids[c.ID] || len(r.When) == 0 && r.Matches(c.Tool, c.Target) }
+		var applied func(outcome.Call) bool
+		if len(r.When) > 0 {
+			ids := appliedCalls(calls, allows, ruleKey)
+			applied = func(c outcome.Call) bool { return ids[c.ID] }
+		}
 		if at.After(calls[i].DeniedAt) { // the later of the audit's deny time and the harness's own (Codex: hook end)
 			calls[i].DeniedAt = at
 		}

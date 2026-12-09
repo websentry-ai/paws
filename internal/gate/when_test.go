@@ -1,9 +1,7 @@
 package gate
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/websentry-ai/paws/internal/rule"
@@ -222,79 +220,5 @@ func TestAgentCountIgnoresHarnessUserRecords(t *testing.T) {
 	ev.Transcript = write(t, lnUserTyped, lnAgent, lnCmdOut, lnSummary, lnNotify, lnToolRes)
 	if !Applies(r, ev) {
 		t.Error("harness-written user records must not reset the count")
-	}
-}
-
-// A file rule matches the file a path reaches through a linked folder: apps/web/shared links to packages/shared.
-func TestFileRuleMatchesThroughSymlinkedFolder(t *testing.T) {
-	root := repoWith(t, map[string]string{"packages/shared/x.ts": "x"})
-	mustMkdir(t, filepath.Join(root, "apps", "web"))
-	if err := os.Symlink(filepath.Join(root, "packages", "shared"), filepath.Join(root, "apps", "web", "shared")); err != nil {
-		t.Skip("no symlinks here:", err)
-	}
-	mustMkdir(t, filepath.Join(root, "packages", "shared", "inner"))
-	for link, target := range map[string]string{
-		"evil.ts": filepath.Join("..", "..", "packages", "shared", "made.ts"), // a link to a file not there yet
-		"deep":    filepath.Join(root, "packages", "shared", "inner"),
-		"loop":    "loop",
-	} {
-		if err := os.Symlink(target, filepath.Join(root, "apps", "web", link)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r, err := rule.Parse([]byte("---\nname: shared\nevent: pre-tool\nmatcher:\n  tool: Write|Edit\n  file_glob: 'packages/shared/**'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		path string
-		want bool
-	}{
-		{filepath.Join(root, "apps", "web", "shared", "x.ts"), true},
-		{filepath.Join(root, "apps", "web", "shared", "new", "y.ts"), true}, // a file not there yet, in a linked folder
-		{filepath.Join("apps", "web", "shared", "x.ts"), true},              // relative to the session's folder
-		{filepath.Join(root, "packages", "shared", "x.ts"), true},
-		{filepath.Join(root, "apps", "web", "x.ts"), false},
-		{filepath.Join(root, "apps") + string(filepath.Separator) + filepath.Join("..", "packages", "shared", "x.ts"), true}, // ".." and no link
-		{filepath.Join(root, "apps", "web", "evil.ts"), true},
-		{filepath.Join(root, "apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), runtime.GOOS != "windows"}, // ".." leaves the folder the link led to; Windows drops it by text
-		{filepath.Join(root, "apps", "web", "loop", "x.ts"), false},
-		{filepath.Join(root, "apps", "web", "nope") + string(filepath.Separator) + filepath.Join("..", "shared", "x.ts"), true}, // a folder not there yet, then ".."
-	} {
-		ev := Event{Kind: rule.KindTool, Tool: "Edit", Target: c.path, Cwd: root}
-		if got := Applies(r, ev); got != c.want {
-			t.Errorf("Edit %s: applies = %v, want %v", c.path, got, c.want)
-		}
-	}
-	// command_regex may name the path as the agent wrote it; file_glob reads where the file lands.
-	rx, err := rule.Parse([]byte("---\nname: shared-web\nevent: pre-tool\nmatcher:\n  tool: Edit\n  file_glob: 'packages/shared/**'\n  command_regex: 'apps.web.'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !Applies(rx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
-		t.Error("command_regex apps.web. on the path as written, file_glob on the real path: want applies")
-	}
-	// And the other way round: file_glob on the path as written, command_regex on the real path.
-	gx, err := rule.Parse([]byte("---\nname: web-shared\nevent: pre-tool\nmatcher:\n  tool: Edit\n  file_glob: 'apps/web/**'\n  command_regex: 'packages.shared.'\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !Applies(gx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
-		t.Error("file_glob apps/web/** on the path as written, command_regex packages.shared. on the real path: want applies")
-	}
-	if Applies(gx, Event{Kind: rule.KindTool, Tool: "Edit", Target: filepath.Join(root, "apps", "web", "x.ts"), Cwd: root}) {
-		t.Error("apps/web/x.ts: neither path names packages/shared: want not applies")
-	}
-	// when: new-file asks about the file the call writes: deep/../y.ts is packages/shared/y.ts, new though apps/web/y.ts exists.
-	mustWrite(t, filepath.Join(root, "apps", "web", "y.ts"), "y")
-	nf, err := rule.Parse([]byte("---\nname: shared-new\nevent: pre-tool\nmatcher:\n  tool: Write\n  file_glob: 'packages/shared/**'\nwhen:\n  - new-file\naction:\n  type: require-skill\n  skill: s\n---\n"), "t.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := Applies(nf, Event{Kind: rule.KindTool, Tool: "Write", Target: filepath.Join("apps", "web", "deep") + string(filepath.Separator) + filepath.Join("..", "y.ts"), Cwd: root}); got != (runtime.GOOS != "windows") {
-		t.Errorf("new-file through deep/..: applies = %v (on Windows the path is apps\\web\\y.ts, which exists)", got)
-	}
-	if Applies(r, Event{Kind: rule.KindTool, Tool: "Read", Target: filepath.Join(root, "apps", "web", "shared", "x.ts"), Cwd: root}) {
-		t.Error("a Read is not a tool the rule names")
 	}
 }

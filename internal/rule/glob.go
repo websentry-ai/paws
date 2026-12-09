@@ -2,9 +2,17 @@ package rule
 
 import (
 	"fmt"
+	"os"
 	"regexp"
+	"runtime"
 	"strings"
 )
+
+// foldCase is set where the file system ignores case by default: APFS on macOS, NTFS on Windows, and under WSL
+// (WSL_DISTRO_NAME is set in every process it starts), where the repo is often on a Windows drive. There
+// Secrets/a.env is the same file as secrets/a.env. Under WSL a native Linux folder keeps case, but telling the two
+// apart needs the real path (relative paths, .., links), and folding there only gates more.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux" && os.Getenv("WSL_DISTRO_NAME") != ""
 
 // SlashPath is a Windows path (C:\Users\..., \\server\share\...) with forward slashes, as file globs match it;
 // any other path as it is, since a backslash is an ordinary character in a Unix file name.
@@ -14,6 +22,13 @@ func SlashPath(p string) string {
 		return strings.ReplaceAll(p, `\`, "/")
 	}
 	return p
+}
+
+// matchesFile reports whether file_glob names path p. Where the file system ignores case (foldCase), a path that
+// differs only in case is the same file, so it matches too: Secrets/a.env is in secrets/**.
+// Only file_glob folds: a when: no-edit-matching glob that matched more would lift a gate on an edit of another file.
+func (r *Rule) matchesFile(p string) bool {
+	return r.fileRe.MatchString(p) || foldCase && r.fileFoldRe.MatchString(p)
 }
 
 // globRegexp compiles a file glob into a regexp over an absolute path.

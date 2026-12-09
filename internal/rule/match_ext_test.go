@@ -1,6 +1,8 @@
 package rule
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestMCPActionClassifiesRealToolNames(t *testing.T) {
 	cases := map[string]string{
@@ -206,5 +208,42 @@ func TestFileGlobMatchesWindowsPaths(t *testing.T) {
 		if got := r.Matches("Edit", path); got != want {
 			t.Errorf("Matches(Edit, %q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// macOS and Windows file systems ignore case by default, so a Write to Secrets/a.env lands in the folder secrets/**
+// names: there a file glob ignores case, and so it does under WSL, where the repo is often on a Windows drive. Linux
+// file systems keep case, and so does the glob. A no-edit-matching glob keeps case everywhere: matching more there
+// would lift a gate.
+func TestFileGlobCaseFollowsFileSystem(t *testing.T) {
+	r := mustRule(t, "---\nname: x\nevent: pre-tool\nmatcher:\n  file_glob: \"secrets/**/*.env\"\naction:\n  type: require-skill\n  skill: s\n---\n")
+	fold := foldCase
+	for path, want := range map[string]bool{
+		"/repo/secrets/a.env":             true,
+		"/repo/Secrets/a.env":             fold,
+		"/repo/SECRETS/prod/A.ENV":        fold,
+		`C:\Users\dev\repo\Secrets\a.env`: fold,
+		"/mnt/c/repo/Secrets/a.env":       fold,
+		"Secrets/a.env":                   fold,
+		"../../mnt/c/repo/Secrets/a.env":  fold,
+		"/repo/secretsx/a.env":            false,
+	} {
+		if got := r.Matches("Write", path); got != want {
+			t.Errorf("Matches(Write, %q) = %v, want %v", path, got, want)
+		}
+	}
+	defer func(was bool) { foldCase = was }(foldCase)
+	foldCase = true // as under WSL: every path, relative, through .. or a link, ignores case
+	for _, path := range []string{"/mnt/c/repo/Secrets/a.env", "Secrets/a.env", "../../mnt/c/x/SECRETS/a.env", "/home/me/win/Secrets/a.env"} {
+		if !r.Matches("Write", path) {
+			t.Errorf("folding: Matches(Write, %q) = false", path)
+		}
+	}
+	c, err := parseCondition("no-edit-matching:**/*.test.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Glob.MatchString("/repo/src/A.Test.ts") {
+		t.Error("no-edit-matching matched A.Test.ts: it keeps case")
 	}
 }

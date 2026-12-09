@@ -136,10 +136,12 @@ func skillLoaded(path, skill string, window int, cwd string) bool {
 			// A tool_result answering a Skill tool_use for this skill, not an error. The pairing
 			// by id is what keeps a command that prints "Launching skill: x" from counting.
 			for _, b := range e.blocks() {
-				// A blob has no time: the record of the call, just before its result, gives one when written.
+				// A blob has no time: the record of the call, just before its result, gives one when written. Each
+				// result takes its own call's time.
 				c, ok := calls[b.ToolUseID]
-				e.Timestamp = cmp.Or(e.Timestamp, c.at)
-				if ok && b.Type == "tool_result" && !b.IsError && fresh(e, c.name) {
+				at := e
+				at.Timestamp = cmp.Or(e.Timestamp, c.at)
+				if ok && b.Type == "tool_result" && !b.IsError && fresh(at, c.name) {
 					return true
 				}
 			}

@@ -395,12 +395,20 @@ func TestPluginLoadStaleWhenPluginSkillChanges(t *testing.T) {
 	blob := write(t,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
 		`{"type":"api-request-blob","hash":"h9","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: mp:tdd"}]}}`)
+	// One blob with two results: the first from a call before the change, the second from a call after it.
+	two := write(t,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
+		`{"type":"assistant","timestamp":"2099-01-01T00:00:00Z","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_10","name":"Skill","input":{"skill":"mp:tdd"}}]}}`,
+		`{"type":"api-request-blob","hash":"h10","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Launching skill: mp:tdd"},{"type":"tool_result","tool_use_id":"toolu_10","content":"Launching skill: mp:tdd"}]}}`)
 	for _, rule := range []string{"tdd", "mp:tdd"} {
 		if skillLoaded(log, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd changed after the load: want not loaded", rule)
 		}
 		if skillLoaded(blob, rule, DefaultSkillWindow, "") {
 			t.Errorf("rule %s: mp's tdd changed after the call whose result is in a blob: want not loaded", rule)
+		}
+		if !skillLoaded(two, rule, DefaultSkillWindow, "") {
+			t.Errorf("rule %s: the blob's second result comes from a call after the change: want loaded", rule)
 		}
 	}
 	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)

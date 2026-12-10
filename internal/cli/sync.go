@@ -403,7 +403,8 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 	var out []pendingRecord
 	deniedIn := map[string]bool{} // rule|session pairs that saw a deny, as in summarize
 	var pos syncPositions
-	own := map[string]int{} // records per own ts, for currentCursor
+	own := map[string]int{}       // records per own ts, for currentCursor
+	denyAt := map[string]string{} // a deny's own ts → the ts it goes up with, for its outcome's blocked_at
 	rules := sourceRules{}
 	for _, p := range paths {
 		f, err := os.Open(p)
@@ -435,7 +436,13 @@ func pendingSync(paths []string, cur syncCursor) []pendingRecord {
 			own[r.TS]++
 			mine := syncCursor{TS: r.TS, N: own[r.TS]}
 			after := pos.next(r.TS)
+			if isRule && r.Verdict == "deny" && denyAt[r.TS] == "" {
+				denyAt[r.TS] = after.TS
+			}
 			r.TS = after.TS // a record logged out of order, or early in its file, goes up at its position (see syncPositions)
+			if at, ok := denyAt[r.BlockedAt]; isOutcome && ok {
+				r.BlockedAt = at // the portal pairs an outcome with its deny by the second: give it the deny's
+			}
 			if cur.covers(after) {
 				continue
 			}

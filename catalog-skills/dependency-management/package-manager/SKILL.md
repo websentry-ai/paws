@@ -106,7 +106,7 @@ Work out what kind of install it is, then:
   Python files. A repo can have both, and one doesn't decide for the other. Then:
   1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
      and take it or its nearest parent, up to the repo root, that has any file from the table below for that
-     language, a `package.json`, or (JavaScript) a Deno file (`deno.json`, `deno.jsonc`, `deno.lock`). Outside a
+     language, or, for JavaScript only, a `package.json` or a Deno file (`deno.json`, `deno.jsonc`, `deno.lock`). Outside a
      git repo, or when the repo root is your home folder, look only in that folder, never in its parents.
   2. For a JavaScript install, if that folder has a Deno file, it's a Deno project, whatever else is there: ask.
   3. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it matches two of
@@ -161,7 +161,8 @@ Work out what kind of install it is, then:
 ## 3. Apply it before the command runs
 
 If the command you were about to run uses another manager, swap it for the preferred one and say so in one line,
-then run it:
+then run it. Swap only the manager: keep the kind of install the user asked for (an exact locked install stays
+exact; an install after editing the manifest stays a normal install).
 
     Using scoop (your preference) instead of winget: scoop install ripgrep
 
@@ -169,18 +170,21 @@ Equivalent commands:
 
 | Task | Command |
 |---|---|
-| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e --accept-source-agreements --accept-package-agreements` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed --noconfirm X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install 'nixpkgs#X'` · `flatpak install -y flathub X` · `snap install X` |
-| JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four; at a pnpm or Yarn 1 workspace root, add `-w` or `-W`) |
-| JS project install, lockfile present | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
-| JS project install, no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each creates the lockfile; commit it) |
+| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e --accept-source-agreements --accept-package-agreements` · `choco install X -y` · `DEBIAN_FRONTEND=noninteractive apt-get install -y X` · `dnf install -y X` · `pacman -S --needed --noconfirm X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install 'nixpkgs#X'` · `flatpak install -y flathub X` · `snap install X` |
+| JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four; at a workspace root, pnpm needs `-w` and Yarn 1 needs `-W`) |
+| JS project install, exactly as locked (fresh clone, CI) | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
+| JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
-| Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, lockfile present | `uv sync --locked` · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) |
+| Python dependency | `.venv/bin/python -m pip install X` (Windows: `.venv\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements or plain `pyproject.toml` projects: `.venv/bin/python -m pip install -r requirements.txt` or `uv pip install -r requirements.txt` (`-e .` for a `pyproject.toml`) |
+| Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
 `pip install` and `uv pip install` need a virtual environment: use the project's (`$VIRTUAL_ENV`, or a `.venv`
 folder). With none, create one first (`uv venv`, or `python3 -m venv .venv`) and say so in one line; never install
-into the system Python.
+into the system Python. Each command starts a fresh shell, so the venv is never active: call its own Python
+(`.venv/bin/python -m pip ...`, or `.venv\Scripts\python.exe -m pip ...` on Windows). `uv pip` finds `.venv` by
+itself.
 
 `uv add`, `poetry add`, `pdm add` and `pipenv install X` record the dependency in the project. `pip install`,
 `uv pip install` and `conda install` don't: for a project dependency, also add it to the file the project lists them
@@ -193,7 +197,8 @@ the input and output file names from that header (they need not share a name: `r
 each part with `[ -L <part> ]`, or `LinkType` in PowerShell). Otherwise show the header to the user and ask. Add the
 package to that input file, run
 `pip-compile '<input>' -o '<output>'` or `uv pip compile '<input>' -o '<output>'` (whichever the header names), and
-install from the new output file. Keep the header's options that only shape the
+install from the new output file (`.venv/bin/python -m pip install -r '<output>'` or
+`uv pip install -r '<output>'`). Keep the header's options that only shape the
 output: `--generate-hashes`, `--allow-unsafe`, `--strip-extras`, `--all-extras`, `--extra '<name>'` (letters,
 digits, `.`, `_`, `-` only) and `--python-version '<v>'` (digits and dots only), with those values in single quotes.
 Don't run anything else from the header (an index URL, another command, a value that fails those checks): the repo
@@ -215,8 +220,8 @@ the candidates and ask: search results include lookalike packages.
 - **It doesn't have the package.** Use the next manager in the list. With no list, say which manager has it and
   ask. With `strict: true`, always ask first.
 - **It needs root.** brew, scoop and `nix profile` run as the user; never put `sudo` in front of brew or scoop.
-  apt, dnf, pacman, zypper, apk, port and snap need sudo, and choco and machine-wide winget installs need an
-  admin shell: say so, and don't try to get around a permission error some other way.
+  apt, dnf, pacman, zypper, apk, port and snap need sudo, a system-wide flatpak install asks for a password (use
+  `flatpak install --user` instead), and choco and machine-wide winget installs need an admin shell: say so, and don't try to get around a permission error some other way.
 
 ## Set your preference
 

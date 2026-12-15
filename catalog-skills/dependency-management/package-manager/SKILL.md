@@ -231,7 +231,7 @@ the input and output file names from that header (they need not share a name: `r
 `-`, `/`, no `..`), ending in `.in` and `.txt`, and neither the file nor any folder on its path is a symlink (check
 each part with `[ -L <part> ]`, or `LinkType` in PowerShell). Otherwise show the header to the user and ask. Add the
 package to that input file, run
-`pip-compile '<input>' -o '<output>'` or `uv pip compile '<input>' -o '<output>'` (whichever the header names), and
+`<venv>/bin/python -m piptools compile '<input>' -o '<output>'` (Windows: `<venv>\Scripts\python.exe -m piptools compile ...`) or `uv pip compile --python '<venv>' '<input>' -o '<output>'` (whichever the header names; if pip-tools isn't in `<venv>`, say so and ask), and
 install from the new output file (`<venv>/bin/python -m pip install -r '<output>'` or
 `uv pip install -r '<output>'`). Keep the header's options that only shape the
 output: `--generate-hashes`, `--allow-unsafe`, `--strip-extras`, `--all-extras`, `--extra '<name>'` (letters,

@@ -90,8 +90,8 @@ Work out what kind of install it is, then:
   Python files. A repo can have both, and one doesn't decide for the other. Then:
   1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
      and take it or its nearest parent, up to the repo root, that has a
-     `package.json` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, `Pipfile` or
-     `environment.yml` (Python).
+     `package.json` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`,
+     `requirements*.in`, `Pipfile` or `environment.yml` (Python).
   2. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
      language (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
   3. If not, look further up to the repo root for a workspace that lists this project as a member
@@ -193,10 +193,16 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.
-The repo file is `$r/.paws/package-managers.yaml`, with `$r` found as in section 1. If there is no `$r` (outside a
-git repo, or the repo is your home folder), there is no repo file to write: tell the user. Before writing it, check
-that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType`
-in PowerShell). If one is, don't write: it could point outside the repo. Tell the user instead. Change only the keys
+Each command you run starts a fresh shell, so find the repo root again first:
+
+    r=$(git rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$r" ] && [ "$(cd "$r" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && r=
+    echo "${r:-no repo root}"
+
+(In PowerShell, the first line of the section 1 reader.) The repo file is `<root>/.paws/package-managers.yaml`. With
+no root (outside a git repo, or the repo is your home folder), there is no repo file to write: tell the user.
+Before writing it, check that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType` in
+PowerShell). If one is, don't write: it could point outside the repo. Tell the user instead. Change only the keys
 they named, keep the rest, and show them the file afterwards.
 
 ## Checklist (before every install)

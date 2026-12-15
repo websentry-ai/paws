@@ -195,10 +195,11 @@ Equivalent commands:
 | Python CLI | `pipx install X` · `uv tool install X` |
 
 **Package sources.** Before any project install or add, read the files that install will use: requirements files
-and every file they pull in with `-r`, `-c`, `--requirement` or `--constraint`; `pyproject.toml`, `uv.toml` and
-`setup.cfg`; the `Pipfile`; the conda environment file; the project's lockfile; and for JavaScript, `package.json`,
-`.npmrc`, `.yarnrc`, `.yarnrc.yml` and `bunfig.toml`. If any of them makes the repo choose where packages come from, show those lines to the user and
-ask first. That means:
+and every file they pull in with `-r`, `-c`, `--requirement` or `--constraint`; `pyproject.toml`, `uv.toml`,
+`setup.cfg` and `setup.py` (its `install_requires` and `dependency_links`); the `Pipfile`; the conda environment
+file; the project's lockfile; and for JavaScript, `package.json`, `.npmrc`, `.yarnrc`, `.yarnrc.yml` and
+`bunfig.toml`. If any of them makes the repo choose where packages come from, show those lines to the user and ask
+first. That means:
 - an index or source setting: `-i`, `--index-url`, `--extra-index-url`, `--index`, `--default-index`, `-f`,
   `--find-links`, `--trusted-host`, `--no-index`; `[tool.uv]` index keys, `[[tool.uv.index]]`, `[tool.uv.sources]`,
   `[[tool.poetry.source]]`, `[[tool.pdm.source]]`; a `Pipfile` `[[source]]` other than PyPI; conda `channels:`; a

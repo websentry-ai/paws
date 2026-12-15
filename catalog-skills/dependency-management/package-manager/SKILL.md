@@ -70,7 +70,9 @@ Then, as its own command, the repo file:
 
 The repo-file commands skip a file that is a symlink (it could point at a secret) or larger than 4 KB, and say
 when they skip one. They print only `javascript`, `python` and `strict` lines with a plain value or an inline list
-(`python: [uv, pip]`, quotes allowed), so nothing else the repo wrote reaches you. A multi-line list is skipped. Merge the two key by key as above. Don't parse them as one YAML document.
+(`python: [uv, pip]`, quotes allowed), so nothing else the repo wrote reaches you. The repo file is read as plain
+lines, not as YAML: every line that starts with one of those keys counts, wherever it sits, and multi-line values
+are not supported. That is the file's format; don't reinterpret it as YAML. Merge the two key by key as above. Don't parse them as one YAML document.
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
 
@@ -190,7 +192,8 @@ file it pulls in with `-r`, `-c`, `--requirement` or `--constraint`. If any of t
 choose where packages come from. Before `uv sync`, `poetry install`, `pdm install` or an `-e .` install, also look
 in `pyproject.toml`, `uv.toml` and `setup.cfg` for index or source settings (`[tool.uv]` index keys,
 `[[tool.uv.index]]`, `[tool.uv.sources]`, `[[tool.poetry.source]]`, `[[tool.pdm.source]]`) and `@ <url>`
-dependencies, and ask the same way.
+dependencies, and ask the same way. Before a pipenv install, check the `Pipfile`'s `[[source]]` entries other than
+PyPI; before a conda install, check the environment file's `channels:` and any URL under its `pip:` list.
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside
@@ -246,7 +249,8 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 - Just for you, everywhere: the user file, `~/.paws/package-managers.yaml` (or under an absolute `$PAWS_HOME`).
 - For a team, in a repo: `.paws/package-managers.yaml`, committed. In that repo it sets `javascript` and `python` for
-  everyone, and can turn `strict` on. Write each as one line (`javascript: pnpm`, `python: [uv, pip]`).
+  everyone, and can turn `strict` on. It is read line by line, so write each key as one line at the start of a
+  line (`javascript: pnpm`, `python: [uv, pip]`) and keep other text out of it.
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.

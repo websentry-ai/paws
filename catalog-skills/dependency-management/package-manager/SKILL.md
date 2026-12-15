@@ -175,16 +175,17 @@ Equivalent commands:
 | JS project install, exactly as locked (fresh clone, CI) | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
 | JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
-| Python dependency | `.venv/bin/python -m pip install X` (Windows: `.venv\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements or plain `pyproject.toml` projects: `.venv/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (with several, such as `requirements.txt` and `requirements-dev.txt`, ask which; `-e .` for a `pyproject.toml`) |
+| Python dependency | `<venv>/bin/python -m pip install X` (Windows: `<venv>\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (with several, such as `requirements.txt` and `requirements-dev.txt`, ask which; `-e .` for a `pyproject.toml`) |
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
-`pip install` and `uv pip install` need a virtual environment: use the project's (`$VIRTUAL_ENV`, or a `.venv`
-folder). With none, create one first (`uv venv`, or `python3 -m venv .venv`) and say so in one line; never install
-into the system Python. Each command starts a fresh shell, so the venv is never active: call its own Python
-(`.venv/bin/python -m pip ...`, or `.venv\Scripts\python.exe -m pip ...` on Windows). `uv pip` finds `.venv` by
-itself.
+`pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
+is set, else a `.venv` or `venv` folder in the project folder. With none, create `.venv` first (`uv venv`, or
+`python3 -m venv .venv`) and say so in one line; never install into the system Python. Each command starts a fresh
+shell, so the venv is never active: call its own Python (`<venv>/bin/python -m pip ...`, or
+`<venv>\Scripts\python.exe -m pip ...` on Windows), and give `uv pip` the same one (`uv pip install --python
+'<venv>' ...`).
 
 `uv add`, `poetry add`, `pdm add` and `pipenv install X` record the dependency in the project. `pip install`,
 `uv pip install` and `conda install` don't: for a project dependency, also add it to the file the project lists them
@@ -197,7 +198,7 @@ the input and output file names from that header (they need not share a name: `r
 each part with `[ -L <part> ]`, or `LinkType` in PowerShell). Otherwise show the header to the user and ask. Add the
 package to that input file, run
 `pip-compile '<input>' -o '<output>'` or `uv pip compile '<input>' -o '<output>'` (whichever the header names), and
-install from the new output file (`.venv/bin/python -m pip install -r '<output>'` or
+install from the new output file (`<venv>/bin/python -m pip install -r '<output>'` or
 `uv pip install -r '<output>'`). Keep the header's options that only shape the
 output: `--generate-hashes`, `--allow-unsafe`, `--strip-extras`, `--all-extras`, `--extra '<name>'` (letters,
 digits, `.`, `_`, `-` only) and `--python-version '<v>'` (digits and dots only), with those values in single quotes.

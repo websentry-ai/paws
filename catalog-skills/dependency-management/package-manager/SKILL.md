@@ -24,7 +24,8 @@ There are two files, and the defaults below fill any key neither sets:
 
 In bash or zsh (macOS, Linux, Git Bash):
 
-    r=$(git rev-parse --show-toplevel 2>/dev/null); [ "$r" = "$HOME" ] && r=
+    r=$(git rev-parse --show-toplevel 2>/dev/null)
+    [ -n "$r" ] && [ "$(cd "$r" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && r=
     h="$PAWS_HOME"; case "$h" in /*|[A-Za-z]:[\\/]*|\\\\*) ;; *) h="$HOME/.paws" ;; esac
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
@@ -85,11 +86,11 @@ Work out what kind of install it is, then:
 
   | File or field | Manager |
   |---|---|
-  | `"packageManager"` in package.json | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `pnpm-lock.yaml` | pnpm |
   | `yarn.lock` | yarn |
   | `bun.lock`, `bun.lockb` | bun |
   | `package-lock.json`, `npm-shrinkwrap.json` | npm |
+  | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `uv.lock` | uv |
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |

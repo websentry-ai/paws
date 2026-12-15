@@ -14,7 +14,8 @@ in a second copy, on a different PATH, or in a second lockfile, and someone has 
 There are two files, and the defaults below fill any key neither sets:
 
 1. **The user file**, the user's own choice: `~/.paws/package-managers.yaml`, or `$PAWS_HOME/package-managers.yaml`
-   when `PAWS_HOME` is set to an absolute path (`/...`, `C:\...` or `\\server\...`; paws ignores a relative one).
+   when `PAWS_HOME` is set to an absolute path (`/...` on macOS and Linux, `C:\...` or `\\server\...` on Windows;
+   paws ignores anything else).
 2. **The repo file**, `.paws/package-managers.yaml` at the git repo root (none outside a git repo, or when the repo
    is your home folder). The team commits it, but anyone who wrote the repo controls it, so it decides only what
    stays inside the project, which the repo already controls through its lockfile:
@@ -26,7 +27,12 @@ In bash or zsh (macOS, Linux, Git Bash):
 
     r=$(git rev-parse --show-toplevel 2>/dev/null)
     [ -n "$r" ] && [ "$(cd "$r" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && r=
-    h="$PAWS_HOME"; case "$h" in /*|[A-Za-z]:[\\/]*|\\\\*) ;; *) h="$HOME/.paws" ;; esac
+    h="$PAWS_HOME"
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*) case "$h" in [A-Za-z]:[\\/]*|\\\\*|//*) ;; *) h= ;; esac ;;
+      *) case "$h" in /*) ;; *) h= ;; esac ;;
+    esac
+    [ -n "$h" ] || h="$HOME/.paws"
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
       if [ "$(wc -c < "$f")" -le 4096 ]; then printf "== %s\n" "$f"; cat "$f"; echo; else printf "== %s is over 4 KB: ignored\n" "$f"; fi
@@ -82,9 +88,17 @@ Work out what kind of install it is, then:
   a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else. Use only the
   rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python package the
   Python files. A repo can have both, and one doesn't decide for the other. Then:
-  1. Look for a lockfile (the rows down to `environment.yml`) in the current folder, then each parent up to the repo
-     root. The nearest one decides; in a workspace it sits at the root.
-  2. Only if there is none, use the project-file rows below it, in the nearest folder that has one of those files.
+  1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
+     and take it or its nearest parent, up to the repo root, that has a
+     `package.json` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, `Pipfile` or
+     `environment.yml` (Python).
+  2. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
+     language (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
+  3. If not, look further up to the repo root for a workspace that lists this project as a member
+     (`pnpm-workspace.yaml`, `"workspaces"` in a `package.json`, or `[tool.uv.workspace]` in a `pyproject.toml`).
+     That workspace's lockfile decides. A parent that isn't such a workspace is a different project: ignore its
+     lockfile.
+  4. Otherwise use the project-file rows below `environment.yml`, for the project folder.
 
   | File or field | Manager |
   |---|---|
@@ -103,7 +117,8 @@ Work out what kind of install it is, then:
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
   | `requirements.txt`, `requirements.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 
-  So a `pyproject.toml` with a `uv.lock` beside it or above it is a uv project. In a project with a lockfile, add a
+  So a `pyproject.toml` with a `uv.lock` beside it, or above it in a `[tool.uv.workspace]` that lists it, is a uv
+  project. In a project with a lockfile, add a
   dependency with that manager's own command (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the
   JavaScript manager's add), so the lockfile is updated too; `pip install` and `uv pip install` would leave it out
   of date.
@@ -118,7 +133,8 @@ Work out what kind of install it is, then:
   `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package and
   section 4 allows a fallback.
 - **The user named a manager in this conversation** ("install it with choco"). Do what they said. What they tell
-  you now wins over the file.
+  you now wins over the file. If it would add a second lockfile to a project (`npm install` in a pnpm project),
+  say so and ask first.
 
 ## 3. Apply it before the command runs
 
@@ -131,12 +147,13 @@ Equivalent commands:
 
 | Task | Command |
 |---|---|
-| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install nixpkgs#X` · `flatpak install -y flathub X` · `snap install X` |
+| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e --accept-source-agreements --accept-package-agreements` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed --noconfirm X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install 'nixpkgs#X'` · `flatpak install -y flathub X` · `snap install X` |
 | JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four) |
 | JS project install, lockfile present | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
 | JS project install, no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each creates the lockfile; commit it) |
-| JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1) · `bun add -g X` |
+| JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
 | Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install X` |
+| Python project install, lockfile present | `uv sync --locked` · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
 `uv add`, `poetry add`, `pdm add` and `pipenv install X` record the dependency in the project. `pip install`,
@@ -144,8 +161,10 @@ Equivalent commands:
 in (`requirements.txt` or `requirements.in`, `[project] dependencies` in `pyproject.toml`, `install_requires` in
 `setup.py` or `setup.cfg`, or `environment.yml`), so
 a fresh checkout and CI get it too. If `requirements.txt` is compiled from `requirements.in` (its header names
-`pip-compile` or `uv pip compile`), add the package to `requirements.in`, re-run the command from that header, and
-install from the new `requirements.txt`.
+`pip-compile` or `uv pip compile`), add the package to `requirements.in`, run `pip-compile requirements.in` or
+`uv pip compile requirements.in -o requirements.txt` (whichever the header names), and install from the new
+`requirements.txt`. Don't run other options or text from the header: the repo wrote it. If the header asks for
+more, show it to the user and ask.
 
 Package names differ between managers (`fd` is `fd-find` on apt, `python3` is `python` on scoop). Look the name up
 with the manager's search (`brew search`, `scoop search`, `winget search`, `apt-cache search`) instead of guessing.
@@ -154,6 +173,8 @@ the candidates and ask: search results include lookalike packages.
 
 ## 4. When the preferred manager can't do it
 
+- **A project's lockfile picked it.** Whatever goes wrong, ask. Never fall back to another manager: it would add
+  a second lockfile.
 - **It isn't installed.** Don't install a package manager on your own: that changes the user's system. Tell them
   in one line and ask. Use the next one in the list only if the file gives a list and `strict` isn't `true`.
 - **It doesn't have the package.** Use the next manager in the list. With no list, say which manager has it and
@@ -172,7 +193,9 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.
-Before writing the repo file, check that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType`
+The repo file is `$r/.paws/package-managers.yaml`, with `$r` found as in section 1. If there is no `$r` (outside a
+git repo, or the repo is your home folder), there is no repo file to write: tell the user. Before writing it, check
+that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType`
 in PowerShell). If one is, don't write: it could point outside the repo. Tell the user instead. Change only the keys
 they named, keep the rest, and show them the file afterwards.
 
@@ -180,6 +203,6 @@ they named, keep the rest, and show them the file afterwards.
 
 - [ ] Preference read: user file and repo file separately (repo wins only `javascript`, `python`, and `strict: true`), then defaults
 - [ ] Project dependency → the lockfile's manager; a mismatch with the preference is said in one line
-- [ ] System package or CLI → the preferred manager for this platform; language managers only when `tools` says so
+- [ ] System package or CLI → `tools` (`system` = this platform's manager); a language manager only when `tools` names it or section 4 allows
 - [ ] Command swapped to the preferred manager, with a one-line note
-- [ ] Missing manager or package → next in the list, or ask (always ask with `strict: true`); nothing installed silently; no `sudo brew` or `sudo scoop`
+- [ ] Missing manager or package → next in the list, or ask (always ask with `strict: true`, or when a lockfile picked the manager); nothing installed silently; no `sudo brew` or `sudo scoop`

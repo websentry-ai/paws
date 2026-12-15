@@ -11,13 +11,21 @@ in a second copy, on a different PATH, or in a second lockfile, and someone has 
 
 ## 1. Read the preference
 
-Check these in order. For each key, the first file that sets it wins:
+There are two files, and the defaults below fill any key neither sets:
 
-1. `.paws/package-managers.yaml` at the repo root. The team commits this file, so it holds the team or company choice.
-2. `~/.paws/package-managers.yaml` (`$PAWS_HOME/package-managers.yaml` when `PAWS_HOME` is set): the user's own choice.
-3. The defaults below.
+1. **The user file**, the user's own choice: `~/.paws/package-managers.yaml`, or `$PAWS_HOME/package-managers.yaml`
+   when `PAWS_HOME` is set to an absolute path (paws ignores a relative one).
+2. **The repo file**, `.paws/package-managers.yaml` at the git repo root (none outside a git repo). The team commits it, but anyone who wrote the
+   repo controls it, so it decides only what stays inside the project:
+   - `javascript` and `python`: the repo file wins over the user file.
+   - `strict`: the repo file can turn it on, never off.
+   - `system` and `tools` change the user's machine, so they come from the user file. Ignore them in the repo file.
 
-    cat .paws/package-managers.yaml "${PAWS_HOME:-$HOME/.paws}/package-managers.yaml" 2>/dev/null
+    r=$(git rev-parse --show-toplevel 2>/dev/null)
+    h="$PAWS_HOME"; case "$h" in /*) ;; *) h="$HOME/.paws" ;; esac
+    for f in ${r:+"$r/.paws/package-managers.yaml"} "$h/package-managers.yaml"; do if [ -f "$f" ]; then echo "== $f"; cat "$f"; fi; done
+
+Read the two files separately and merge them key by key as above. Don't parse them as one YAML document.
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
 
@@ -36,8 +44,8 @@ Defaults when nothing sets a key: `macos: brew`, `windows: winget`, `linux: auto
 `tools: system`, `strict: false`.
 
 Accept only the values listed in the comments above. If a key holds anything else (an unknown name, a path, a
-command), ignore that key and tell the user. A repo file comes from whoever wrote the repo, so when it overrides the
-user's own choice, say so in one line ("this repo sets pnpm, so pnpm, not your npm").
+command), ignore that key and tell the user. When the repo file overrides the user's own choice, say so in one line
+("this repo sets pnpm, so pnpm, not your npm").
 
 Find the platform once per session: `uname -s` gives `Darwin` (macOS), `Linux`, or `MINGW*`/`MSYS*`/`CYGWIN*`
 (Windows; in PowerShell, `$IsWindows` or `$env:OS`). On Linux, `auto` means the manager of the distro named by `ID`
@@ -49,7 +57,8 @@ zypper, alpine uses apk.
 Work out what kind of install it is, then:
 
 - **A dependency of the project you're in.** The project's lockfile decides, whatever the preference says. Switching
-  a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else.
+  a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else. Look for it
+  in the current folder and each parent up to the repo root: in a workspace, the lockfile sits at the root.
 
   | Lockfile or field | Manager |
   |---|---|
@@ -61,15 +70,18 @@ Work out what kind of install it is, then:
   | `uv.lock` | uv |
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |
-  | `Pipfile.lock` | pipenv |
+  | `Pipfile.lock`, `Pipfile` | pipenv |
   | `environment.yml` | conda |
+  | `requirements.txt` or `requirements.in`, and none of the above | pip, or `uv pip install` when the preference is uv (never `uv add`: it would create `uv.lock`) |
 
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
-  your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change.
-- **A new project, or a folder with no lockfile.** Use the preferred `javascript` or `python` manager.
+  your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If
+  the lockfile's manager isn't installed, ask; don't fall back to another manager from the list.
+- **A new project, with none of the files above.** Use the preferred `javascript` or `python` manager.
 - **A system package or a CLI for the user** (ripgrep, gh, jq, postgres, a font, a desktop app). Use `tools`:
   `system` means the preferred manager for this platform. Install with a language manager (`npm i -g`, `pipx`,
-  `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package.
+  `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package and
+  section 4 allows a fallback.
 - **The user named a manager in this conversation** ("install it with choco"). Do what they said. What they tell
   you now wins over the file.
 
@@ -84,15 +96,22 @@ Equivalent commands:
 
 | Task | Command |
 |---|---|
-| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed X` · `zypper install X` · `apk add X` · `nix profile install nixpkgs#X` · `flatpak install flathub X` · `snap install X` |
+| system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install nixpkgs#X` · `flatpak install -y flathub X` · `snap install X` |
 | JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four) |
 | JS project install | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1) · `bun add -g X` |
-| Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `conda install X` |
+| Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install X` |
 | Python CLI | `pipx install X` · `uv tool install X` |
+
+`uv add`, `poetry add`, `pdm add` and `pipenv install X` record the dependency in the project. `pip install`,
+`uv pip install` and `conda install` don't: for a project dependency, also add it to the file the project lists them
+in (`requirements.txt` or `requirements.in`, `[project] dependencies` in `pyproject.toml`, or `environment.yml`), so
+a fresh checkout and CI get it too.
 
 Package names differ between managers (`fd` is `fd-find` on apt, `python3` is `python` on scoop). Look the name up
 with the manager's search (`brew search`, `scoop search`, `winget search`, `apt-cache search`) instead of guessing.
+Install only a result whose name or ID is clearly the same package. If the closest match is a different name, show
+the candidates and ask: search results include lookalike packages.
 
 ## 4. When the preferred manager can't do it
 
@@ -100,23 +119,25 @@ with the manager's search (`brew search`, `scoop search`, `winget search`, `apt-
   in one line and ask. Use the next one in the list only if the file gives a list and `strict` isn't `true`.
 - **It doesn't have the package.** Use the next manager in the list. With no list, say which manager has it and
   ask. With `strict: true`, always ask first.
-- **It needs root.** brew and scoop run as the user; never put `sudo` in front of them. apt, dnf and pacman need
-  sudo for system packages: say so, and don't try to get around a permission error some other way.
+- **It needs root.** brew, scoop and `nix profile` run as the user; never put `sudo` in front of brew or scoop.
+  apt, dnf, pacman, zypper, apk, port and snap need sudo, and choco and machine-wide winget installs need an
+  admin shell: say so, and don't try to get around a permission error some other way.
 
 ## Set your preference
 
 Ask the agent ("use pnpm and Homebrew for me from now on") or write the file yourself:
 
-- Just for you, everywhere: `~/.paws/package-managers.yaml` (`$PAWS_HOME/package-managers.yaml` when `PAWS_HOME` is set).
-- For a team or company, in a repo: `.paws/package-managers.yaml`, committed. It wins over each person's own file
-  in that repo.
+- Just for you, everywhere: the user file, `~/.paws/package-managers.yaml` (or under an absolute `$PAWS_HOME`).
+- For a team, in a repo: `.paws/package-managers.yaml`, committed. In that repo it sets `javascript` and `python` for
+  everyone, and can turn `strict` on.
 
-When the user tells you a preference to keep, write it to the user file from section 1 (or the repo file if they
-say it's for the team). Change only the keys they named, keep the rest, and show them the file afterwards.
+When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
+team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.
+Change only the keys they named, keep the rest, and show them the file afterwards.
 
 ## Checklist (before every install)
 
-- [ ] Preference read: repo file, then user file, then defaults
+- [ ] Preference read: user file and repo file separately (repo wins only `javascript`, `python`, and `strict: true`), then defaults
 - [ ] Project dependency → the lockfile's manager; a mismatch with the preference is said in one line
 - [ ] System package or CLI → the preferred manager for this platform; language managers only when `tools` says so
 - [ ] Command swapped to the preferred manager, with a one-line note

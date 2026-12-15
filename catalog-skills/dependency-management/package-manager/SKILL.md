@@ -27,7 +27,9 @@ In bash or zsh (macOS, Linux, Git Bash):
     r=$(git rev-parse --show-toplevel 2>/dev/null)
     h="$PAWS_HOME"; case "$h" in /*|[A-Za-z]:[\\/]*|\\\\*) ;; *) h="$HOME/.paws" ;; esac
     f="$r/.paws/package-managers.yaml"
-    if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then printf "== %s\n" "$f"; head -c 4096 "$f"; echo; fi
+    if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
+      if [ "$(wc -c < "$f")" -le 4096 ]; then printf "== %s\n" "$f"; cat "$f"; echo; else printf "== %s is over 4 KB: ignored\n" "$f"; fi
+    fi
     f="$h/package-managers.yaml"; if [ -f "$f" ]; then printf "== %s\n" "$f"; cat "$f"; fi
 
 In PowerShell (Windows):
@@ -36,10 +38,13 @@ In PowerShell (Windows):
     $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
     $d = if ($r) { Get-Item -LiteralPath (Join-Path $r '.paws') -ErrorAction SilentlyContinue }
     $f = if ($d -and -not $d.LinkType) { Get-Item -LiteralPath (Join-Path $d.FullName 'package-managers.yaml') -ErrorAction SilentlyContinue }
-    if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) { "== $($f.FullName)"; Get-Content -LiteralPath $f.FullName -TotalCount 100 }
+    if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) {
+      if ($f.Length -le 4096) { "== $($f.FullName)"; Get-Content -LiteralPath $f.FullName } else { "== $($f.FullName) is over 4 KB: ignored" }
+    }
     $u = Join-Path $h 'package-managers.yaml'; if (Test-Path -LiteralPath $u -PathType Leaf) { "== $u"; Get-Content -LiteralPath $u }
 
-Both skip a repo file that is a symlink (it could point at a secret), and print only its start. Read the two files
+Both skip a repo file that is a symlink (it could point at a secret) or larger than 4 KB, and say when they skip
+one. Read the two files
 separately and merge them key by key as above. Don't parse them as one YAML document.
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
@@ -152,7 +157,9 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.
-Change only the keys they named, keep the rest, and show them the file afterwards.
+Before writing the repo file, check that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType`
+in PowerShell). If one is, don't write: it could point outside the repo. Tell the user instead. Change only the keys
+they named, keep the rest, and show them the file afterwards.
 
 ## Checklist (before every install)
 

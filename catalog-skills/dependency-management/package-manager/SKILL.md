@@ -121,7 +121,7 @@ Work out what kind of install it is, then:
      language, or, for JavaScript only, a `package.json` or a Deno file (`deno.json`, `deno.jsonc`, `deno.lock`). Outside a
      git repo, or when the repo root is your home folder, look only in that folder, never in its parents.
   2. For a JavaScript install, if that folder has a Deno file, it's a Deno project, whatever else is there: ask.
-  3. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it matches two of
+  3. If that folder has a lockfile (the rows down to the conda row), it decides. If it matches two of
      those rows for different managers (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
   4. If not, look further up to the repo root for a workspace that lists this project as a member
      (`pnpm-workspace.yaml`, `"workspaces"` in a `package.json`, or `[tool.uv.workspace]` in a `pyproject.toml`).
@@ -129,7 +129,7 @@ Work out what kind of install it is, then:
      `package.json`, or pnpm for `pnpm-workspace.yaml`). A parent that isn't such a workspace is a different
      project: ignore its files. But if a parent has a lockfile for this language and no workspace lists this
      folder (say a `package.json` that only sets `"type"`), ask which project the dependency belongs to.
-  5. Otherwise use the project-file rows below `environment.yml`, for the project folder. If two of them match
+  5. Otherwise use the project-file rows below the conda row, for the project folder. If two of them match
      (say `[tool.poetry]` and `[tool.uv]` in one `pyproject.toml`), ask.
 
   | File or field | Manager |
@@ -142,7 +142,7 @@ Work out what kind of install it is, then:
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |
   | `Pipfile.lock`, `Pipfile` | pipenv |
-  | `environment.yml`, `environment.yaml` | conda |
+  | `conda-lock.yml`, `environment.yml`, `environment.yaml` | conda (`conda-lock install` for an exact install when `conda-lock.yml` exists) |
   | `pnpm-workspace.yaml`, no JavaScript lockfile yet | pnpm |
   | `"workspaces"` in package.json, no JavaScript lockfile or `packageManager` yet | ask (npm, yarn and bun read it; pnpm doesn't) |
   | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |

@@ -41,7 +41,9 @@ In bash or zsh (macOS, Linux, Git Bash):
 
 In PowerShell (Windows):
 
-    $r = git rev-parse --show-toplevel 2>$null; if ($r -and [IO.Path]::GetFullPath($r) -eq [IO.Path]::GetFullPath($HOME)) { $r = $null }
+    $r = git rev-parse --show-toplevel 2>$null
+    $hp = git -C $HOME rev-parse --show-prefix 2>$null; $homeIsRoot = ($LASTEXITCODE -eq 0) -and -not $hp
+    if ($r -and $homeIsRoot -and (git -C $HOME rev-parse --show-toplevel 2>$null) -eq $r) { $r = $null }
     $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
     $d = if ($r) { Get-Item -LiteralPath (Join-Path $r '.paws') -ErrorAction SilentlyContinue }
     $f = if ($d -and -not $d.LinkType) { Get-Item -LiteralPath (Join-Path $d.FullName 'package-managers.yaml') -ErrorAction SilentlyContinue }
@@ -89,9 +91,9 @@ Work out what kind of install it is, then:
   rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python package the
   Python files. A repo can have both, and one doesn't decide for the other. Then:
   1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
-     and take it or its nearest parent, up to the repo root, that has a `package.json` (JavaScript) or a
-     `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, `requirements*.in`, `Pipfile`,
-     `environment.yml` or `environment.yaml` (Python). Outside a git repo, or when
+     and take it or its nearest parent, up to the repo root, that has a `package.json`, `deno.json`, `deno.jsonc`
+     or `deno.lock` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`,
+     `requirements*.in`, `Pipfile`, `environment.yml` or `environment.yaml` (Python). Outside a git repo, or when
      the repo root is your home folder, look only in that folder, never in its parents.
   2. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
      language (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
@@ -121,6 +123,7 @@ Work out what kind of install it is, then:
   | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
+  | `deno.json`, `deno.jsonc` or `deno.lock`, with or without a `package.json` | ask: it's a Deno project |
   | `package.json` with none of the above | the preferred `javascript` manager (its install creates the first lockfile; commit it) |
   | `requirements*.txt`, `requirements*.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 
@@ -133,7 +136,7 @@ Work out what kind of install it is, then:
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If
   the manager the project's files picked isn't installed, ask; don't fall back to another manager from the list.
 - **A new project, with none of the files above for that language.** Use the preferred `javascript` or `python`
-  manager. If the folder has a `deno.json` or `deno.lock`, it's a Deno project: ask instead.
+  manager.
 - **A system package or a CLI for the user** (ripgrep, gh, jq, postgres, a font, a desktop app). Use `tools`:
   `system` means the preferred manager for this platform. Install with a language manager (`npm i -g`, `pipx`,
   `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package and
@@ -204,7 +207,7 @@ Each command you run starts a fresh shell, so find the repo root again first:
     [ -n "$r" ] && [ "$(cd "$r" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && r=
     echo "${r:-no repo root}"
 
-(In PowerShell, the first line of the section 1 reader.) The repo file is `<root>/.paws/package-managers.yaml`. With
+(In PowerShell, the first three lines of the section 1 reader.) The repo file is `<root>/.paws/package-managers.yaml`. With
 no root (outside a git repo, or the repo is your home folder), there is no repo file to write: tell the user.
 Before writing it, check that neither `.paws` nor the file is a symlink (`[ -L <path> ]`, or `LinkType` in
 PowerShell). If one is, don't write: it could point outside the repo. Tell the user instead. Change only the keys

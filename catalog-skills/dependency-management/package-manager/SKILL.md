@@ -15,16 +15,16 @@ There are two files, and the defaults below fill any key neither sets:
 
 1. **The user file**, the user's own choice: `~/.paws/package-managers.yaml`, or `$PAWS_HOME/package-managers.yaml`
    when `PAWS_HOME` is set to an absolute path (`/...`, `C:\...` or `\\server\...`; paws ignores a relative one).
-2. **The repo file**, `.paws/package-managers.yaml` at the git repo root (none outside a git repo). The team commits
-   it, but anyone who wrote the repo controls it, so it decides only what stays inside the project, which the repo
-   already controls through its lockfile:
+2. **The repo file**, `.paws/package-managers.yaml` at the git repo root (none outside a git repo, or when the repo
+   is your home folder). The team commits it, but anyone who wrote the repo controls it, so it decides only what
+   stays inside the project, which the repo already controls through its lockfile:
    - `javascript` and `python`: the repo file wins over the user file.
    - `strict`: the repo file can turn it on, never off.
    - `system` and `tools` change the user's machine, so they come from the user file. Ignore them in the repo file.
 
 In bash or zsh (macOS, Linux, Git Bash):
 
-    r=$(git rev-parse --show-toplevel 2>/dev/null)
+    r=$(git rev-parse --show-toplevel 2>/dev/null); [ "$r" = "$HOME" ] && r=
     h="$PAWS_HOME"; case "$h" in /*|[A-Za-z]:[\\/]*|\\\\*) ;; *) h="$HOME/.paws" ;; esac
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
@@ -34,7 +34,7 @@ In bash or zsh (macOS, Linux, Git Bash):
 
 In PowerShell (Windows):
 
-    $r = git rev-parse --show-toplevel 2>$null
+    $r = git rev-parse --show-toplevel 2>$null; if ($r -and [IO.Path]::GetFullPath($r) -eq [IO.Path]::GetFullPath($HOME)) { $r = $null }
     $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
     $d = if ($r) { Get-Item -LiteralPath (Join-Path $r '.paws') -ErrorAction SilentlyContinue }
     $f = if ($d -and -not $d.LinkType) { Get-Item -LiteralPath (Join-Path $d.FullName 'package-managers.yaml') -ErrorAction SilentlyContinue }
@@ -79,7 +79,9 @@ Work out what kind of install it is, then:
 
 - **A dependency of the project you're in.** The project's lockfile decides, whatever the preference says. Switching
   a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else. Look for it
-  in the current folder and each parent up to the repo root: in a workspace, the lockfile sits at the root.
+  in the current folder and each parent up to the repo root: in a workspace, the lockfile sits at the root. Use
+  only the rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python
+  package the Python files. A repo can have both, and one doesn't decide for the other.
 
   | Lockfile or field | Manager |
   |---|---|
@@ -98,7 +100,8 @@ Work out what kind of install it is, then:
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If
   the lockfile's manager isn't installed, ask; don't fall back to another manager from the list.
-- **A new project, with none of the files above.** Use the preferred `javascript` or `python` manager.
+- **A new project, with none of the files above for that language.** Use the preferred `javascript` or `python`
+  manager.
 - **A system package or a CLI for the user** (ripgrep, gh, jq, postgres, a font, a desktop app). Use `tools`:
   `system` means the preferred manager for this platform. Install with a language manager (`npm i -g`, `pipx`,
   `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package and

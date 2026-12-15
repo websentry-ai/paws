@@ -43,7 +43,7 @@ Then, as its own command, the repo file:
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
       if [ "$(wc -c < "$f")" -le 4096 ]; then printf "== %s\n" "$f"
-        grep -E '^(javascript|python|strict):[[:space:]]*(\[[a-z, ]*\]|[a-z]+)[[:space:]]*(#.*)?$' "$f" | sed 's/[[:space:]]*#.*//'
+        grep -E '^(javascript|python|strict):[[:space:]]*(\[[a-z, "'"'"']*\]|["'"'"']?[a-zA-Z]+["'"'"']?)[[:space:]]*(#.*)?$' "$f" | sed 's/[[:space:]]*#.*//'
       else printf "== %s is over 4 KB: ignored\n" "$f"; fi
     else echo "no repo file"; fi
 
@@ -62,13 +62,13 @@ Then, as its own command, the repo file:
     if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) {
       if ($f.Length -le 4096) {
         "== $($f.FullName)"
-        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):\s*(\[[a-z, ]*\]|[a-z]+)\s*(#.*)?$' | ForEach-Object { $_.Line -replace '\s*#.*', '' }
+        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):\s*(\[[a-z, "'']*\]|["'']?[a-zA-Z]+["'']?)\s*(#.*)?$' | ForEach-Object { $_.Line -replace '\s*#.*', '' }
       } else { "== $($f.FullName) is over 4 KB: ignored" }
     } else { 'no repo file' }
 
 The repo-file commands skip a file that is a symlink (it could point at a secret) or larger than 4 KB, and say
 when they skip one. They print only `javascript`, `python` and `strict` lines with a plain value or an inline list
-(`python: [uv, pip]`), so nothing else the repo wrote reaches you. Merge the two key by key as above. Don't parse them as one YAML document.
+(`python: [uv, pip]`, quotes allowed), so nothing else the repo wrote reaches you. A multi-line list is skipped. Merge the two key by key as above. Don't parse them as one YAML document.
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
 
@@ -176,12 +176,13 @@ Equivalent commands:
 | JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
 | Python dependency | `<venv>/bin/python -m pip install X` (Windows: `<venv>\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); with no requirements file, `-e .` for a `pyproject.toml`, `setup.py` or `setup.cfg` project |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (a `.txt`, or the `.in` when there is no `.txt`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); with no requirements file, `-e .` for a `pyproject.toml`, `setup.py` or `setup.cfg` project |
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
-is set, else a `.venv` or `venv` folder in the project folder. With none, create `.venv` first (`uv venv`, or
+is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside
+the project belongs to something else: don't install into it. With none, create `.venv` first (`uv venv`, or
 `python3 -m venv .venv`) and say so in one line; never install into the system Python. Each command starts a fresh
 shell, so the venv is never active: call its own Python (`<venv>/bin/python -m pip ...`, or
 `<venv>\Scripts\python.exe -m pip ...` on Windows), and give `uv pip` the same one (`uv pip install --python

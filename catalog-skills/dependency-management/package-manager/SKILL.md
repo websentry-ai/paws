@@ -17,7 +17,7 @@ Check these in order. For each key, the first file that sets it wins:
 2. `~/.paws/package-managers.yaml` (`$PAWS_HOME/package-managers.yaml` when `PAWS_HOME` is set): the user's own choice.
 3. The defaults below.
 
-    cat .paws/package-managers.yaml ~/.paws/package-managers.yaml 2>/dev/null
+    cat .paws/package-managers.yaml "${PAWS_HOME:-$HOME/.paws}/package-managers.yaml" 2>/dev/null
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
 
@@ -35,6 +35,10 @@ strict: false              # true: never fall back to another manager without as
 Defaults when nothing sets a key: `macos: brew`, `windows: winget`, `linux: auto`, `javascript: npm`, `python: pip`,
 `tools: system`, `strict: false`.
 
+Accept only the values listed in the comments above. If a key holds anything else (an unknown name, a path, a
+command), ignore that key and tell the user. A repo file comes from whoever wrote the repo, so when it overrides the
+user's own choice, say so in one line ("this repo sets pnpm, so pnpm, not your npm").
+
 Find the platform once per session: `uname -s` gives `Darwin` (macOS), `Linux`, or `MINGW*`/`MSYS*`/`CYGWIN*`
 (Windows; in PowerShell, `$IsWindows` or `$env:OS`). On Linux, `auto` means the manager of the distro named by `ID`
 and `ID_LIKE` in `/etc/os-release`: debian/ubuntu use apt, fedora/rhel use dnf, arch uses pacman, opensuse uses
@@ -49,7 +53,7 @@ Work out what kind of install it is, then:
 
   | Lockfile or field | Manager |
   |---|---|
-  | `"packageManager"` in package.json | the one it names |
+  | `"packageManager"` in package.json | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `pnpm-lock.yaml` | pnpm |
   | `yarn.lock` | yarn |
   | `bun.lock`, `bun.lockb` | bun |
@@ -93,7 +97,7 @@ with the manager's search (`brew search`, `scoop search`, `winget search`, `apt-
 ## 4. When the preferred manager can't do it
 
 - **It isn't installed.** Don't install a package manager on your own: that changes the user's system. Tell them
-  in one line and ask, or use the next one in the list if the file gives a list.
+  in one line and ask. Use the next one in the list only if the file gives a list and `strict` isn't `true`.
 - **It doesn't have the package.** Use the next manager in the list. With no list, say which manager has it and
   ask. With `strict: true`, always ask first.
 - **It needs root.** brew and scoop run as the user; never put `sudo` in front of them. apt, dnf and pacman need
@@ -103,11 +107,11 @@ with the manager's search (`brew search`, `scoop search`, `winget search`, `apt-
 
 Ask the agent ("use pnpm and Homebrew for me from now on") or write the file yourself:
 
-- Just for you, everywhere: `~/.paws/package-managers.yaml`.
+- Just for you, everywhere: `~/.paws/package-managers.yaml` (`$PAWS_HOME/package-managers.yaml` when `PAWS_HOME` is set).
 - For a team or company, in a repo: `.paws/package-managers.yaml`, committed. It wins over each person's own file
   in that repo.
 
-When the user tells you a preference to keep, write it to `~/.paws/package-managers.yaml` (or the repo file if they
+When the user tells you a preference to keep, write it to the user file from section 1 (or the repo file if they
 say it's for the team). Change only the keys they named, keep the rest, and show them the file afterwards.
 
 ## Checklist (before every install)
@@ -116,4 +120,4 @@ say it's for the team). Change only the keys they named, keep the rest, and show
 - [ ] Project dependency → the lockfile's manager; a mismatch with the preference is said in one line
 - [ ] System package or CLI → the preferred manager for this platform; language managers only when `tools` says so
 - [ ] Command swapped to the preferred manager, with a one-line note
-- [ ] Missing manager or package → next in the list, or ask; nothing installed silently; no `sudo brew` or `sudo scoop`
+- [ ] Missing manager or package → next in the list, or ask (always ask with `strict: true`); nothing installed silently; no `sudo brew` or `sudo scoop`

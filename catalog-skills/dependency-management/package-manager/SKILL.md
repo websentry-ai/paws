@@ -194,17 +194,20 @@ Equivalent commands:
 
 **Package sources.** Before any project install or add, read the files that install will use: requirements files
 and every file they pull in with `-r`, `-c`, `--requirement` or `--constraint`; `pyproject.toml`, `uv.toml` and
-`setup.cfg`; the `Pipfile`; the conda environment file; and for JavaScript, `package.json`, `.npmrc`, `.yarnrc.yml`
-and `bunfig.toml`. If any of them makes the repo choose where packages come from, show those lines to the user and
+`setup.cfg`; the `Pipfile`; the conda environment file; the project's lockfile; and for JavaScript, `package.json`,
+`.npmrc`, `.yarnrc`, `.yarnrc.yml` and `bunfig.toml`. If any of them makes the repo choose where packages come from, show those lines to the user and
 ask first. That means:
 - an index or source setting: `-i`, `--index-url`, `--extra-index-url`, `--index`, `--default-index`, `-f`,
   `--find-links`, `--trusted-host`, `--no-index`; `[tool.uv]` index keys, `[[tool.uv.index]]`, `[tool.uv.sources]`,
   `[[tool.poetry.source]]`, `[[tool.pdm.source]]`; a `Pipfile` `[[source]]` other than PyPI; conda `channels:`; a
-  `registry` in `.npmrc` or `bunfig.toml`, or `npmRegistryServer` in `.yarnrc.yml`;
+  `registry` in `.npmrc`, `.yarnrc` or `bunfig.toml`, or `npmRegistryServer` in `.yarnrc.yml`;
 - a dependency given as a URL, a git or other VCS reference (`git+...`, `github:...`, `{ git = ... }`), a local
   path or archive, or `name @ <url>`, in any of those files (`Pipfile` packages, `pip:` lists and `package.json`
   dependencies included);
-- an `-r` or `-c` that points at a URL.
+- an `-r` or `-c` that points at a URL;
+- in a lockfile, a download host other than the public registries (`registry.npmjs.org`, `registry.yarnpkg.com`,
+  `pypi.org`, `files.pythonhosted.org`, `conda.anaconda.org`, `repo.anaconda.com`), or a git or `file:` entry. List
+  the hosts with `grep -oE 'https?://[^/"'"'"' ]+' '<lockfile>' | sort -u`.
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside

@@ -24,7 +24,9 @@ There are two files, and the defaults below fill any key neither sets:
    - `system` and `tools` change the user's machine, so they come from the user file. Ignore them in the repo file.
 
 Read the two files with two separate commands, so the repo file can never pose as the user file in the same
-output: everything the second command prints comes from the repo.
+output: everything the second command prints comes from the repo. Each command starts a fresh shell in the session
+folder, so start the repo-file command with `cd '<project folder>' &&` (the folder of the project you're installing
+into) when that is somewhere else.
 
 In bash or zsh (macOS, Linux, Git Bash), first the user file:
 
@@ -176,9 +178,13 @@ Equivalent commands:
 | JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
 | Python dependency | `<venv>/bin/python -m pip install X` (Windows: `<venv>\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (a `.txt`, or the `.in` when there is no `.txt`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); with no requirements file, `-e .` for a `pyproject.toml`, `setup.py` or `setup.cfg` project |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` (with a `Pipfile.lock`; with only a `Pipfile`, `pipenv install`) · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (a `.txt`, or the `.in` when there is no `.txt`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); with no requirements file, `-e .` for a `pyproject.toml`, `setup.py` or `setup.cfg` project |
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
+
+Before any `-r '<file>'` install, read that file and every file it pulls in with `-r` or `-c`. If one has an
+`--index-url`, `--extra-index-url`, `--find-links` or `--trusted-host` line, show it to the user and ask first: the
+repo would choose where packages come from.
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside
@@ -235,7 +241,8 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.
-Each command you run starts a fresh shell, so find the repo root again first:
+Each command you run starts a fresh shell, so find the repo root again first, from the project folder (start with
+`cd '<project folder>' &&` when it is somewhere else):
 
     r=$(git rev-parse --show-toplevel 2>/dev/null)
     [ -n "$r" ] && [ "$(cd "$r" && pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && r=

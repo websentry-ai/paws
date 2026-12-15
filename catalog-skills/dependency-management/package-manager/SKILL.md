@@ -83,7 +83,7 @@ Work out what kind of install it is, then:
   only the rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python
   package the Python files. A repo can have both, and one doesn't decide for the other.
 
-  | Lockfile or field | Manager |
+  | File or field | Manager |
   |---|---|
   | `"packageManager"` in package.json | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `pnpm-lock.yaml` | pnpm |
@@ -95,7 +95,10 @@ Work out what kind of install it is, then:
   | `pdm.lock` | pdm |
   | `Pipfile.lock`, `Pipfile` | pipenv |
   | `environment.yml` | conda |
-  | `requirements.txt` or `requirements.in`, and none of the above | pip, or `uv pip install` when the preference is uv (never `uv add`: it would create `uv.lock`) |
+  | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
+  | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
+  | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
+  | `requirements.txt`, `requirements.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If
@@ -130,7 +133,8 @@ Equivalent commands:
 
 `uv add`, `poetry add`, `pdm add` and `pipenv install X` record the dependency in the project. `pip install`,
 `uv pip install` and `conda install` don't: for a project dependency, also add it to the file the project lists them
-in (`requirements.txt` or `requirements.in`, `[project] dependencies` in `pyproject.toml`, or `environment.yml`), so
+in (`requirements.txt` or `requirements.in`, `[project] dependencies` in `pyproject.toml`, `install_requires` in
+`setup.py` or `setup.cfg`, or `environment.yml`), so
 a fresh checkout and CI get it too. If `requirements.txt` is compiled from `requirements.in` (its header names
 `pip-compile` or `uv pip compile`), add the package to `requirements.in`, re-run the command from that header, and
 install from the new `requirements.txt`.

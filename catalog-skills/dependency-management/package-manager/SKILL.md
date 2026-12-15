@@ -174,7 +174,7 @@ Equivalent commands:
 | JS project install, lockfile present | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
 | JS project install, no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
-| Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install X` |
+| Python dependency | `pip install X` (in the venv) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -n <env> X` (`<env>` is the `name:` in the project's environment file; if it has none, ask) |
 | Python project install, lockfile present | `uv sync --locked` · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 

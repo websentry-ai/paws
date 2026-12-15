@@ -45,7 +45,10 @@ Then, as its own command, the repo file:
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
       if [ "$(wc -c < "$f")" -le 4096 ]; then printf "== %s\n" "$f"
-        grep -E '^(javascript|python|strict):[[:space:]]*(\[[a-z,[:space:]"'"'"']*\]|["'"'"']?[a-zA-Z]+["'"'"']?)[[:space:]]*(#.*)?$' "$f" | sed 's/[[:space:]]*#.*//'
+        p='^(javascript|python|strict):[[:space:]]*(\[[a-z,[:space:]"'"'"']*\]|["'"'"']?[a-zA-Z]+["'"'"']?)[[:space:]]*(#.*)?$'
+        grep -E "$p" "$f" | sed 's/[[:space:]]*#.*//'
+        n=$(grep -E '^(javascript|python|strict):' "$f" | grep -cvE "$p")
+        [ "$n" -gt 0 ] && printf "== %s more javascript/python/strict line(s) ignored: value not allowed\n" "$n"
       else printf "== %s is over 4 KB: ignored\n" "$f"; fi
     else echo "no repo file"; fi
 
@@ -64,7 +67,10 @@ Then, as its own command, the repo file:
     if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) {
       if ($f.Length -le 4096) {
         "== $($f.FullName)"
-        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):\s*(\[[a-z,\s"'']*\]|["'']?[a-zA-Z]+["'']?)\s*(#.*)?$' | ForEach-Object { $_.Line -replace '\s*#.*', '' }
+        $p = '^(javascript|python|strict):\s*(\[[a-z,\s"'']*\]|["'']?[a-zA-Z]+["'']?)\s*(#.*)?$'
+        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern $p | ForEach-Object { $_.Line -replace '\s*#.*', '' }
+        $n = @(Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):' | Where-Object { $_.Line -cnotmatch $p }).Count
+        if ($n -gt 0) { "== $n more javascript/python/strict line(s) ignored: value not allowed" }
       } else { "== $($f.FullName) is over 4 KB: ignored" }
     } else { 'no repo file' }
 
@@ -72,7 +78,8 @@ The repo-file commands skip a file that is a symlink (it could point at a secret
 when they skip one. They print only `javascript`, `python` and `strict` lines with a plain value or an inline list
 (`python: [uv, pip]`, quotes allowed), so nothing else the repo wrote reaches you. The repo file is read as plain
 lines, not as YAML: every line that starts with one of those keys counts, wherever it sits, and multi-line values
-are not supported. That is the file's format; don't reinterpret it as YAML. Merge the two key by key as above. Don't parse them as one YAML document.
+are not supported. That is the file's format; don't reinterpret it as YAML. If the reader says lines were ignored,
+tell the user their repo file has a value that isn't allowed, and use the user file or defaults for that key. Merge the two key by key as above. Don't parse them as one YAML document.
 
 The file looks like this. Every key is optional, and a list means "this one first, then the next":
 

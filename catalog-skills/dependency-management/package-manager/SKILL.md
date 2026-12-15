@@ -45,7 +45,7 @@ Then, as its own command, the repo file:
     f="$r/.paws/package-managers.yaml"
     if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
       if [ "$(wc -c < "$f")" -le 4096 ]; then printf "== %s\n" "$f"
-        grep -E '^(javascript|python|strict):[[:space:]]*(\[[a-z, "'"'"']*\]|["'"'"']?[a-zA-Z]+["'"'"']?)[[:space:]]*(#.*)?$' "$f" | sed 's/[[:space:]]*#.*//'
+        grep -E '^(javascript|python|strict):[[:space:]]*(\[[a-z,[:space:]"'"'"']*\]|["'"'"']?[a-zA-Z]+["'"'"']?)[[:space:]]*(#.*)?$' "$f" | sed 's/[[:space:]]*#.*//'
       else printf "== %s is over 4 KB: ignored\n" "$f"; fi
     else echo "no repo file"; fi
 
@@ -64,7 +64,7 @@ Then, as its own command, the repo file:
     if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) {
       if ($f.Length -le 4096) {
         "== $($f.FullName)"
-        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):\s*(\[[a-z, "'']*\]|["'']?[a-zA-Z]+["'']?)\s*(#.*)?$' | ForEach-Object { $_.Line -replace '\s*#.*', '' }
+        Select-String -LiteralPath $f.FullName -CaseSensitive -Pattern '^(javascript|python|strict):\s*(\[[a-z,\s"'']*\]|["'']?[a-zA-Z]+["'']?)\s*(#.*)?$' | ForEach-Object { $_.Line -replace '\s*#.*', '' }
       } else { "== $($f.FullName) is over 4 KB: ignored" }
     } else { 'no repo file' }
 
@@ -189,7 +189,7 @@ file it pulls in with `-r`, `-c`, `--requirement` or `--constraint`. If any of t
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside
-the project belongs to something else: don't install into it. With none, create `.venv` first (`uv venv`, or
+the project belongs to something else: don't install into it. With none, create `.venv` first (`uv venv --seed`, so it has pip, or
 `python3 -m venv .venv`) and say so in one line; never install into the system Python. Each command starts a fresh
 shell, so the venv is never active: call its own Python (`<venv>/bin/python -m pip ...`, or
 `<venv>\Scripts\python.exe -m pip ...` on Windows), and give `uv pip` the same one (`uv pip install --python

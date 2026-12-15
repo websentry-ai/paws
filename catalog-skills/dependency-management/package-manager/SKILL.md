@@ -121,7 +121,7 @@ Work out what kind of install it is, then:
      language, or, for JavaScript only, a `package.json` or a Deno file (`deno.json`, `deno.jsonc`, `deno.lock`). Outside a
      git repo, or when the repo root is your home folder, look only in that folder, never in its parents.
   2. For a JavaScript install, if that folder has a Deno file, it's a Deno project, whatever else is there: ask.
-  3. If that folder has a lockfile (the rows down to the conda row), it decides. If it matches two of
+  3. If that folder has a lockfile (the rows down to `conda-lock.yml`), it decides. If it matches two of
      those rows for different managers (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
   4. If not, look further up to the repo root for a workspace that lists this project as a member
      (`pnpm-workspace.yaml`, `"workspaces"` in a `package.json`, or `[tool.uv.workspace]` in a `pyproject.toml`).
@@ -129,7 +129,7 @@ Work out what kind of install it is, then:
      `package.json`, or pnpm for `pnpm-workspace.yaml`). A parent that isn't such a workspace is a different
      project: ignore its files. But if a parent has a lockfile for this language and no workspace lists this
      folder (say a `package.json` that only sets `"type"`), ask which project the dependency belongs to.
-  5. Otherwise use the project-file rows below the conda row, for the project folder. If two of them match
+  5. Otherwise use the project-file rows below `conda-lock.yml`, for the project folder. If two of them match
      (say `[tool.poetry]` and `[tool.uv]` in one `pyproject.toml`), ask.
 
   | File or field | Manager |
@@ -141,11 +141,13 @@ Work out what kind of install it is, then:
   | `uv.lock` | uv |
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |
-  | `Pipfile.lock`, `Pipfile` | pipenv |
-  | `conda-lock.yml`, `environment.yml`, `environment.yaml` | conda (`conda-lock install` for an exact install when `conda-lock.yml` exists) |
+  | `Pipfile.lock` | pipenv |
+  | `conda-lock.yml` | conda |
   | `pnpm-workspace.yaml`, no JavaScript lockfile yet | pnpm |
   | `"workspaces"` in package.json, no JavaScript lockfile or `packageManager` yet | ask (npm, yarn and bun read it; pnpm doesn't) |
   | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
+  | `Pipfile`, no Python lockfile yet | pipenv |
+  | `environment.yml`, `environment.yaml`, no Python lockfile yet | conda |
   | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
@@ -188,7 +190,7 @@ Equivalent commands:
 | JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
 | Python dependency | `<venv>/bin/python -m pip install X` (Windows: `<venv>\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` (with a `Pipfile.lock`; with only a `Pipfile`, `pipenv install`) · conda: `conda-lock install` with a `conda-lock.yml`; an `environment.yml` alone isn't a lock, so say the versions may differ, then `conda env update -f` it · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements `.txt` (with only a `.in`, nothing is locked: compile it first as described below, or say the versions may differ and install the `.in`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); when the folder also has a `pyproject.toml`, `setup.py` or `setup.cfg`, add `-e .` to the same command (unless the requirements file already lists `-e .`; if it has `--hash=` lines, pip refuses that, so install the project in a second command instead: `-e . --no-deps`); with no requirements file, just `-e .` |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` (with a `Pipfile.lock`; with only a `Pipfile`, `pipenv install`) · conda: `conda-lock install -n '<env>' conda-lock.yml` with a `conda-lock.yml` (`<env>` as in the Python dependency row); an `environment.yml` alone isn't a lock, so say the versions may differ, then `conda env update -f` it · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements `.txt` (with only a `.in`, nothing is locked: compile it first as described below, or say the versions may differ and install the `.in`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); when the folder also has a `pyproject.toml`, `setup.py` or `setup.cfg`, add `-e .` to the same command (unless the requirements file already lists `-e .`; if it has `--hash=` lines, pip refuses that, so install the project in a second command instead: `-e . --no-deps`); with no requirements file, just `-e .` |
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 

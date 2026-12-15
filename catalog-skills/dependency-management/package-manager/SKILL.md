@@ -206,6 +206,8 @@ shell, so the venv is never active: call its own Python (`<venv>/bin/python -m p
 `uv pip install` and `conda install` don't: for a project dependency, also add it to the file the project lists them
 in (a `requirements*.txt` or `requirements*.in`, `[project] dependencies` in `pyproject.toml`, `install_requires`
 in `setup.py` or `setup.cfg`, or `environment.yml` or `environment.yaml`), so a fresh checkout and CI get it too.
+If the project also has a `conda-lock.yml`, regenerate it after editing the environment file
+(`conda-lock -f '<environment file>'`) so the lock includes the new package.
 If a `requirements*.txt` is compiled from a `.in` file (its header names `pip-compile` or `uv pip compile`), take
 the input and output file names from that header (they need not share a name: `requirements.in` can compile to
 `requirements-dev.txt`). Use them only if each is a plain relative path inside the repo (letters, digits, `.`, `_`,

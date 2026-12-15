@@ -178,18 +178,25 @@ Equivalent commands:
 | JS project install after `package.json` changed, or no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each updates or creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
 | Python dependency | `<venv>/bin/python -m pip install X` (Windows: `<venv>\Scripts\python.exe -m pip install X`) · `uv add X` (project) or `uv pip install X` (venv) · `poetry add X` · `pdm add X` · `pipenv install X` · `conda install -y -n '<env>' X` (`<env>` is the `name:` in the project's environment file, if it is only letters, digits, `.`, `_` and `-`; otherwise, or if it has none, ask) |
-| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` (with a `Pipfile.lock`; with only a `Pipfile`, `pipenv install`) · `conda env update -f environment.yml` (or `environment.yaml`, whichever exists) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (a `.txt`, or the `.in` when there is no `.txt`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); when the folder also has a `pyproject.toml`, `setup.py` or `setup.cfg`, add `-e .` to the same command (unless the requirements file already lists `-e .`); with no requirements file, just `-e .` |
+| Python project install, exactly as locked (fresh clone, CI) | `uv sync --locked` (`uv.lock` projects) · `poetry install` · `pdm install --frozen-lockfile` · `pipenv sync` (with a `Pipfile.lock`; with only a `Pipfile`, `pipenv install`) · conda: `conda-lock install` with a `conda-lock.yml`; an `environment.yml` alone isn't a lock, so say the versions may differ, then `conda env update -f` it · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: `<venv>/bin/python -m pip install -r '<file>'` or `uv pip install -r '<file>'`, where `<file>` is the project's requirements file (a `.txt`, or the `.in` when there is no `.txt`; with several, such as `requirements.txt` and `requirements-dev.txt`, ask which); when the folder also has a `pyproject.toml`, `setup.py` or `setup.cfg`, add `-e .` to the same command (unless the requirements file already lists `-e .`); with no requirements file, just `-e .` |
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
 **Package sources.** Before any `-r '<file>'` install, and before compiling a `.in` file, read that file and every
 file it pulls in with `-r`, `-c`, `--requirement` or `--constraint`. If any of them has a package-source option
 (`-i`, `--index-url`, `--extra-index-url`, `--index`, `--default-index`, `-f`, `--find-links`, `--trusted-host` or
-`--no-index`), show those lines to the user and ask first: the repo would choose where packages come from.
+`--no-index`), a requirement that is a URL, a VCS reference (`git+...`), a path to a wheel or archive, or
+`name @ <url>`, or an `-r`/`-c` that points at a URL, show those lines to the user and ask first: the repo would
+choose where packages come from. Before `uv sync`, `poetry install`, `pdm install` or an `-e .` install, also look
+in `pyproject.toml`, `uv.toml` and `setup.cfg` for index or source settings (`[tool.uv]` index keys,
+`[[tool.uv.index]]`, `[tool.uv.sources]`, `[[tool.poetry.source]]`, `[[tool.pdm.source]]`) and `@ <url>`
+dependencies, and ask the same way.
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside
-the project belongs to something else: don't install into it. With none, create `.venv` first (`uv venv --seed`, so it has pip, or
+the project belongs to something else: don't install into it. Use a venv folder only if it is not a symlink, is
+not tracked by git (`git ls-files -- '<venv>'` prints nothing) and has a `pyvenv.cfg`: a repo could commit a fake
+one whose `python` runs its own code. If it fails a check, tell the user and don't run it. With none, create `.venv` first (`uv venv --seed`, so it has pip, or
 `python3 -m venv .venv`) and say so in one line; never install into the system Python. Each command starts a fresh
 shell, so the venv is never active: call its own Python (`<venv>/bin/python -m pip ...`, or
 `<venv>\Scripts\python.exe -m pip ...` on Windows), and give `uv pip` the same one (`uv pip install --python

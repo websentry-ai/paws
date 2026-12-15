@@ -91,19 +91,19 @@ Work out what kind of install it is, then:
   rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python package the
   Python files. A repo can have both, and one doesn't decide for the other. Then:
   1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
-     and take it or its nearest parent, up to the repo root, that has a `package.json`, `deno.json`, `deno.jsonc`
-     or `deno.lock` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`,
-     `requirements*.in`, `Pipfile`, `environment.yml` or `environment.yaml` (Python). Outside a git repo, or when
-     the repo root is your home folder, look only in that folder, never in its parents.
-  2. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
+     and take it or its nearest parent, up to the repo root, that has any file from the table below for that
+     language, a `package.json`, or (JavaScript) a Deno file (`deno.json`, `deno.jsonc`, `deno.lock`). Outside a git repo, or
+     when the repo root is your home folder, look only in that folder, never in its parents.
+  2. For a JavaScript install, if that folder has a Deno file, it's a Deno project, whatever else is there: ask.
+  3. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
      language (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
-  3. If not, look further up to the repo root for a workspace that lists this project as a member
+  4. If not, look further up to the repo root for a workspace that lists this project as a member
      (`pnpm-workspace.yaml`, `"workspaces"` in a `package.json`, or `[tool.uv.workspace]` in a `pyproject.toml`).
      That workspace's lockfile decides; if it has none yet, its project-file rows do (`packageManager` in its
      `package.json`, or pnpm for `pnpm-workspace.yaml`). A parent that isn't such a workspace is a different
      project: ignore its files. But if a parent has a lockfile for this language and no workspace lists this
      folder (say a `package.json` that only sets `"type"`), ask which project the dependency belongs to.
-  4. Otherwise use the project-file rows below `environment.yml`, for the project folder. If two of them match
+  5. Otherwise use the project-file rows below `environment.yml`, for the project folder. If two of them match
      (say `[tool.poetry]` and `[tool.uv]` in one `pyproject.toml`), ask.
 
   | File or field | Manager |
@@ -123,7 +123,6 @@ Work out what kind of install it is, then:
   | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
-  | `deno.json`, `deno.jsonc` or `deno.lock`, with or without a `package.json` | ask: it's a Deno project |
   | `package.json` with none of the above | the preferred `javascript` manager (its install creates the first lockfile; commit it) |
   | `requirements*.txt`, `requirements*.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 

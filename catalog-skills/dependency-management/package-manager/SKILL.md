@@ -79,10 +79,12 @@ zypper, alpine uses apk.
 Work out what kind of install it is, then:
 
 - **A dependency of the project you're in.** The project's lockfile decides, whatever the preference says. Switching
-  a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else. Look for it
-  in the current folder and each parent up to the repo root: in a workspace, the lockfile sits at the root. Use
-  only the rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python
-  package the Python files. A repo can have both, and one doesn't decide for the other.
+  a project's manager, or adding a second lockfile beside the first, breaks installs for everyone else. Use only the
+  rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python package the
+  Python files. A repo can have both, and one doesn't decide for the other. Then:
+  1. Look for a lockfile (the rows down to `environment.yml`) in the current folder, then each parent up to the repo
+     root. The nearest one decides; in a workspace it sits at the root.
+  2. Only if there is none, use the project-file rows below it, in the nearest folder that has one of those files.
 
   | File or field | Manager |
   |---|---|
@@ -90,21 +92,21 @@ Work out what kind of install it is, then:
   | `yarn.lock` | yarn |
   | `bun.lock`, `bun.lockb` | bun |
   | `package-lock.json`, `npm-shrinkwrap.json` | npm |
-  | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `uv.lock` | uv |
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |
   | `Pipfile.lock`, `Pipfile` | pipenv |
   | `environment.yml` | conda |
+  | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
   | `requirements.txt`, `requirements.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 
-  Go down the rows and use the first that matches: a lockfile always beats a project file, so a `pyproject.toml`
-  next to `uv.lock` is a uv project. In a project with a lockfile, add a dependency with that manager's own command
-  (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the JavaScript manager's add), so the lockfile is
-  updated too; `pip install` and `uv pip install` would leave it out of date.
+  So a `pyproject.toml` with a `uv.lock` beside it or above it is a uv project. In a project with a lockfile, add a
+  dependency with that manager's own command (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the
+  JavaScript manager's add), so the lockfile is updated too; `pip install` and `uv pip install` would leave it out
+  of date.
 
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If

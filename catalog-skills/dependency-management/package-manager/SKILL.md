@@ -56,7 +56,7 @@ system:
   linux: auto              # auto (the distro's own) | apt | dnf | pacman | zypper | apk | nix | flatpak | snap
 javascript: pnpm           # npm | pnpm | yarn | bun
 python: uv                 # uv | pip | poetry | pdm | conda
-tools: system              # how CLIs get installed (ripgrep, gh, jq): system | the javascript/python manager | cargo | go
+tools: system              # how CLIs get installed (ripgrep, gh, jq): system | npm | pnpm | yarn | bun | pipx | uv | cargo | go
 strict: false              # true: never fall back to another manager without asking
 ```
 
@@ -99,6 +99,11 @@ Work out what kind of install it is, then:
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
   | `requirements.txt`, `requirements.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
+
+  Go down the rows and use the first that matches: a lockfile always beats a project file, so a `pyproject.toml`
+  next to `uv.lock` is a uv project. In a project with a lockfile, add a dependency with that manager's own command
+  (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the JavaScript manager's add), so the lockfile is
+  updated too; `pip install` and `uv pip install` would leave it out of date.
 
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If

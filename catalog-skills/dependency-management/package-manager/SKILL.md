@@ -191,17 +191,19 @@ Equivalent commands:
 | Python project install after the manifest changed | `uv sync` (`uv.lock` projects) · `poetry lock --no-update` (Poetry 1.x) or `poetry lock` (2.x), then `poetry install` · `pdm install` · `pipenv install` · `conda env update -f environment.yml` (or `environment.yaml`) · requirements, `setup.py`, `setup.cfg` or plain `pyproject.toml` projects: the same pip or `uv pip` commands as above (never `uv sync` there: it would create `uv.lock`) |
 | Python CLI | `pipx install X` · `uv tool install X` |
 
-**Package sources.** Before any `-r '<file>'` install, and before compiling a `.in` file, read that file and every
-file it pulls in with `-r`, `-c`, `--requirement` or `--constraint`. If any of them has a package-source option
-(`-i`, `--index-url`, `--extra-index-url`, `--index`, `--default-index`, `-f`, `--find-links`, `--trusted-host` or
-`--no-index`), a requirement that is a URL, a VCS reference (`git+...`), a path to a wheel or archive, or
-`name @ <url>`, or an `-r`/`-c` that points at a URL, show those lines to the user and ask first: the repo would
-choose where packages come from. Before any uv, poetry or pdm command that installs or adds (`uv sync`, `uv add`,
-`poetry install`, `poetry add`, `pdm install`, `pdm add`) and before an `-e .` install, also look
-in `pyproject.toml`, `uv.toml` and `setup.cfg` for index or source settings (`[tool.uv]` index keys,
-`[[tool.uv.index]]`, `[tool.uv.sources]`, `[[tool.poetry.source]]`, `[[tool.pdm.source]]`) and `@ <url>`
-dependencies, and ask the same way. Before a pipenv install, check the `Pipfile`'s `[[source]]` entries other than
-PyPI; before a conda install, check the environment file's `channels:` and any URL under its `pip:` list.
+**Package sources.** Before any project install or add, read the files that install will use: requirements files
+and every file they pull in with `-r`, `-c`, `--requirement` or `--constraint`; `pyproject.toml`, `uv.toml` and
+`setup.cfg`; the `Pipfile`; the conda environment file; and for JavaScript, `package.json`, `.npmrc`, `.yarnrc.yml`
+and `bunfig.toml`. If any of them makes the repo choose where packages come from, show those lines to the user and
+ask first. That means:
+- an index or source setting: `-i`, `--index-url`, `--extra-index-url`, `--index`, `--default-index`, `-f`,
+  `--find-links`, `--trusted-host`, `--no-index`; `[tool.uv]` index keys, `[[tool.uv.index]]`, `[tool.uv.sources]`,
+  `[[tool.poetry.source]]`, `[[tool.pdm.source]]`; a `Pipfile` `[[source]]` other than PyPI; conda `channels:`; a
+  `registry` in `.npmrc` or `bunfig.toml`, or `npmRegistryServer` in `.yarnrc.yml`;
+- a dependency given as a URL, a git or other VCS reference (`git+...`, `github:...`, `{ git = ... }`), a local
+  path or archive, or `name @ <url>`, in any of those files (`Pipfile` packages, `pip:` lists and `package.json`
+  dependencies included);
+- an `-r` or `-c` that points at a URL.
 
 `pip install` and `uv pip install` need a virtual environment. `<venv>` is the project's: `$VIRTUAL_ENV` when it
 is set and inside the project folder, else a `.venv` or `venv` folder in the project folder. An active venv outside

@@ -49,7 +49,7 @@ Then, as its own command, the repo file:
 
 In PowerShell (Windows), first the user file:
 
-    $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
+    $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\|//)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
     $u = Join-Path $h 'package-managers.yaml'; if (Test-Path -LiteralPath $u -PathType Leaf) { "== $u"; Get-Content -LiteralPath $u } else { 'no user file' }
 
 Then, as its own command, the repo file:
@@ -185,7 +185,9 @@ in `setup.py` or `setup.cfg`, or `environment.yml` or `environment.yaml`), so a 
 If a `requirements*.txt` is compiled from a `.in` file (its header names `pip-compile` or `uv pip compile`), take
 the input and output file names from that header (they need not share a name: `requirements.in` can compile to
 `requirements-dev.txt`). Use them only if each is a plain relative path inside the repo (letters, digits, `.`, `_`,
-`-`, `/`, no `..`), ending in `.in` and `.txt`. Add the package to that input file, run
+`-`, `/`, no `..`), ending in `.in` and `.txt`, and neither the file nor any folder on its path is a symlink (check
+each part with `[ -L <part> ]`, or `LinkType` in PowerShell). Otherwise show the header to the user and ask. Add the
+package to that input file, run
 `pip-compile '<input>' -o '<output>'` or `uv pip compile '<input>' -o '<output>'` (whichever the header names), and
 install from the new output file. Keep the header's options that only shape the
 output: `--generate-hashes`, `--allow-unsafe`, `--strip-extras`, `--all-extras`, `--extra '<name>'` (letters,

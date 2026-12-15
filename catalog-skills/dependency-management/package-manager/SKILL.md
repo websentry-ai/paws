@@ -16,10 +16,8 @@ There are two files, and the defaults below fill any key neither sets:
 1. **The user file**, the user's own choice: `~/.paws/package-managers.yaml`, or `$PAWS_HOME/package-managers.yaml`
    when `PAWS_HOME` is set to an absolute path (`/...`, `C:\...` or `\\server\...`; paws ignores a relative one).
 2. **The repo file**, `.paws/package-managers.yaml` at the git repo root (none outside a git repo). The team commits
-   it, but anyone who wrote the repo controls it. Like a repo's own paws rules, it counts only once the user trusts
-   the repo (`unbound-paws trust`, which lists it in `trusted.json`). If the repo isn't trusted, say in one line
-   that its file is off until they run `unbound-paws trust`, and don't run that yourself. When it counts, it decides
-   only what stays inside the project:
+   it, but anyone who wrote the repo controls it, so it decides only what stays inside the project, which the repo
+   already controls through its lockfile:
    - `javascript` and `python`: the repo file wins over the user file.
    - `strict`: the repo file can turn it on, never off.
    - `system` and `tools` change the user's machine, so they come from the user file. Ignore them in the repo file.
@@ -29,10 +27,7 @@ In bash or zsh (macOS, Linux, Git Bash):
     r=$(git rev-parse --show-toplevel 2>/dev/null)
     h="$PAWS_HOME"; case "$h" in /*|[A-Za-z]:[\\/]*|\\\\*) ;; *) h="$HOME/.paws" ;; esac
     f="$r/.paws/package-managers.yaml"
-    if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then
-      if grep -qF "\"$(cd "$r" && pwd -P)\"" "$h/trusted.json" 2>/dev/null; then printf "== %s\n" "$f"; head -c 4096 "$f"; echo
-      else printf "== %s is off: this repo isn't trusted\n" "$f"; fi
-    fi
+    if [ -n "$r" ] && [ ! -L "$r/.paws" ] && [ ! -L "$f" ] && [ -f "$f" ]; then printf "== %s\n" "$f"; head -c 4096 "$f"; echo; fi
     f="$h/package-managers.yaml"; if [ -f "$f" ]; then printf "== %s\n" "$f"; cat "$f"; fi
 
 In PowerShell (Windows):
@@ -41,11 +36,7 @@ In PowerShell (Windows):
     $h = if ($env:PAWS_HOME -match '^([A-Za-z]:[\\/]|\\\\)') { $env:PAWS_HOME } else { Join-Path $HOME '.paws' }
     $d = if ($r) { Get-Item -LiteralPath (Join-Path $r '.paws') -ErrorAction SilentlyContinue }
     $f = if ($d -and -not $d.LinkType) { Get-Item -LiteralPath (Join-Path $d.FullName 'package-managers.yaml') -ErrorAction SilentlyContinue }
-    if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) {
-      $t = try { (Get-Content -Raw -LiteralPath (Join-Path $h 'trusted.json') | ConvertFrom-Json).repos } catch { @() }
-      if ($t -contains [IO.Path]::GetFullPath($r)) { "== $($f.FullName)"; Get-Content -LiteralPath $f.FullName -TotalCount 100 }
-      else { "== $($f.FullName) is off: this repo isn't trusted" }
-    }
+    if ($f -and -not $f.PSIsContainer -and -not $f.LinkType) { "== $($f.FullName)"; Get-Content -LiteralPath $f.FullName -TotalCount 100 }
     $u = Join-Path $h 'package-managers.yaml'; if (Test-Path -LiteralPath $u -PathType Leaf) { "== $u"; Get-Content -LiteralPath $u }
 
 Both skip a repo file that is a symlink (it could point at a secret), and print only its start. Read the two files
@@ -157,7 +148,7 @@ Ask the agent ("use pnpm and Homebrew for me from now on") or write the file you
 
 - Just for you, everywhere: the user file, `~/.paws/package-managers.yaml` (or under an absolute `$PAWS_HOME`).
 - For a team, in a repo: `.paws/package-managers.yaml`, committed. In that repo it sets `javascript` and `python` for
-  everyone who trusts the repo (`unbound-paws trust`), and can turn `strict` on.
+  everyone, and can turn `strict` on.
 
 When the user tells you a preference to keep, write it to the user file from section 1. If they say it's for the
 team, write `javascript`, `python` or `strict` to the repo file instead; the other keys always go in the user file.

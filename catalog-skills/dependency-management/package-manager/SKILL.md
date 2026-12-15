@@ -89,16 +89,20 @@ Work out what kind of install it is, then:
   rows for the language you're installing: a JavaScript package follows the JavaScript files, a Python package the
   Python files. A repo can have both, and one doesn't decide for the other. Then:
   1. Find the project folder: start in the folder of the project you're adding to (not just where your shell is),
-     and take it or its nearest parent, up to the repo root, that has a
-     `package.json` (JavaScript) or a `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`,
-     `requirements*.in`, `Pipfile` or `environment.yml` (Python).
+     and take it or its nearest parent, up to the repo root, that has a `package.json` (JavaScript) or a
+     `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, `requirements*.in`, `Pipfile`,
+     `environment.yml` or `environment.yaml` (Python). Outside a git repo, or when
+     the repo root is your home folder, look only in that folder, never in its parents.
   2. If that folder has a lockfile (the rows down to `environment.yml`), it decides. If it has two for the same
      language (say `yarn.lock` and `package-lock.json`), ask which one the project uses.
   3. If not, look further up to the repo root for a workspace that lists this project as a member
      (`pnpm-workspace.yaml`, `"workspaces"` in a `package.json`, or `[tool.uv.workspace]` in a `pyproject.toml`).
-     That workspace's lockfile decides. A parent that isn't such a workspace is a different project: ignore its
-     lockfile.
-  4. Otherwise use the project-file rows below `environment.yml`, for the project folder.
+     That workspace's lockfile decides; if it has none yet, its project-file rows do (`packageManager` in its
+     `package.json`, or pnpm for `pnpm-workspace.yaml`). A parent that isn't such a workspace is a different
+     project: ignore its files. But if a parent has a lockfile for this language and no workspace lists this
+     folder (say a `package.json` that only sets `"type"`), ask which project the dependency belongs to.
+  4. Otherwise use the project-file rows below `environment.yml`, for the project folder. If two of them match
+     (say `[tool.poetry]` and `[tool.uv]` in one `pyproject.toml`), ask.
 
   | File or field | Manager |
   |---|---|
@@ -110,24 +114,26 @@ Work out what kind of install it is, then:
   | `poetry.lock` | poetry |
   | `pdm.lock` | pdm |
   | `Pipfile.lock`, `Pipfile` | pipenv |
-  | `environment.yml` | conda |
+  | `environment.yml`, `environment.yaml` | conda |
+  | `pnpm-workspace.yaml`, no JavaScript lockfile yet | pnpm |
+  | `"workspaces"` in package.json, no JavaScript lockfile or `packageManager` yet | ask (npm, yarn and bun read it; pnpm doesn't) |
   | `"packageManager"` in package.json, no JavaScript lockfile yet | the one it names, if it is npm, pnpm, yarn or bun (an optional `@version` is fine; ignore anything else) |
   | `pyproject.toml` with `[tool.poetry]`, no lockfile yet | poetry |
   | `pyproject.toml` with `[tool.pdm]`, no lockfile yet | pdm |
   | `pyproject.toml` with `[tool.uv]`, no lockfile yet | uv |
-  | `requirements.txt`, `requirements.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
+  | `package.json` with none of the above | the preferred `javascript` manager (its install creates the first lockfile; commit it) |
+  | `requirements*.txt`, `requirements*.in`, `setup.py`, `setup.cfg`, or a `pyproject.toml` with none of the tables above | pip, or `uv pip install` when the preference is uv (never `uv add`, `poetry add` or `pdm add`: each would switch the project's manager) |
 
   So a `pyproject.toml` with a `uv.lock` beside it, or above it in a `[tool.uv.workspace]` that lists it, is a uv
-  project. In a project with a lockfile, add a
-  dependency with that manager's own command (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the
+  project. In a project with a lockfile, add a dependency with that manager's own command (`uv add`, `poetry add`, `pdm add`, `pipenv install X`, or the
   JavaScript manager's add), so the lockfile is updated too; `pip install` and `uv pip install` would leave it out
   of date.
 
   If the lockfile disagrees with the preference, say so in one line ("this repo uses yarn (yarn.lock), so yarn, not
   your pnpm") and follow the lockfile. Change the project's manager only when the user asks for that change. If
-  the lockfile's manager isn't installed, ask; don't fall back to another manager from the list.
+  the manager the project's files picked isn't installed, ask; don't fall back to another manager from the list.
 - **A new project, with none of the files above for that language.** Use the preferred `javascript` or `python`
-  manager.
+  manager. If the folder has a `deno.json` or `deno.lock`, it's a Deno project: ask instead.
 - **A system package or a CLI for the user** (ripgrep, gh, jq, postgres, a font, a desktop app). Use `tools`:
   `system` means the preferred manager for this platform. Install with a language manager (`npm i -g`, `pipx`,
   `cargo install`, `go install`) only when `tools` names it, or when the system manager doesn't have the package and
@@ -148,7 +154,7 @@ Equivalent commands:
 | Task | Command |
 |---|---|
 | system package | `brew install X` · `brew install --cask X` (apps) · `port install X` · `scoop install X` · `winget install --id X -e --accept-source-agreements --accept-package-agreements` · `choco install X -y` · `apt-get install -y X` · `dnf install -y X` · `pacman -S --needed --noconfirm X` · `zypper --non-interactive install X` · `apk add X` · `nix profile install 'nixpkgs#X'` · `flatpak install -y flathub X` · `snap install X` |
-| JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four) |
+| JS dependency | `npm install X` · `pnpm add X` · `yarn add X` · `bun add X` (dev: `-D` for all four; at a pnpm or Yarn 1 workspace root, add `-w` or `-W`) |
 | JS project install, lockfile present | `npm ci` · `pnpm install --frozen-lockfile` · `yarn install --frozen-lockfile` (v1) or `--immutable` (v2+) · `bun install --frozen-lockfile` |
 | JS project install, no lockfile yet | `npm install` · `pnpm install` · `yarn install` · `bun install` (each creates the lockfile; commit it) |
 | JS global CLI | `npm i -g X` · `pnpm add -g X` · `yarn global add X` (v1 only; Yarn 2+ has no global install, so ask) · `bun add -g X` |
@@ -173,8 +179,8 @@ the candidates and ask: search results include lookalike packages.
 
 ## 4. When the preferred manager can't do it
 
-- **A project's lockfile picked it.** Whatever goes wrong, ask. Never fall back to another manager: it would add
-  a second lockfile.
+- **A project's lockfile or project file picked it.** Whatever goes wrong, ask. Never fall back to another
+  manager: it would add a second lockfile or switch the project's manager.
 - **It isn't installed.** Don't install a package manager on your own: that changes the user's system. Tell them
   in one line and ask. Use the next one in the list only if the file gives a list and `strict` isn't `true`.
 - **It doesn't have the package.** Use the next manager in the list. With no list, say which manager has it and
@@ -211,4 +217,4 @@ they named, keep the rest, and show them the file afterwards.
 - [ ] Project dependency → the lockfile's manager; a mismatch with the preference is said in one line
 - [ ] System package or CLI → `tools` (`system` = this platform's manager); a language manager only when `tools` names it or section 4 allows
 - [ ] Command swapped to the preferred manager, with a one-line note
-- [ ] Missing manager or package → next in the list, or ask (always ask with `strict: true`, or when a lockfile picked the manager); nothing installed silently; no `sudo brew` or `sudo scoop`
+- [ ] Missing manager or package → next in the list, or ask (always ask with `strict: true`, or when the project's files picked the manager); nothing installed silently; no `sudo brew` or `sudo scoop`

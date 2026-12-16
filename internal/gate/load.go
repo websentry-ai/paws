@@ -177,11 +177,16 @@ func (res Result) OffRules() (n int, more bool) {
 // folder with millions of entries costs no more than the budget. stopped is set when entries were left unread. It
 // opens folders only (never a file), and doesn't follow a symlinked folder.
 func countRuleFiles(root string, budget *int) (n int, stopped bool) {
-	stack := []string{root}
+	walkRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return 0, false
+	}
+	defer walkRoot.Close()
+	stack := []string{"."} // paths relative to root; os.Root refuses any that resolve outside it
 	for len(stack) > 0 {
 		dir := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		f, err := os.Open(dir)
+		f, err := walkRoot.Open(dir)
 		if err != nil {
 			continue
 		}
@@ -198,7 +203,7 @@ func countRuleFiles(root string, budget *int) (n int, stopped bool) {
 					if !skippedDir(e.Name()) { // a .paws inside a .paws, or a set-aside portal folder, never loads: not counted
 						stack = append(stack, p)
 					}
-				} else if rel, _ := filepath.Rel(root, p); rule.IsRuleFile(rel) {
+				} else if rule.IsRuleFile(p) {
 					n++
 				}
 			}

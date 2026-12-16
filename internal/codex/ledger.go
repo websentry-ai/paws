@@ -70,6 +70,9 @@ func ledgerPath(session, agent string) string {
 	if agent = idPart.ReplaceAllString(agent, ""); agent != "" {
 		name += "." + agent
 	}
+	if !filepath.IsLocal(name) {
+		return "" // the ledger must stay inside the sessions folder
+	}
 	return filepath.Join(dir, "sessions", Name, name+".jsonl")
 }
 

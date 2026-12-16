@@ -46,9 +46,11 @@ function fetch(url, redirects = 5) {
       .get(url, { headers: { "User-Agent": "unbound-paws-installer" } }, (res) => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
           res.resume();
-          const next = new URL(res.headers.location, url).toString();
-          if (next.startsWith("http://") && !ALLOW_HTTP) {
-            reject(new Error(`refusing redirect from ${url} to insecure ${next}`));
+          const nextUrl = new URL(res.headers.location, url);
+          const next = nextUrl.toString();
+          // Only follow to https (or http for a local test BASE): never file:// or other schemes.
+          if (nextUrl.protocol !== "https:" && !(nextUrl.protocol === "http:" && ALLOW_HTTP)) {
+            reject(new Error(`refusing redirect from ${url} to ${next}`));
             return;
           }
           resolve(fetch(next, redirects - 1));

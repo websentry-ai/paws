@@ -941,3 +941,26 @@ func TestEarlierCallsReadsTheLastTurns(t *testing.T) {
 		t.Error("an unreadable ledger read as no history")
 	}
 }
+
+// A session or agent id from the hook input can't move the ledger out of the sessions folder.
+func TestLedgerPathStaysInSessionsFolder(t *testing.T) {
+	ledgerEnv(t)
+	base := filepath.Join(gate.UserDir(), "sessions", Name)
+	if got, want := ledgerPath("s1", "a1"), filepath.Join(base, "s1.a1.jsonl"); got != want {
+		t.Errorf("ledgerPath(s1, a1) = %q, want %q", got, want)
+	}
+	for _, c := range []struct{ session, agent string }{
+		{"../../etc/passwd", ""},
+		{"/etc/passwd", ""},
+		{`..\..\x`, ""},
+		{"s1", "../../x"},
+	} {
+		got := ledgerPath(c.session, c.agent)
+		if rel, err := filepath.Rel(base, got); err != nil || !filepath.IsLocal(rel) {
+			t.Errorf("ledgerPath(%q, %q) = %q, outside %q", c.session, c.agent, got, base)
+		}
+	}
+	if got := ledgerPath("..", ""); got != "" {
+		t.Errorf(`ledgerPath("..") = %q, want "" (no id left)`, got)
+	}
+}

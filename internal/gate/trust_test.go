@@ -476,3 +476,23 @@ func caseInsensitive(t *testing.T) bool {
 	_, err := os.Stat(filepath.Join(dir, "probe"))
 	return err == nil
 }
+
+// The off-rule count stays inside its root: a symlinked folder pointing outside it is never walked.
+func TestCountStaysInsideTheRoot(t *testing.T) {
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "secret.md"), "x")
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a.md"), "x")
+	mustWrite(t, filepath.Join(dir, "sub", "b.md"), "x")
+	if err := os.Symlink(outside, filepath.Join(dir, "escape")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	budget := 100
+	if n, stopped := countRuleFiles(dir, &budget); n != 2 || stopped {
+		t.Errorf("a.md and sub/b.md only, not the linked folder's secret.md: n=%d stopped=%v", n, stopped)
+	}
+	budget = 100
+	if n, _ := countRuleFiles(filepath.Join(dir, "missing"), &budget); n != 0 {
+		t.Errorf("a missing root counts nothing: %d", n)
+	}
+}
